@@ -55,6 +55,10 @@ import {
   decideStep2DurationRound, findStep2DurationOverflows,
   type Step2DurationOverflow,
 } from './step2-duration-local-retry.js'
+// ★ msg-20261130-006 T2: 时长闸门【局部重试耗尽】时的错误消息 (其它分支一字不变; 多返回一镜的分支说清真实原因)
+import {
+  buildStep2DurationGateError, pickStep2ExtraShots,
+} from './step2-duration-error-message.js'
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
@@ -840,10 +844,25 @@ export async function runStep2(opts: {
         attempt++
         continue
       }
-      throw new Error(
-        `[拆解] 有 ${overflows.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s), ${durationDecision.action === 'stop' ? durationDecision.reason : `局部重试 ${durationRound} 轮仍不合规`}: ${overflowDetail || detail}`
-        + ` (若剧本这一行本身太长 (>${Math.round((VIDEO_MAX_DURATION - 1) * CHINESE_SPEECH_RATE)} 字), 需要改剧本或把它拆成两行)`,
-      )
+      // ★ msg-20261130-006 T2: 时长闸门耗尽 → 最终错误消息 (分支选择在纯函数里, 可离线断言)
+      //   改动前: 统一模板 → 【模型多返回了一镜】这个分支报成「有 0 个镜的台词装不进单镜上限 (15s), ...: 」
+      //   → 数字是 0、明细是空 (QA 单 qa-20261130-003) → 看不出究竟发生了什么。
+      //   现在: 该分支说清真实原因 (多返回了几镜 / 没并进整集 / 镜号 / 字数 / 至少多少秒);
+      //   ★ 其它分支 (超时长 / 台词装不下) 的文案与镜数【逐字不变】(AC12)。
+      const extraShots = pickStep2ExtraShots({
+        returned: (llmResult.shot_details as any[]) || [],
+        targetShotNumbers: localScope?.targetShotNumbers || [],
+        extraCount: ladderExtraShots,
+      })
+      throw new Error(buildStep2DurationGateError({
+        overflowCount: overflows.length,
+        extraShotCount: ladderExtraShots,
+        detail: overflowDetail || detail,
+        extras: extraShots,
+        maxDuration: VIDEO_MAX_DURATION,
+        reason: durationDecision.action === 'stop' ? durationDecision.reason : `局部重试 ${durationRound} 轮仍不合规`,
+        tooLongCharsLimit: Math.round((VIDEO_MAX_DURATION - 1) * CHINESE_SPEECH_RATE),
+      }))
     }
 
     // ── ② 整集覆盖率 / 保留率 (单 196) —— floor 处理完必须跑到这道闸 ──
