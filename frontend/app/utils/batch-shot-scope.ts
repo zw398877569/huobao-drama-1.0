@@ -164,6 +164,65 @@ export function planBatchShotTasks(input: BatchShotPlanInput): BatchShotPlan {
 }
 
 /**
+ * ★ qa-20261130-003: 估算本轮【实际会提交】多少张生成请求 (把接力依赖算进去)。
+ *
+ * 【为什么需要】
+ *   全量『批量生成首尾帧』是【花钱入口】→ 点击后要先弹确认框, 框里写清『这轮要提交多少张』。
+ *   那个数字必须与实际提交的请求数一致 → 不能只报『任务表长度』(任务表里含运行时才会因
+ *   接力依赖没就绪而跳过的帧) → 这里按运行时同一套依赖规则先算一遍。
+ *
+ * 【运行时依赖规则】(见 composable 的 batchDependencyCheck)
+ *   ① 尾帧 → 本镜的首帧必须已就绪
+ *   ② 任何帧 → 同 scene 内上一镜 (跳过过渡镜) 的尾帧必须已就绪
+ *   ★ 前提: 本轮计划内、且会成功的帧 → 跑完就有了 (所以 prev 的尾帧算『会就绪』)。
+ */
+export interface BatchShotSubmitEstimate {
+  /** 会提交生成请求的帧数 */
+  submit: number
+  /** 因接力依赖没就绪、不会提交的帧数 */
+  depSkipped: number
+  /** 计划内的任务总数 (= submit + depSkipped) */
+  planned: number
+}
+
+export function estimateBatchShotSubmissions(input: BatchShotPlanInput): BatchShotSubmitEstimate {
+  const { scopeIds, hasFrame, isTransition } = input
+  const plan = planBatchShotTasks(input)
+  const plannedKeys = new Set(plan.tasks.map(t => `${t.shotId}:${t.frameType}`))
+  const scopeSet = scopeIds && scopeIds.length ? new Set(scopeIds.map(Number)) : null
+
+  // 跑完之后会存在的帧 = 已有的 + 本轮计划生成的
+  const willHave = new Set<string>()
+  for (const chain of plan.chains) {
+    for (const sb of chain) {
+      const sid = shotIdOf(sb)
+      if (hasFrame(sb, 'first_frame')) willHave.add(`${sid}:first_frame`)
+      if (hasFrame(sb, 'last_frame')) willHave.add(`${sid}:last_frame`)
+    }
+  }
+  for (const key of plannedKeys) willHave.add(key)
+
+  let submit = 0
+  let depSkipped = 0
+  for (const chain of plan.chains) {
+    for (const sb of chain) {
+      const sid = shotIdOf(sb)
+      if (scopeSet && !scopeSet.has(sid)) continue
+      const prev = prevInChain(chain, sb, isTransition)
+      const prevOk = !prev || willHave.has(`${shotIdOf(prev)}:last_frame`)
+      if (plannedKeys.has(`${sid}:first_frame`)) {
+        if (prevOk) submit++; else depSkipped++
+      }
+      if (plannedKeys.has(`${sid}:last_frame`)) {
+        const ownOk = willHave.has(`${sid}:first_frame`)
+        if (ownOk && prevOk) submit++; else depSkipped++
+      }
+    }
+  }
+  return { submit, depSkipped, planned: plan.tasks.length }
+}
+
+/**
  * 依赖链检查 (纯函数)。
  *   ① 尾帧任务: 本镜自己的首帧必须已就绪
  *   ② 同 scene 内上一镜 (跳过过渡镜) 的尾帧必须已就绪 (scene 边界 → prev 为 null → 不等)

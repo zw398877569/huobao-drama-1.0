@@ -1339,11 +1339,15 @@
                   class="btn btn-sm"
                   :disabled="batchShotRunning"
                   :title="'批量生成当前集全部镜的首尾帧 (同 scene 内串行保证接力图, 不同 scene 并行)'"
-                  @click="guardBatchAction(batchShotFrames)"
+                  @click="runFullBatch()"
                 >
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-                  {{ batchShotRunning ? `批量生成中 ${batchShotDone}/${batchShotTotal}` : '批量生成首尾帧' }}
+                  {{ batchShotRunning && batchShotRunScope && !batchShotRunScope.scoped ? `批量生成中 ${batchShotDone}/${batchShotTotal}` : '批量生成首尾帧' }}
                 </button>
+                <!-- ★ qa-20261130-003: 勾选非空时 → 主按钮旁提示 (勾选只对『选中镜』按钮生效, 这个按钮仍跑全集) -->
+                <span v-if="batchShotSelectedCount && !batchShotRunning" class="batch-shot-hint">
+                  ★ 已勾选 {{ batchShotSelectedCount }} 个镜 —— 勾选只对『批量生成选中镜首尾帧』生效; 点这个按钮仍会跑全集
+                </span>
                 <!-- ★ msg-20261130-004: 勾选范围批量 —— 只给【勾选的镜】生成首尾帧 (其余镜一个请求都不发) -->
                 <button
                   class="btn btn-sm"
@@ -1365,7 +1369,7 @@
                     @click="batchScopeMenuOpen = !batchScopeMenuOpen"
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-                    {{ batchShotRunning ? '选中镜生成中…' : `批量生成选中镜首尾帧 (${batchShotSelectedCount})` }}
+                    {{ batchShotRunning && batchShotRunScope && batchShotRunScope.scoped ? '选中镜生成中…' : `批量生成选中镜首尾帧 (${batchShotSelectedCount})` }}
                   </button>
                   <div v-if="batchScopeMenuOpen" class="batch-shot-menu">
                     <button type="button" class="batch-shot-menu-item" @click="runSelectedBatch('missing')">
@@ -1392,7 +1396,7 @@
             <!-- ★ Sprint 38: 批量进度 + 失败明细 (PM T3) -->
             <div v-if="batchShotRunning || batchShotFailures.length" class="batch-shot-bar">
               <span class="dim" style="font-size:11px">
-                {{ batchShotDone }}/{{ batchShotTotal }} 已完成
+                {{ batchShotScopeLabel }} · {{ batchShotDone }}/{{ batchShotTotal }} 已完成
                 <template v-if="batchShotCurrent.length">· 在跑: {{ batchShotCurrent.join('、') }}</template>
                 <template v-if="batchShotFailed">· {{ batchShotFailed }} 张失败</template>
               </span>
@@ -2084,6 +2088,33 @@
               <button class="btn" @click="closePropAssign">取消</button>
               <button class="btn btn-primary" :disabled="propAssignSaving" @click="savePropAssign">
                 {{ propAssignSaving ? '保存中…' : '保存' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ★ qa-20261130-003: 全量『批量生成首尾帧』的确认框 (花钱入口 → 先确认再发请求; 取消则一个请求都不发) -->
+        <div v-if="batchFullConfirmOpen" class="modal-overlay" @click.self="batchFullConfirmOpen = false">
+          <div class="modal" style="max-width:560px">
+            <div class="modal-head">
+              <div class="modal-title">确认批量生成首尾帧 (全集)</div>
+              <button class="btn btn-sm btn-ghost" @click="batchFullConfirmOpen = false">关闭</button>
+            </div>
+            <div class="modal-body">
+              <div class="batch-confirm-line">· 本轮范围: <b>全集</b> (本集 {{ batchFullPreview?.shotCount || 0 }} 个镜)</div>
+              <div class="batch-confirm-line">· 预计提交: <b>{{ batchFullPreview?.submit || 0 }}</b> 张生成请求 (每张都会计费)</div>
+              <div v-if="batchFullPreview?.skippedExisting" class="batch-confirm-line">· 其中 {{ batchFullPreview.skippedExisting }} 张已有帧不会重复生成</div>
+              <div v-if="batchFullPreview?.depSkipped" class="batch-confirm-line">· {{ batchFullPreview.depSkipped }} 张因接力依赖没就绪不会提交</div>
+              <div v-if="batchShotSelectedCount" class="batch-confirm-warn">
+                ★ 已勾选的 <b>{{ batchShotSelectedCount }}</b> 个镜对这个按钮<b>不生效</b> —— 想只生成勾选的镜,
+                请用旁边的『批量生成选中镜首尾帧 ({{ batchShotSelectedCount }})』按钮。
+              </div>
+              <div class="dim" style="font-size:12px">取消则一个生成请求都不会发出。</div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" @click="batchFullConfirmOpen = false">取消</button>
+              <button class="btn btn-primary" @click="confirmFullBatch">
+                确认生成 {{ batchFullPreview?.submit || 0 }} 张
               </button>
             </div>
           </div>
@@ -3113,6 +3144,8 @@ const {
   // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
   batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,
   clearBatchShotSelection, batchShotSummary,
+  // ★ qa-20261130-003: 本轮跑的是全量还是勾选范围 (按钮文案分流) + 提交数预览 (确认框)
+  batchShotRunScope, previewBatchShotTasks,
 } = useImageGeneration({
   ctx: { chars, scenes, keyProps, sbs, epId, dramaId },  // QA msg-20261010-012: dramaId 是 const number 不带 .value
   refresh,
@@ -3143,6 +3176,38 @@ function onBatchScopeDocClick(e: MouseEvent) {
 }
 onMounted(() => document.addEventListener('click', onBatchScopeDocClick, true))
 onBeforeUnmount(() => document.removeEventListener('click', onBatchScopeDocClick, true))
+
+/**
+ * ★ qa-20261130-003: 全量『批量生成首尾帧』→ 先弹确认框 (花钱入口)。
+ *   现象: 用户勾了 #2#3 后点全量按钮 → 没有确认 → 直接提交全集 79 张付费请求,
+ *         而且页面上两个按钮同时显示成『选中镜生成中』→ 用户完全分不清这轮跑的是哪条路径。
+ *   修法: ① 全量按钮先进确认框 (写清范围/数量/勾选不生效) 取消则一个请求都不发
+ *         ② 按钮文案按本轮范围分流 (全量轮 vs 勾选轮)
+ */
+const batchFullConfirmOpen = ref(false)
+const batchFullPreview = ref<{
+  submit: number; depSkipped: number; planned: number
+  skippedExisting: number; shotCount: number; transitionShotNumbers: number[]
+} | null>(null)
+
+/** 进度条的范围标签 (全量轮 → 『全集』; 勾选轮 → 『勾选范围』) */
+const batchShotScopeLabel = computed(() => (batchShotRunScope.value?.scoped ? '勾选范围' : '全集'))
+
+/** 点全量按钮 → 先算要提交多少张, 再弹确认框 (不发任何请求) */
+async function runFullBatch() {
+  if (batchShotRunning.value) { toast.info('批量生成已在进行中'); return }
+  if (!(await checkBuildVersion())) return
+  const p = previewBatchShotTasks(null, 'missing')
+  if (!p.submit) { toast.info('所有镜头的帧图都已生成'); return }
+  batchFullPreview.value = p
+  batchFullConfirmOpen.value = true
+}
+
+/** 确认框里点『确认生成』→ 才开始跑 (走 guardBatchAction → 构建版本守卫) */
+async function confirmFullBatch() {
+  batchFullConfirmOpen.value = false
+  await guardBatchAction(batchShotFrames)
+}
 
 /**
  * 跑【勾选的镜】的首尾帧。
@@ -6768,6 +6833,24 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .prop-assign-meta { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .prop-assign-name { font-size:12px; color: var(--text-1); }
 .prop-assign-badge { font-size:10px; color: var(--accent); }
+
+/* ★ qa-20261130-003: 全量批量按钮旁的勾选提示 + 确认框内容 */
+.batch-shot-hint {
+  font-size: 10px;
+  color: var(--accent);
+  line-height: 1.4;
+  max-width: 260px;
+  align-self: center;
+}
+.batch-confirm-line { font-size: 13px; line-height: 1.8; }
+.batch-confirm-warn {
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
 
 .modal-overlay {
   position: fixed;

@@ -6,9 +6,10 @@ import {
   prevInChain as prevShotInChain,
   planBatchShotTasks,
   checkBatchShotDependency,
+  estimateBatchShotSubmissions,
   shotNumberOf,
 } from '~/utils/batch-shot-scope'
-import type { BatchShotMode } from '~/utils/batch-shot-scope'
+import type { BatchShotMode, BatchShotFrameType } from '~/utils/batch-shot-scope'
 // ★ Sprint 36 (PM msg-20261106-155): 角色档案里的【剧情道具】剥离 (前后端同语义, 改动要同步)
 import { stripPropsFromAppearance } from '~/utils/prop-guard'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
@@ -99,6 +100,13 @@ export function useImageGeneration(deps: Deps) {
   /** 上次运行的范围 (『重试失败的 N 张』要沿用同一范围 + 同一模式) */
   const batchShotLastScope = ref<{ shotIds: number[] | null; mode: BatchShotMode } | null>(null)
   const batchShotSelectedCount = computed(() => batchShotSelectedIds.value.length)
+  /**
+   * ★ qa-20261130-003: 本轮批量跑的是【全量】还是【勾选范围】。
+   *   ★ 两个按钮同时显示成『勾选路径』的样子 → 用户分不清这轮在跑什么 (用户实际跑了全集)。
+   *   → 按钮文案 / 进度条按这个分流: 全量轮只体现全集, 勾选轮只体现勾选范围。
+   *   (跑完后【不清空】→ 进度条在失败明细那会儿也能显示正确的范围标签)
+   */
+  const batchShotRunScope = ref<{ scoped: boolean; shotCount: number; mode: BatchShotMode } | null>(null)
 
   function toggleBatchShotSelection(id: number) {
     const cur = batchShotSelectedIds.value
@@ -1098,6 +1106,31 @@ export function useImageGeneration(deps: Deps) {
   }
 
   /**
+   * ★ qa-20261130-003: 预览本轮会提交多少张 (【不提交任何请求】) —— 给全量按钮的确认框用。
+   *   submit = 实际会发出的生成请求数 (含接力依赖判定); depSkipped = 因依赖没就绪不会提交的。
+   */
+  function previewBatchShotTasks(scopeIds: number[] | null, mode: BatchShotMode = 'missing') {
+    const input = {
+      shots: ctx.sbs.value || [],
+      scopeIds,
+      mode,
+      taskFilter: null,
+      hasFrame: (sb: any, ft: BatchShotFrameType) => !!frameUrlOf(liveShot(sb.id) || sb, ft),
+      isTransition: isTransitionShot,
+    }
+    const plan = planBatchShotTasks(input)
+    const est = estimateBatchShotSubmissions(input)
+    return {
+      submit: est.submit,
+      depSkipped: est.depSkipped,
+      planned: est.planned,
+      skippedExisting: plan.skippedExisting,
+      shotCount: plan.scopeShotIds.length,
+      transitionShotNumbers: plan.transitionShotNumbers,
+    }
+  }
+
+  /**
    * ★ Sprint 38: 批量生成【当前集全部镜】的首尾帧。
    * ★ msg-20261130-004: 新增【勾选范围】路径 —— 只给勾选的镜提交生成请求。
    * @param opts.retryFailures 只重试上次失败的那些 (PM T3: 『N 张失败, 点这里重试』)
@@ -1157,6 +1190,8 @@ export function useImageGeneration(deps: Deps) {
       scoped,
     }
 
+    // ★ qa-20261130-003: 记下这轮跑的是【全量】还是【勾选范围】→ 按钮文案分流
+    batchShotRunScope.value = { scoped, shotCount: plan.scopeShotIds.length, mode }
     batchShotRunning.value = true
     batchShotInterrupted.value = false
     batchShotFailures.value = []
@@ -1229,6 +1264,8 @@ export function useImageGeneration(deps: Deps) {
     // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
     batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,
     clearBatchShotSelection, batchShotSummary,
+    // ★ qa-20261130-003: 本轮跑的是全量还是勾选范围 (按钮文案分流) + 提交数预览 (确认框)
+    batchShotRunScope, previewBatchShotTasks,
     buildShotReferenceAssets, getShotReferenceImages, buildShotImagePrompt,
   }
 }
