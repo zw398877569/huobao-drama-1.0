@@ -26,6 +26,8 @@ import { joinProviderUrl } from './url'
 //   ★ 事实来源不在代码里硬写: 档案变了跑 node scripts/sync-workflow-duration-limits.js 即可
 import { getWorkflowDurationLimit } from '../../constants/workflow-duration-limits.js'
 import { logTaskWarn, logTaskProgress } from '../../utils/task-logger.js'
+// ★ qa-20261130-001: 平台失败时把返回体里的 code/msg/request_id 压进错误信息 (纯函数, 可离线断言)
+import { formatAutoDLComfyUIErrorDetail } from './autodl-error-detail.js'
 // ★ Sprint 32 (PM msg-20261103-138): 道具图并进参考图的公共逻辑 (与 136 单同一套槽位规则)
 import { mergePropRefsIntoSlots, buildPropRefNotes } from './prop-refs.js'
 // ★ Sprint 52 (PM msg-20261117-207): 803 专属 —— 本镜出场角色的形象图并进 ref_image_N
@@ -359,7 +361,11 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
     if (!taskId) {
       const videoUrl = this.extractVideoUrl(result)
       if (videoUrl) return { isAsync: false, videoUrl }
-      throw new Error('AutoDL ComfyUI: no task_id in response')
+      // ★ qa-20261130-001: 平台参数校验失败时用 HTTP 200 返回结构化错误体
+      //   {code, msg, request_id} → 原来只抛一句 'no task_id in response', 平台原文全丢,
+      //   落库 (video_generations.error_msg) / flow-log error 事件 / 前端提示三处都看不到失败原因。
+      //   ★ 跟同项目其它 adapter 一致 (autodl-tts-async / minimax-* 都是 'no task_id in response: ' + 原文)。
+      throw new Error('AutoDL ComfyUI: no task_id in response: ' + formatAutoDLComfyUIErrorDetail(result))
     }
     return { isAsync: true, taskId }
   }
