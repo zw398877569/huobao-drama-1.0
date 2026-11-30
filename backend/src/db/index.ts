@@ -567,6 +567,11 @@ ensureColumn('batch_video_schedules', 'per_shot_status', 'TEXT')
 //   计划级指定【具体工作流】(如 minimax_h3_803)。NULL = 用该视频配置的默认工作流 (存量计划不变)。
 ensureColumn('batch_video_schedules', 'video_model', 'TEXT')
 
+// 2026-11-30 msg-20261130-006 T1: batch_video_schedules 加 resolution 列
+//   计划级指定【分辨率档位】(纯档位, 如 '768p')。NULL = 用该工作流的默认档位 (存量计划行为逐字不变)。
+//   ★ 本单只允许给 batch_video_schedules 加列 —— 存量数据一行不动 (老行该列为 NULL)。
+ensureColumn('batch_video_schedules', 'resolution', 'TEXT')
+
 // 2026-10-16 Sprint 045 QA msg-20261016-068: video_generations.drama_id 历史 null 行回填
 //   背景: 158 条 video_generations 里 80 条 (50.6%) drama_id=null, 无法追溯所属剧集。
 //     根因是调用方传 undefined (batch-video-scheduler.ts 显式 undefined + routes/videos.ts

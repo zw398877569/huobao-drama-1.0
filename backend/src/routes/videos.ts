@@ -27,6 +27,8 @@ function normalizeScheduledAt(input: string): string {
 }
 import { now } from '../utils/response.js'
 import { registerPlan, unregisterPlan, sweepExpiredPlans } from '../services/batch-video-scheduler.js'
+// ★ msg-20261130-006 T1: 计划级【分辨率档位】的校验 (纯函数, 空 = 不传该参数)
+import { resolveScheduleResolution } from '../services/schedule-resolution.js'
 
 const app = new Hono()
 
@@ -155,6 +157,12 @@ app.post('/batch-schedules', async (c) => {
       return badRequest(c, `工作流 ${videoModel} 只适用于 AutoDL ComfyUI 视频配置, 当前配置 (id=${videoConfigId}) 的 provider 是 ${wfCfg.provider}`)
     }
   }
+  // ★ msg-20261130-006 T1: 计划级【分辨率档位】(纯档位, 如 '768p') ——
+  //   空 = 不传该参数 → 视频生成沿用该工作流的默认档 (存量计划行为逐字不变)。
+  //   显示文案 ('768p(只支持竖屏)') 一律拒绝 —— 显示文案不许进提交值。
+  const resolution = resolveScheduleResolution(body.resolution)
+  if (resolution.error) return badRequest(c, resolution.error)
+
   const shotIds = body.shot_ids.map((n: unknown) => Number(n)).filter((n: number) => Number.isInteger(n) && n > 0)
   if (shotIds.length === 0) return badRequest(c, 'shot_ids contain no valid integer IDs')
 
@@ -176,6 +184,7 @@ app.post('/batch-schedules', async (c) => {
       status: 'pending',
       videoConfigId,
       videoModel,
+      resolution: resolution.value,
       shotIds: JSON.stringify(shotIds),
       shotCount: shotIds.length,
       successCount: 0,
@@ -194,6 +203,7 @@ app.post('/batch-schedules', async (c) => {
       shotIds: plan.shotIds,
       videoConfigId: plan.videoConfigId,
       videoModel: plan.videoModel,
+      resolution: plan.resolution,
     })
     db.update(schema.batchVideoSchedules)
       .set({ cronJobId })

@@ -53,6 +53,10 @@
               <div v-if="p.videoModel" class="dim mono" style="font-size:10px" :title="p.videoModel">
                 {{ workflowLabel(p.videoModel) }}
               </div>
+              <!-- ★ msg-20261130-006 T1: 这个计划用的分辨率档位 (空 = 默认档位) -->
+              <div class="dim mono" style="font-size:10px">
+                分辨率 {{ resolutionLabelOf(p) }}
+              </div>
             </td>
             <td>
               <span class="expand-toggle">{{ expandedPlans.has(p.id) ? '▼' : '▶' }}</span>
@@ -71,6 +75,10 @@
           <tr v-if="expandedPlans.has(p.id) && perShotElapsedOf(p).length > 0" class="row-detail">
             <td colspan="9">
               <div class="per-shot-detail">
+                <!-- ★ msg-20261130-006 T1: 详情里也把计划用的分辨率写清楚 (空 = 默认档位) -->
+                <div class="dim mono" style="margin-bottom: 6px;">
+                  计划配置: 视频配置 {{ p.videoConfigId ?? 'episode 锁定' }} · 工作流 {{ p.videoModel ? workflowLabel(p.videoModel) : '默认(自动选)' }} · 分辨率 {{ resolutionLabelOf(p) }}
+                </div>
                 <div class="dim" style="margin-bottom: 6px;">per-shot 执行结果 ({{ p.successCount }} 成功 / {{ p.failedCount }} 失败):</div>
                 <div v-for="shot in perShotElapsedOf(p)" :key="shot.shot_id" class="per-shot-row">
                   <span class="mono">#{{ shot.shot_id }}</span>
@@ -154,6 +162,26 @@
               该计划每一镜都用这个工作流; 若某镜时长超过它的上限, 会明确报错 (不会悄悄换工作流)
             </div>
           </div>
+          <!-- ★ msg-20261130-006 T1: 计划级【分辨率档位】—— 选项来源与视频生成页面同一套 -->
+          <div class="form-row">
+            <label>分辨率 (可选; 不选 = 用该工作流的默认档位)</label>
+            <select v-model="createForm.resolution">
+              <option value="">默认档位</option>
+              <!-- ★ 显示文案走 resolutionTierLabel (带「只支持竖屏」这类备注); :value 仍是纯档位 ('768p') -->
+              <option v-for="t in scheduleResolutionOptions" :key="t" :value="t">
+                {{ resolutionTierLabel(t, createForm.videoModel || null) }}
+              </option>
+            </select>
+            <div v-if="scheduleResolutionOptions.length === 0" class="dim" style="font-size:11px">
+              没有可选档位 (档位表没拉到, 或该工作流不支持分辨率档位)
+            </div>
+            <div v-else-if="createForm.videoModel" class="dim" style="font-size:11px">
+              只列出这个工作流支持的档位; 计划里的每一镜都按它生成
+            </div>
+            <div v-else class="dim" style="font-size:11px">
+              没选工作流 → 列出所有工作流档位的并集; 实际用哪个档位由计划选中的工作流决定
+            </div>
+          </div>
           <div v-if="createError" class="form-error">{{ createError }}</div>
         </div>
         <div class="modal-foot">
@@ -174,8 +202,11 @@ import {
   formatCountdown,
   type BatchVideoPlan,
 } from '~/composables/useBatchVideoSchedule'
-import { episodeAPI, aiConfigAPI } from '~/composables/useApi'
+import { episodeAPI, aiConfigAPI, autodlResolutionAPI } from '~/composables/useApi'
 import { getModelLabel } from '~/composables/useSettingsAi'
+// ★ msg-20261130-006 T1: 分辨率档位 —— 档位表与显示文案都复用视频生成页面那套
+import { resolutionTierLabel } from '~/utils/resolution-tier-label'
+import { resolveScheduleResolutionOptions } from '~/utils/schedule-resolution'
 import { toast } from 'vue-sonner'
 
 const props = defineProps<{ episodeId: number }>()
@@ -204,6 +235,20 @@ async function loadVideoConfigs() {
     )
   } catch {
     // ignore, 视频配置下拉为空, 不阻塞创建
+  }
+}
+
+// ★ msg-20261130-006 T1: 各工作流支持的【分辨率档位】——
+//   事实来源 = 后端 adapter 的 RESOLUTION_PROFILES (GET /videos/autodl-comfyui/resolutions),
+//   跟视频生成页面用的是【同一个接口 + 同一个显示文案纯函数】(resolutionTierLabel)。
+const autodlResolutionTiers = ref<Record<string, { tiers: string[]; defaultTier: string; aspects?: string[] }>>({})
+async function loadResolutionTiers() {
+  try {
+    const resp: any = await autodlResolutionAPI.list()
+    autodlResolutionTiers.value = resp?.workflows || resp?.data?.workflows || {}
+  } catch {
+    // 档位表拉不到 → 下拉只剩「默认档位」, 不阻塞建计划
+    autodlResolutionTiers.value = {}
   }
 }
 
@@ -303,6 +348,8 @@ onMounted(() => {
   loadPlans()
   loadShots()
   loadVideoConfigs()
+  // ★ msg-20261130-006 T1: 分辨率档位表 (异步到 → 下拉自动补上)
+  loadResolutionTiers()
 })
 
 // 启动轮询: 初次加载完成后启 (后续 triggerPlan 也会 push 到 polling 表)
@@ -324,6 +371,8 @@ const createForm = ref({
   videoConfigId: null as number | null,
   // ★ Sprint 49 (PM msg-20261116-200): 计划级指定的工作流 ('' = 默认工作流)
   videoModel: '',
+  // ★ msg-20261130-006 T1: 计划级指定的分辨率档位 ('' = 默认留空 = 用工作流默认档)
+  resolution: '',
 })
 
 /** ★ Sprint 49: 当前选中的视频配置 (null = 用 episode 锁定) */
@@ -363,6 +412,33 @@ watch(() => createForm.value.videoConfigId, () => {
   }
 })
 
+/**
+ * ★ msg-20261130-006 T1: 分辨率下拉的选项 ——
+ *   选了工作流 → 只给这个工作流支持的档位; 没选工作流 → 给所有工作流档位的并集。
+ *   ★ 返回的永远是【纯档位】(显示文案在模板里用 resolutionTierLabel 渲染, 不进提交值)。
+ */
+const scheduleResolutionOptions = computed<string[]>(() =>
+  resolveScheduleResolutionOptions({
+    tiersByWorkflow: autodlResolutionTiers.value,
+    workflowId: createForm.value.videoModel,
+  }),
+)
+
+// 换工作流 → 之前选的档位可能不被新工作流支持 → 清掉 (别提交一个非法组合)
+watch(() => createForm.value.videoModel, () => {
+  const cur = createForm.value.resolution
+  if (cur && !scheduleResolutionOptions.value.includes(cur)) {
+    createForm.value.resolution = ''
+  }
+})
+
+/** ★ msg-20261130-006 T1: 计划用的分辨率 (空 = 默认档位) */
+function resolutionLabelOf(p: BatchVideoPlan): string {
+  const r = (p.resolution || '').trim()
+  if (!r) return '默认'
+  return resolutionTierLabel(r, p.videoModel || null)
+}
+
 /** 工作流 id → 可读文案 (中文名 + 价格 + 原始 id; 不认识就原样返回 id) */
 function workflowLabel(id: string) {
   return getModelLabel(id, 'autodl-comfyui')
@@ -390,6 +466,8 @@ function openCreateModal() {
   const MM = String(now.getMinutes()).padStart(2, '0')
   createForm.value.scheduledAtLocal = `${yyyy}-${mm}-${dd}T${HH}:${MM}`
   createForm.value.shotIds = []
+  // ★ msg-20261130-006 T1: 分辨率默认留空 (= 用工作流默认档位)
+  createForm.value.resolution = ''
   // Sprint 10 v2 Task A: 默认用 MiniMax 官方推荐, 找不到才 null (用 episode 锁定)
   createForm.value.videoConfigId = defaultVideoConfig.value?.id ?? null
   createError.value = ''
@@ -466,6 +544,8 @@ async function onCreate() {
       shot_ids: createForm.value.shotIds,
       video_config_id: createForm.value.videoConfigId,
       video_model: createForm.value.videoModel || null,
+      // ★ msg-20261130-006 T1: 分辨率档位 (纯档位; 空 = 不传 → 工作流默认档)
+      resolution: createForm.value.resolution || null,
     })
     if (plan) createModalOpen.value = false
   } catch (err: any) {

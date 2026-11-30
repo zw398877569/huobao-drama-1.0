@@ -533,6 +533,9 @@ export const batchVideoSchedules = sqliteTable('batch_video_schedules', {
   // ★ Sprint 49 (PM msg-20261116-200): 计划级指定的【具体工作流】(如 minimax_h3_803)
   //   NULL = 沿用该视频配置的默认工作流 (存量计划行为完全不变)
   videoModel: text('video_model'),
+  // ★ msg-20261130-006 T1: 计划级指定的【分辨率档位】(纯档位, 如 '768p')
+  //   NULL = 用该工作流的默认档位 (存量计划该列为 NULL → 行为完全不变)
+  resolution: text('resolution'),
   // JSON array of storyboard IDs, 一次批量生成的镜头
   shotIds: text('shot_ids').notNull(),
   shotCount: integer('shot_count').notNull().default(0),

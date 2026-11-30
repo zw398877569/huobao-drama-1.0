@@ -139,6 +139,8 @@ export async function initBatchVideoScheduler(): Promise<void> {
         shotIds: plan.shotIds,
         videoConfigId: plan.videoConfigId,
         videoModel: plan.videoModel,
+        // ★ msg-20261130-006 T1: 重启重建时把分辨率带上 (NULL = 用默认档, 存量计划不变)
+        resolution: plan.resolution,
       }, `plan-${plan.id}`) // reuse plan.id-derived cronJobId (避免重启后产生多个 cron job)
       db.update(schema.batchVideoSchedules)
         .set({ cronJobId })
@@ -176,6 +178,8 @@ export async function registerPlan(
     videoConfigId: number | null
     /** ★ Sprint 49 (PM msg-20261116-200): 计划级指定的工作流 (NULL = 用默认工作流) */
     videoModel?: string | null
+    /** ★ msg-20261130-006 T1: 计划级指定的分辨率档位 (NULL = 用该工作流的默认档) */
+    resolution?: string | null
   },
   reuseCronJobId?: string,
 ): Promise<string> {
@@ -363,6 +367,15 @@ async function triggerPlanImpl(planId: number): Promise<void> {
   //   指定了 → 每一镜都用它 (用户显式选的, 不被自动路由换掉);
   //   没指定 → 沿用下面的自动路由 (存量计划行为完全不变)。
   const planVideoModel = (plan.videoModel || '').trim() || null
+  // ★ msg-20261130-006 T1: 计划级【分辨率档位】——
+  //   空 (存量计划 / 用户没选) → 【不传该参数】→ 视频生成沿用工作流默认档 (行为与改动前逐字一致)。
+  const planResolution = (plan.resolution || '').trim() || ''
+  if (planResolution) {
+    logTaskProgress('BatchVideoScheduler', 'trigger-resolution-selected', {
+      planId, episodeId: plan.episodeId, resolution: planResolution,
+      hint: '计划指定了分辨率档位 → 每一镜都用它 (不传 = 用工作流默认档)',
+    })
+  }
   if (planVideoModel) {
     logTaskProgress('BatchVideoScheduler', 'trigger-workflow-selected', {
       planId, episodeId: plan.episodeId, videoModel: planVideoModel,
@@ -499,6 +512,8 @@ async function triggerPlanImpl(planId: number): Promise<void> {
         referenceImageUrls: undefined,
         duration: sb.duration || 10,
         aspectRatio: undefined,
+        // ★ msg-20261130-006 T1: 计划指定的分辨率档位 (空 = 不传 → 工作流默认档)
+        resolution: planResolution || undefined,
         negativePrompt: sb.negativePrompt || undefined,
         seed: undefined,
         configId: resolvedConfigId,

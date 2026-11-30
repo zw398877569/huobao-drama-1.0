@@ -15,6 +15,9 @@ export interface BatchVideoPlan {
   // ★ Sprint 49 (PM msg-20261116-200): 计划级指定的【具体工作流】(如 minimax_h3_803)
   //   null = 该视频配置的默认工作流 (存量计划没有这个字段 → 行为不变)
   videoModel?: string | null
+  // ★ msg-20261130-006 T1: 计划级指定的【分辨率档位】(纯档位, 如 '768p')
+  //   null / 空 = 用该工作流的默认档位 (存量计划没有这个字段 → 行为不变)
+  resolution?: string | null
   shotIds: string  // JSON array string
   shotCount: number
   successCount: number
@@ -54,6 +57,8 @@ export interface CreateBatchVideoPlanInput {
   video_config_id?: number | null
   /** ★ Sprint 49: 计划级指定的工作流 (不传 = 用默认工作流) */
   video_model?: string | null
+  /** ★ msg-20261130-006 T1: 计划级指定的分辨率档位 (不传 / 空 = 用工作流默认档) */
+  resolution?: string | null
 }
 
 /**
@@ -117,6 +122,8 @@ export function useBatchVideoSchedule(episodeId: Ref<number> | (() => number) | 
         shot_ids: input.shot_ids,
         video_config_id: input.video_config_id ?? null,
         video_model: input.video_model ?? null,
+        // ★ msg-20261130-006 T1: 分辨率档位 (空 = 不传 → 视频生成沿用工作流默认档)
+        resolution: input.resolution ?? null,
       }
       const resp = await api.post<{ success: boolean; data: BatchVideoPlan }>(
         '/videos/batch-schedules',
