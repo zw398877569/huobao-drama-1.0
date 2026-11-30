@@ -86,7 +86,7 @@ function stripParenNoise(s: string): string {
 }
 
 /** 去掉空白 (半角/全角) */
-function stripSpace(s: string): string {
+export function stripSpace(s: string): string {
   return String(s || '').replace(/[\s　]/g, '')
 }
 
@@ -96,7 +96,10 @@ function stripPunct(s: string): string {
 }
 
 /** 取"角色：台词"形式的一行 (★ 剥掉括号里的状态描述, 与配音链路同口径) */
-function splitSpeakerLine(line: string): { speaker: string; text: string } | null {
+export function splitSpeakerLine(line: string): { speaker: string; text: string } | null {
+// ★ qa-20261130-002: 上面两个归一化函数导出给 step2-local-retry.ts 复用 ——
+//   ★ 【判定口径不许分叉】: 局部重试算『某句台词属于哪一镜』必须跟这里逐字校验用同一套归一化,
+//   所以只导出、不复制实现 (复制一份就等于埋一个口径漂移的坑)。
   const m = String(line || '').match(/^\s*([^：:]{1,12})\s*[：:]\s*(.+)$/)
   if (!m) return null
   const speaker = stripParenNoise(m[1]).trim()

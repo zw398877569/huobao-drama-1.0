@@ -23,7 +23,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
-import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+import { logTaskPayload, logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { getConfigById, getTextChatCompletionsUrl, getTextConfig, type AIConfig } from './ai.js'
 // Sprint 11 (PM msg-20261016-001 Task A + msg-20261016-002 R1/R2/R3):
 //   V4 三步新链路接入共享模块 — 旧 agent 路径 (storyboard-tools.ts) 已改用同一份实现。
@@ -44,6 +44,11 @@ import { normalizeDialogueForStorage } from '../utils/dialogue-parser.js'
 import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDurations, VIDEO_MAX_DURATION, CHINESE_SPEECH_RATE } from '../constants/shot-type-baseline.js'
 // ★ Sprint 48 T2 (PM msg-20261116-194): 拆解产出的台词必须原样引用剧本 (逐句比对)
 import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines } from './dialogue-preservation.js'
+// ★ qa-20261130-002: step2 逐字校验不通过时【只重生成不合规的那几镜】(局部重试, 不再整包重来)
+import {
+  decideStep2Retry, buildStep2LocalRetryPrompt, mergeStep2LocalRetryDetails,
+  type Step2LocalRetryScope,
+} from './step2-local-retry.js'
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
@@ -568,15 +573,36 @@ export async function runStep2(opts: {
   let result: z.infer<typeof Step2Schema>
   let attempt = 0
   let feedback = ''
+  // ★ qa-20261130-002: 本轮是不是【局部重生成】(只重出不合规的那几镜, 其余镜首轮结果原样保留)
+  let localScope: Step2LocalRetryScope | null = null
+  // 首轮 (整包) 的全部镜头 —— 局部重生成的结果要合并回它
+  let fullDetails: any[] = []
 
   for (;;) {
-    const attemptPrompt = JSON.stringify(
-      feedback ? { ...userPromptObj, previous_issues: feedback } : userPromptObj,
-      null, 2,
-    )
+    // ★ qa-20261130-002: 局部重生成时只带【问题镜 + 相关台词行】, 不再把整包镜头重生成一遍
+    const attemptPrompt = localScope
+      ? JSON.stringify(buildStep2LocalRetryPrompt(localScope, {
+          plan,
+          scenes: ctx.scenes,
+          characters: ctx.characters.map((c: any) => ({
+            id: c.id, name: c.name, role: c.role,
+            appearancePermanent: c.appearancePermanent.slice(0, 300),
+          })),
+        }), null, 2)
+      : JSON.stringify(
+          feedback ? { ...userPromptObj, previous_issues: feedback } : userPromptObj,
+          null, 2,
+        )
 
-    result = await callLLMJson(finalConfig, systemPrompt, attemptPrompt, tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>, {
-      ctx: { dramaId, episodeId, step: 'step2', attempt: attempt + 1 },
+    const llmResult = await callLLMJson(finalConfig, systemPrompt, attemptPrompt, tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>, {
+      ctx: {
+        dramaId, episodeId, step: 'step2', attempt: attempt + 1,
+        ...(localScope ? {
+          mode: 'local_retry',
+          targetShotCount: localScope.targetIndices.length,
+          targetShotNumbers: localScope.targetShotNumbers,
+        } : {}),
+      },
       // ★★ 单 qa-20261127-004: H3 step2 的 non_diegetic_music 缺失/null/空 → 按【该镜头】补 "N/A"
       //   ★ 只兜底这一个字段 —— subject_definitions / detailed_description / overall_soundscape 仍严格必填
       //   ★ 在校验【之前】补 → 不再出现 zod-validation-failed, 也不会因为一个字段重跑整包 49 镜
@@ -621,13 +647,49 @@ export async function runStep2(opts: {
       },
     })
 
+    // ★ qa-20261130-002: 局部重生成的结果合并回整集 —— 合规镜 (不在 scope 里的) 一个字都不动
+    if (localScope) {
+      const merged = mergeStep2LocalRetryDetails(
+        fullDetails, llmResult.shot_details as any[], localScope,
+      )
+      result = { ...(llmResult as any), shot_details: merged.merged as any }
+      fullDetails = merged.merged
+      logTaskProgress('StoryboardPlanner', 'step2-local-retry-merged', {
+        episodeId, attempt: attempt + 1,
+        totalShots: merged.merged.length,
+        targetShots: localScope.targetIndices.length,
+        replaced: merged.replacedIndices.length,
+        missing: merged.missingIndices.length,
+        hint: '局部重生成只换了不合规的那几镜, 其余镜头首轮结果原样保留',
+      })
+      if (merged.missingIndices.length > 0) {
+        logTaskWarn('StoryboardPlanner', 'step2-local-retry-incomplete', {
+          episodeId, attempt: attempt + 1,
+          missingShotNumbers: merged.missingIndices.map((i) => {
+            const k = localScope!.targetIndices.indexOf(i)
+            return localScope!.targetShotNumbers[k] ?? (i + 1)
+          }),
+          hint: '这一轮没有返回这几镜 → 保留旧内容; 整集重新校验后可能再触发一次局部重试',
+        })
+      }
+    } else {
+      result = llmResult
+      fullDetails = llmResult.shot_details as any[]
+    }
+
+    // ★ qa-20261130-002: 后处理 (salvage / floor) 只作用在【本轮新生成或新合并】的镜上 ——
+    //   首轮就合规的镜一个字段都不许动 (用户拍板: 其余镜头首轮的结果原样保留)
+    const touchedDetails: any[] = localScope
+      ? localScope.targetIndices.map((i) => (result.shot_details as any[])[i]).filter(Boolean)
+      : (result.shot_details as any[])
+
     // QA msg-20261012-039 Fix 2.2: 治本不让 shot_type_ref (或 5 维) 非法值污染 planning_data.
     //   Step2Schema 已放宽 shot_type_ref 为 z.string().optional(), 这里用 salvageImagePromptPermanent 兜底:
     //   - character_traits category 不在 5 维 enum → 移到 description + log warn
     //   - shot_type_ref 不在 SHOT_TYPE_REFS → fallback '中景' + log warn
     //   - 其他非法 value (超 50 字) → 截断
     //   避免 zod reject + retry 整个 LLM 118s 浪费 (sprint 39 dispatch 案例)
-    for (const det of result.shot_details) {
+    for (const det of touchedDetails) {
       if (!det.image_prompt_permanent) continue
       const salvaged = salvageImagePromptPermanent(det.image_prompt_permanent, { episodeId, shotNumber: det.shot_number })
       // salvage 返回 { imagePromptPermanent: T | null, plotState: string }, null 表示 LLM 输出完全无效; 这里我们保留 null 让下游知道
@@ -642,7 +704,7 @@ export async function runStep2(opts: {
     }
 
     // ── ① 台词 floor: 【代码自动调长】(确定性公式, 不该让 LLM 再来一遍) ──
-    const floorFixes = fixDialogueFloorDurations(result.shot_details as any)
+    const floorFixes = fixDialogueFloorDurations(touchedDetails as any)
     const floorFixed = floorFixes.filter((f) => !f.impossible)
     const floorImpossible = floorFixes.filter((f) => f.impossible)
     if (floorFixed.length > 0) {
@@ -667,7 +729,9 @@ export async function runStep2(opts: {
         logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
           episodeId, attempt: attempt + 1, reason: 'dialogue-floor-impossible', detail,
         })
+        // ★ qa-20261130-002: 台词装不下要重分配, 牵扯相邻镜 → 退回整包重试 (局部重生成救不了)
         feedback = fb
+        localScope = null
         attempt++
         continue
       }
@@ -717,10 +781,41 @@ export async function runStep2(opts: {
         '→ 请把 ctx.script_dialogue 里【每一句】都逐字分配到某一镜 (按剧本顺序, 一句不许漏, 一字不许改)。',
       ].filter(Boolean).join('\n')
       if (attempt < MAX_STEP2_VALIDATION_RETRIES) {
+        // ★ qa-20261130-002: 覆盖率缺口能不能局部补?
+        //   能 (缺口台词都在问题镜的台词窗口里) → 只重生成问题镜; 不能 → 整包重试 (老路)
+        const decision = decideStep2Retry({
+          script: scriptText,
+          shots: result.shot_details as any[],
+          violations: verbatim.violations as any[],
+          unassignedLines: missing,
+          coverageFailed: true,
+        })
+        if (decision.kind === 'local') {
+          const scope = decision.scope
+          logTaskProgress('StoryboardPlanner', 'step2-local-retry', {
+            episodeId, attempt: attempt + 1,
+            reason: 'dialogue-coverage',
+            totalShots: (result.shot_details as any[]).length,
+            targetShots: scope.targetShotNumbers.length,
+            targetShotNumbers: scope.targetShotNumbers,
+            carriedLines: scope.scriptLineRaws.length,
+            hint: '只重生成不合规的那几镜 (其余镜头首轮结果原样保留) —— 不再整包重来',
+          })
+          logTaskPayload('StoryboardPlanner', 'step2-local-retry-payload', {
+            target_groups: scope.groups,
+            script_dialogue: scope.scriptLineRaws,
+          })
+          localScope = scope
+          feedback = ''
+          attempt++
+          continue
+        }
         logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
           episodeId, attempt: attempt + 1, reason: 'dialogue-coverage', detail,
+          localRetrySkipped: decision.reason,
         })
         feedback = fb
+        localScope = null
         attempt++
         continue
       }
@@ -738,10 +833,43 @@ export async function runStep2(opts: {
         '→ 请从 ctx.script_dialogue 【逐字复制】(不许压缩/改写/合并/截短), 每一句整行搬进某一镜。',
       ].join('\n')
       if (attempt < MAX_STEP2_VALIDATION_RETRIES) {
+        // ★ qa-20261130-002: 【只重生成不合规的那几镜】, 其余镜头首轮结果原样保留 ——
+        //   旧逻辑是把整包镜头全部重新生成一次 (实测 49 镜 → 36 句不合规 → 385s 的活重来一遍,
+        //   还可能撞上游 420s 超时 → step2 整体失败, 用户什么都拿不到)。
+        const decision = decideStep2Retry({
+          script: scriptText,
+          shots: result.shot_details as any[],
+          violations: verbatim.violations as any[],
+          unassignedLines: findUnassignedScriptLines(scriptText, shotDialogues),
+          coverageFailed: false,
+        })
+        if (decision.kind === 'local') {
+          const scope = decision.scope
+          logTaskProgress('StoryboardPlanner', 'step2-local-retry', {
+            episodeId, attempt: attempt + 1,
+            reason: 'dialogue-not-verbatim',
+            totalShots: (result.shot_details as any[]).length,
+            targetShots: scope.targetShotNumbers.length,
+            targetShotNumbers: scope.targetShotNumbers,
+            carriedLines: scope.scriptLineRaws.length,
+            groups: scope.groups.length,
+            hint: '只重生成不合规的那几镜 (其余镜头首轮结果原样保留) —— 不再整包重来',
+          })
+          logTaskPayload('StoryboardPlanner', 'step2-local-retry-payload', {
+            target_groups: scope.groups,
+            script_dialogue: scope.scriptLineRaws,
+          })
+          localScope = scope
+          feedback = ''
+          attempt++
+          continue
+        }
         logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
           episodeId, attempt: attempt + 1, reason: 'dialogue-not-verbatim', detail,
+          localRetrySkipped: decision.reason,
         })
         feedback = fb
+        localScope = null
         attempt++
         continue
       }
