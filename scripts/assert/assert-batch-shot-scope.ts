@@ -9,10 +9,13 @@
  *   D 覆盖开关: overwrite 模式下已有帧也进任务表             → AC6
  *   E 进度口径: 任务总数 / 链 / 过渡镜 只算勾选范围内的项    → AC7 + AC8 + AC11
  *   F 回归: 不传 scope (全量老路径) 的任务表与旧口径一致     → AC9
+ * ★ qa-20261130-003 离线断言组: 全量批量的【提交数估算】(确认框里的数字)
+ *   G 估算提交数: 确认框里的数字 = 实际会提交的请求数         → AC2 + AC3
  */
 import {
   planBatchShotTasks,
   checkBatchShotDependency,
+  estimateBatchShotSubmissions,
   buildBatchChains,
   prevInChain,
 } from '../../frontend/app/utils/batch-shot-scope.ts'
@@ -189,5 +192,49 @@ group('F 回归 (全量老路径的任务表)')
     { tasks: retry.tasks })
 }
 
-console.log(`\n断言组 (msg-20261130-004 勾选范围): ${pass} 通过 / ${fail} 失败`)
+// ── G 估算提交数 (qa-20261130-003: 确认框里的数字) ───────────────
+group('G 估算提交数 (确认框的数字 = 实际提交的请求数)')
+{
+  const base = { shots: SHOTS, mode: 'missing' as const, hasFrame: noFrames, isTransition: isTransitionShot }
+
+  // 全量: 9 个任务全都会提交 (上一镜的尾帧本轮就会生成好 → 依赖能满足)
+  const full = estimateBatchShotSubmissions({ ...base, scopeIds: null })
+  check('全量: submit = 9', full.submit === 9, full)
+  check('全量: depSkipped = 0', full.depSkipped === 0, full)
+  check('全量: planned = 9', full.planned === 9, full)
+
+  // 勾选 #5: 上一镜 #4 不在范围且没尾帧 → #5 的首帧/尾帧都不会提交
+  const only5 = estimateBatchShotSubmissions({ ...base, scopeIds: [105] })
+  check('只勾 #5: submit = 0', only5.submit === 0, only5)
+  check('只勾 #5: depSkipped = 2 (首帧+尾帧)', only5.depSkipped === 2, only5)
+
+  // 勾选 #4 #5 (scene2 整段): #4 是链首 → 依赖能满足 → 4 张全提交
+  const scene2 = estimateBatchShotSubmissions({ ...base, scopeIds: [104, 105] })
+  check('勾选 #4 #5: submit = 4', scene2.submit === 4, scene2)
+  check('勾选 #4 #5: depSkipped = 0', scene2.depSkipped === 0, scene2)
+
+  // 已有帧: #1 的尾帧已存在 → 任务少一个 (不重复生成), 但不影响其它镜
+  const withExisting = estimateBatchShotSubmissions({
+    ...base,
+    scopeIds: null,
+    hasFrame: (sb: any, ft: string) => sb.id === 101 && ft === 'last_frame',
+  })
+  check('已有 1 张帧: submit = 8', withExisting.submit === 8, withExisting)
+  check('已有 1 张帧: depSkipped = 0', withExisting.depSkipped === 0, withExisting)
+
+  // 覆盖模式: 已有帧也进任务表 → 与无帧时同样的 9 张
+  const overwrite = estimateBatchShotSubmissions({ ...base, scopeIds: null, mode: 'overwrite' })
+  check('覆盖模式: submit = 9', overwrite.submit === 9, overwrite)
+
+  // 重试模式: 只重试失败的那几张 → 依赖没就绪的不提交
+  const retry = estimateBatchShotSubmissions({
+    ...base,
+    scopeIds: null,
+    taskFilter: new Set(['105:last_frame']),
+  })
+  check('重试: 只算失败的那几张', retry.planned === 1, retry)
+  check('重试: 依赖没就绪 → 不提交', retry.submit === 0 && retry.depSkipped === 1, retry)
+}
+
+console.log(`\n断言组 (msg-20261130-004 勾选范围 + qa-20261130-003 提交数估算): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
