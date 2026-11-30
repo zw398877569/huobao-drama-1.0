@@ -52,7 +52,7 @@ import {
 // ★ msg-20261130-003: 台词时长闸门也纳入局部重试 (阶梯: 只重问题镜 → 带相邻镜 → 报错让人改剧本)
 import {
   planStep2DurationLocalRetry, buildStep2DurationLocalRetryPrompt, isStep2DurationScope,
-  decideStep2DurationRound,
+  decideStep2DurationRound, findStep2DurationOverflows,
   type Step2DurationOverflow,
 } from './step2-duration-local-retry.js'
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
@@ -583,6 +583,8 @@ export async function runStep2(opts: {
   let feedback = ''
   // ★ msg-20261130-003: 时长闸门已走过几轮局部重试 (0 = 还没走)
   let durationRound = 0
+  // ★ msg-20261130-003: 上一轮局部重生成返回的镜数 (比目标镜多 = 模型想新增一镜 → 不合并, 继续阶梯)
+  let lastLocalReturnedShots = 0
   // ★ qa-20261130-002: 本轮是不是【局部重生成】(只重出不合规的那几镜, 其余镜首轮结果原样保留)
   let localScope: Step2LocalRetryScope | null = null
   // 首轮 (整包) 的全部镜头 —— 局部重生成的结果要合并回它
@@ -673,6 +675,10 @@ export async function runStep2(opts: {
       )
       result = { ...(llmResult as any), shot_details: merged.merged as any }
       fullDetails = merged.merged
+      // ★ msg-20261130-003: 记下这一轮返回的镜数 —— 返回得比目标镜多 = 模型想【新增一镜】来装下超长台词。
+      //   多出来的镜【不合并】进整集 (镜数必须跟剧本一致, 插进去会把后面的镜号顶乱) → 明确记一条日志,
+      //   并且这一轮不算"修好了" → 阶梯继续下一轮 (第 2 轮带相邻镜 → 在已有镜位里把这一句拆开)。
+      lastLocalReturnedShots = (llmResult.shot_details as any[]).length
       logTaskProgress('StoryboardPlanner', 'step2-local-retry-merged', {
         episodeId, attempt: attempt + 1,
         totalShots: merged.merged.length,
@@ -742,23 +748,57 @@ export async function runStep2(opts: {
         hint: '台词装不下的镜, duration 已由代码按 floor 公式自动调长 (不用 LLM 重来, 流程继续)',
       })
     }
-    if (floorImpossible.length > 0) {
+    // ★ msg-20261130-003: 时长闸门的局部轮 —— 目标镜的【台词本身】装不下 15s 上限时, 不许靠"拉长镜长"糊弄过去
+    //   (实机 2026-11-30: 模型把镜长写成 23s (>平台 15s 硬上限) 就能"装下" 93 字台词 → step2 放行,
+    //    但 step3 的 applyDurationPolicy 会 clamp 回 15s → checkDialogueFloor 直接抛 → 整集在 step3 才炸)
+    //   → 口径①: 工作流侧仍严格 15s 上限 → 台词 floor 仍 > 15s = 没修好 → 阶梯继续下一轮 (第2轮带相邻镜 → 允许拆行)
+    const ladderOverflows = (localScope && isStep2DurationScope(localScope))
+      ? findStep2DurationOverflows({
+          shots: result.shot_details as any[],
+          indices: localScope.targetIndices,
+          maxDuration: VIDEO_MAX_DURATION,
+        })
+      : []
+    // ★ msg-20261130-003: 模型【新增了一镜】也不算修好 (多出来的那镜不合并 → 那半句会丢) → 继续阶梯
+    const ladderExtraShots = (localScope && isStep2DurationScope(localScope))
+      ? Math.max(0, lastLocalReturnedShots - localScope.targetIndices.length)
+      : 0
+    if (floorImpossible.length > 0 || ladderOverflows.length > 0 || ladderExtraShots > 0) {
       const detail = formatDialogueFloorViolations(floorImpossible as any)
-      logTaskWarn('StoryboardPlanner', 'step2-dialogue-floor-impossible', {
-        episodeId, count: floorImpossible.length, detail,
-        hint: '单镜上限也装不下 → 局部重试: 第1轮只重问题镜, 第2轮带相邻镜一起重分配 (不再整包重跑)',
-      })
+      if (floorImpossible.length > 0) {
+        logTaskWarn('StoryboardPlanner', 'step2-dialogue-floor-impossible', {
+          episodeId, count: floorImpossible.length, detail,
+          hint: '单镜上限也装不下 → 局部重试: 第1轮只重问题镜, 第2轮带相邻镜一起重分配 (不再整包重跑)',
+        })
+      } else {
+        // ★ 局部轮里"模型把镜长拉过 15s"的那种假修复 → 明确记一条, 便于追溯为什么又进了一轮
+        logTaskWarn('StoryboardPlanner', 'step2-duration-still-overflow', {
+          episodeId, count: ladderOverflows.length,
+          extraShots: ladderExtraShots,
+          detail: ladderOverflows
+            .map((o) => `镜#${o.shotNumber ?? o.index + 1}: 台词 ${o.chars} 字, 镜长 ${o.duration}s 装不下 (至少要 ${o.floor}s, 单镜上限 ${VIDEO_MAX_DURATION}s)`)
+            .join('; ')
+            + (ladderExtraShots > 0 ? ` | 模型多返回了 ${ladderExtraShots} 镜 (不合并进整集)` : ''),
+          hint: '局部重试后台词仍装不下单镜上限 (把镜长拉过 15s / 新增一镜 都不算修好) → 继续下一轮: 带相邻镜一起重分配 (允许把这一句拆到相邻两镜)',
+        })
+      }
       // ★ msg-20261130-003: 阶梯式局部重试 (不再整包重跑)
       //   第 1 轮: 只重生成装不下的那几镜 (其余镜首轮结果一字不动)
       //   第 2 轮: 带相邻镜一起重分配 (把超长台词拆到相邻两镜)
       //   两轮都不行 → 抛可读错误让人工改剧本 (不能无限重试, 也不能静默整包重跑)
-      const overflows: Step2DurationOverflow[] = floorImpossible.map((f) => ({
-        index: touchedEntries[f.index]?.globalIndex ?? f.index,
-        shotNumber: f.shotNumber,
-        chars: f.chars,
-        duration: f.duration,
-        floor: f.floor,
-      }))
+      const overflows: Step2DurationOverflow[] = [
+        ...floorImpossible.map((f) => ({
+          index: touchedEntries[f.index]?.globalIndex ?? f.index,
+          shotNumber: f.shotNumber,
+          chars: f.chars,
+          duration: f.duration,
+          floor: f.floor,
+        })),
+        // ★ 局部轮里"台词仍装不下 15s"的镜 (模型把镜长拉过 15s 的假修复) → 继续阶梯
+        ...ladderOverflows.filter((o) => !floorImpossible.some(
+          (f) => (touchedEntries[f.index]?.globalIndex ?? f.index) === o.index,
+        )),
+      ]
       const durationDecision = decideStep2DurationRound({
         durationRound,
         attempt,
@@ -772,6 +812,7 @@ export async function runStep2(opts: {
             overflowIndices: overflows.map((o) => o.index),
             overflows,
             round: durationDecision.round,
+            maxDuration: VIDEO_MAX_DURATION,
           })
         : null
       if (durationScope) {
@@ -799,7 +840,7 @@ export async function runStep2(opts: {
         continue
       }
       throw new Error(
-        `[拆解] 有 ${floorImpossible.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s), ${durationDecision.action === 'stop' ? durationDecision.reason : `局部重试 ${durationRound} 轮仍不合规`}: ${detail}`
+        `[拆解] 有 ${overflows.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s), ${durationDecision.action === 'stop' ? durationDecision.reason : `局部重试 ${durationRound} 轮仍不合规`}: ${detail || ladderOverflows.map((o) => `镜#${o.shotNumber ?? o.index + 1}: 台词 ${o.chars} 字装不下 (至少要 ${o.floor}s)`).join('; ')}`
         + ` (若剧本这一行本身太长 (>${Math.round((VIDEO_MAX_DURATION - 1) * CHINESE_SPEECH_RATE)} 字), 需要改剧本或把它拆成两行)`,
       )
     }

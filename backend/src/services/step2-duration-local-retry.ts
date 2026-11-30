@@ -23,6 +23,8 @@ import {
   stripSpace,
 } from './dialogue-preservation.js'
 import { buildStep2LocalRetryPrompt, type Step2LocalRetryScope, type Step2LocalRetryShot } from './step2-local-retry.js'
+// ★ msg-20261130-003: floor 公式与单镜上限 (纯常量模块, 不引 DB)
+import { computeDialogueFloor, countDialogueChars } from '../constants/shot-type-baseline.js'
 
 /** 一处【台词装不下单镜上限】的详情 */
 export interface Step2DurationOverflow {
@@ -50,6 +52,52 @@ export interface Step2DurationRetryScope extends Step2LocalRetryScope {
 /** 类型守卫: 这是不是【时长闸门】的局部范围 (决定用哪个 prompt 构造器) */
 export function isStep2DurationScope(scope: Step2LocalRetryScope | null | undefined): scope is Step2DurationRetryScope {
   return !!scope && Array.isArray((scope as Step2DurationRetryScope).overflows)
+}
+
+/**
+ * ★ msg-20261130-003: 找出【台词本身就装不下单镜上限】的镜 (【不看】它现在写了多少时长)。
+ *
+ * ★ 为什么不能只看 fixDialogueFloorDurations 的 impossible:
+ *   那个函数在 "duration >= floor" 时直接 return (镜长已经够长就不管了) →
+ *   模型只要把镜长写成 23s (> 平台 15s 硬上限) 就能"装下" 93 字的台词 → 闸门放行 →
+ *   step2 落库一个 23s 的镜 → step3 的 applyDurationPolicy 把它 clamp 回 15s →
+ *   checkDialogueFloor 直接抛 "[拆解] 收敛后仍有 1 个镜装不下台词" → 整集在 step3 才炸 (白跑一轮)。
+ *   ★ 实机证据 (2026-11-30, drama23 测试集 ep29, 93 字长台词):
+ *     step2-dialogue-floor-impossible "镜#1: 台词 97 字, 镜长 22s 装不下 (至少要 23s)"
+ *     → 局部第 1 轮 → 模型把镜长写成 23s → 闸门放行 (step2 200, 8 镜) —— 但 23s > 15s 上限, 口径①不满足。
+ *
+ * ★ 口径①: 工作流侧仍严格 15s 上限 → 台词 floor > 15s 的镜就是【没修好】,
+ *   不许靠"把镜长拉过 15s"糊弄过去 → 阶梯继续下一轮 (第 2 轮带相邻镜 → 允许把这一句拆到相邻两镜)。
+ */
+export function findStep2DurationOverflows(input: {
+  /** 当前镜头 (顺序 = shot_details 顺序) */
+  shots: Array<{ dialogue?: string | null; shot_number?: number | null; duration?: number | null }>
+  /** 要检查的镜下标 (全局, 即 shot_details 的下标) */
+  indices: number[]
+  /** 单镜上限 (VIDEO_MAX_DURATION) */
+  maxDuration: number
+}): Step2DurationOverflow[] {
+  const shots = input.shots || []
+  const out: Step2DurationOverflow[] = []
+  const seen = new Set<number>()
+  for (const index of input.indices || []) {
+    if (!Number.isInteger(index) || index < 0 || index >= shots.length) continue
+    if (seen.has(index)) continue
+    seen.add(index)
+    const sp = shots[index]
+    const chars = countDialogueChars(sp?.dialogue)
+    if (chars <= 0) continue
+    const floor = computeDialogueFloor(chars)
+    if (floor <= input.maxDuration) continue   // 台词装得下 → 这一镜不是问题镜
+    out.push({
+      index,
+      shotNumber: Number(sp?.shot_number ?? index + 1),
+      chars,
+      duration: Number(sp?.duration ?? 0),
+      floor,
+    })
+  }
+  return out
 }
 
 /**
@@ -97,6 +145,8 @@ export function planStep2DurationLocalRetry(input: {
   overflows: Step2DurationOverflow[]
   /** 阶梯轮次: 1 = 只重出问题镜; 2 = 带相邻镜 */
   round: 1 | 2
+  /** 单镜上限 (VIDEO_MAX_DURATION) */
+  maxDuration: number
 }): Step2DurationRetryScope | null {
   const scriptLines = parseScriptDialogue(input.script || '')
   const shots = input.shots || []
@@ -175,6 +225,21 @@ export function planStep2DurationLocalRetry(input: {
     })
   }
 
+  // ★ msg-20261130-003 (加固): 剧本里【本身就装不下单镜】的台词行, 必须带进这一轮 ——
+  //   不管上一轮模型是把它改写掉了还是整句丢了, 这一轮都要看见原文才有办法把它【拆到相邻两镜】。
+  //   (实机 2026-11-30: 第 1 轮只有 1 个镜位, 模型把 93 字长台词改短 → 第 2 轮若不带原文就无从拆起)
+  const overflowInGroup = (g: Step2LocalRetryScope['groups'][number]) =>
+    g.indices.some((idx) => overflowSet.has(idx))
+  scriptLines.forEach((line, j) => {
+    const T = stripSpace(line.text)
+    if (!T) return
+    // 这一行本身就要 > 上限 → 单镜物理上装不下 → 必须拆 → 必须带进这一轮
+    if (computeDialogueFloor(countDialogueChars(line.raw)) <= input.maxDuration) return
+    const g = groups.find(overflowInGroup)
+    if (!g) return
+    if (!g.mustUseLines.includes(line.raw)) g.mustUseLines.push(line.raw)
+  })
+
   // 每镜的问题说明
   const shotsInfo: Step2LocalRetryShot[] = targetIndices.map((idx) => {
     const ov = input.overflows.find((o) => o.index === idx)
@@ -231,7 +296,9 @@ export function buildStep2DurationLocalRetryPrompt(
   const extra = [
     '【台词时长闸门】本轮要解决的镜: ' + overflowDetail,
     '→ 请在 target_groups 列出的这几镜之间【重新分配台词】: 台词一个字不许改 / 不许压缩 / 不许删, 仍然逐字来自 ctx.script_dialogue。',
-    '→ 这一句确实装不下一镜时, 可以把【同一句】拆到相邻两镜 (两镜都写完整的「角色：台词」前缀; 前后两段拼起来 == 剧本那一整行原文, 一字不差)。',
+    '→ 这一句确实装不下一镜时, 唯一合法的做法是【把同一句拆到相邻两镜】(两镜都写完整的「角色：台词」前缀; 前后两段拼起来 == 剧本那一整行原文, 一字不差)。',
+    '→ ★ 不许把某一镜的 duration 写到 15s 以上 (平台硬上限就是 15s; 写了也会被裁回 15s, 后半句直接没)。',
+    '→ ★ 只输出 target_groups 列出的这几镜, 不许新增镜 (镜数必须与列出的镜数一致)。',
     '→ 拆行只在这一句装不下时才能用; 组里其余台词仍整行搬进某一镜。',
     '→ 每镜的 duration 要装得下本镜的台词 (按 4.5 字/秒 + 1 秒余量), 且不超过 15s。',
   ].join('\n')
