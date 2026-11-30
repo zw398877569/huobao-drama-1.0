@@ -1344,6 +1344,40 @@
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
                   {{ batchShotRunning ? `批量生成中 ${batchShotDone}/${batchShotTotal}` : '批量生成首尾帧' }}
                 </button>
+                <!-- ★ msg-20261130-004: 勾选范围批量 —— 只给【勾选的镜】生成首尾帧 (其余镜一个请求都不发) -->
+                <button
+                  class="btn btn-sm"
+                  :disabled="!sbs?.length"
+                  title="勾选全部分镜"
+                  @click="selectAllBatchShots"
+                >全选</button>
+                <button
+                  class="btn btn-sm"
+                  :disabled="!batchShotSelectedCount"
+                  title="清空勾选"
+                  @click="clearBatchShotSelection"
+                >清空</button>
+                <div class="batch-shot-picker">
+                  <button
+                    class="btn btn-sm"
+                    :disabled="batchShotRunning || !batchShotSelectedCount"
+                    :title="'只给勾选的 ' + batchShotSelectedCount + ' 个镜生成首尾帧 (同 scene 内串行保证接力图, 不同 scene 并行)'"
+                    @click="batchScopeMenuOpen = !batchScopeMenuOpen"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+                    {{ batchShotRunning ? '选中镜生成中…' : `批量生成选中镜首尾帧 (${batchShotSelectedCount})` }}
+                  </button>
+                  <div v-if="batchScopeMenuOpen" class="batch-shot-menu">
+                    <button type="button" class="batch-shot-menu-item" @click="runSelectedBatch('missing')">
+                      <span class="batch-shot-menu-title">仅补缺失的 (默认)</span>
+                      <span class="batch-shot-menu-desc">已有帧的镜不重复生成, 不重复扣费</span>
+                    </button>
+                    <button type="button" class="batch-shot-menu-item" @click="runSelectedBatch('overwrite')">
+                      <span class="batch-shot-menu-title">重新生成选中镜 (覆盖已有帧)</span>
+                      <span class="batch-shot-menu-desc">已存在的帧会被覆盖重做 (会提交请求)</span>
+                    </button>
+                  </div>
+                </div>
                 <button v-if="gridImagePath" class="btn btn-sm" @click="reopenGridPreview">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
                   查看当前宫格图
@@ -1365,6 +1399,8 @@
               <button v-if="batchShotRunning" class="btn btn-sm" @click="interruptBatchShotFrames">中断</button>
               <button v-else class="btn btn-sm" @click="guardBatchAction(batchShotFrames, { retryFailures: true })">重试失败的 {{ batchShotFailures.length }} 张</button>
             </div>
+            <!-- ★ msg-20261130-004: 勾选范围运行的摘要 (跑了几张 / 跳过了什么 / 为什么) -->
+            <div v-if="batchShotSummary" class="batch-shot-summary">{{ batchShotSummary }}</div>
             <div v-if="!batchShotRunning && batchShotFailures.length" class="batch-shot-failures">
               <div v-for="f in batchShotFailures" :key="f.storyboardId + ':' + f.frameType" class="batch-shot-failure">
                 #{{ f.shotNumber }} {{ f.frameType === 'first_frame' ? '首帧' : '尾帧' }} — {{ f.reason }}<span v-if="f.detail">（{{ f.detail }}）</span>
@@ -1433,6 +1469,16 @@
                 <div v-for="(sb, i) in sbs" :key="sb.id"
                   :class="['frame-row', 'card', { active: selectedSb?.id === sb.id }]"
                   @click="selectedSb = sb">
+                  <!-- ★ msg-20261130-004: 勾选框 —— 只影响【批量生成范围】;
+                       @click.stop 保证点勾选框【不会】改这一行的『选中镜』状态 (AC1) -->
+                  <input
+                    type="checkbox"
+                    class="frame-pick-box"
+                    :checked="batchShotSelectedIds.includes(sb.id)"
+                    :aria-label="'勾选镜 #' + String(i + 1).padStart(2, '0')"
+                    @click.stop
+                    @change="toggleBatchShotSelection(sb.id)"
+                  />
                   <!-- Info: number + type + desc -->
                   <div class="frame-info">
                     <div class="frame-top">
@@ -3064,6 +3110,9 @@ const {
   // ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】(按 scene 分链调度)
   batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
   batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,
+  // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
+  batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,
+  clearBatchShotSelection, batchShotSummary,
 } = useImageGeneration({
   ctx: { chars, scenes, keyProps, sbs, epId, dramaId },  // QA msg-20261010-012: dramaId 是 const number 不带 .value
   refresh,
@@ -3080,6 +3129,45 @@ const {
   imageConfigIdRef: imageConfigId,
   videoConfigIdRef: videoConfigId,
 })
+
+// ★ msg-20261130-004: 勾选范围批量 —— 模式菜单 + 运行入口
+//   口径: 勾选框只影响【批量生成范围】, 整行点击选中镜 / 右侧详情面板编辑完全不受影响
+const batchScopeMenuOpen = ref(false)
+
+/** 点菜单外面 → 关菜单 (capture 阶段: 先于按钮自己的 click) */
+function onBatchScopeDocClick(e: MouseEvent) {
+  if (!batchScopeMenuOpen.value) return
+  const t = e.target as HTMLElement | null
+  if (t?.closest?.('.batch-shot-picker')) return
+  batchScopeMenuOpen.value = false
+}
+onMounted(() => document.addEventListener('click', onBatchScopeDocClick, true))
+onBeforeUnmount(() => document.removeEventListener('click', onBatchScopeDocClick, true))
+
+/**
+ * 跑【勾选的镜】的首尾帧。
+ * @param mode missing = 只补缺失的 (默认, 不重复扣费); overwrite = 覆盖重生成 (已有帧也重做)
+ */
+async function runSelectedBatch(mode: 'missing' | 'overwrite') {
+  batchScopeMenuOpen.value = false
+  const ids = [...batchShotSelectedIds.value]
+  if (!ids.length) { toast.info('请先勾选要生成的镜头'); return }
+  if (mode === 'overwrite') {
+    let willOverwrite = 0
+    for (const sb of (sbs.value || []) as any[]) {
+      if (!ids.includes(sb.id)) continue
+      if (getFirstFrame(sb)) willOverwrite++
+      if (getLastFrame(sb)) willOverwrite++
+    }
+    const ok = window.confirm(
+      `确认重新生成选中镜的首尾帧？\n\n`
+      + `· 本次会重新生成 ${ids.length} 个镜的帧（其中 ${willOverwrite} 张已有帧，会被【覆盖】）\n\n`
+      + `★ 已有帧会被覆盖重做，会重新计费；取消则什么都不发生。`,
+    )
+    if (!ok) return
+  }
+  await guardBatchAction(batchShotFrames, { scope: { shotIds: ids, mode } })
+}
 
 // ★ Sprint 38 (PM msg-20261110-164): 批量生成的并发上限 (可配, localStorage 持久化)
 //   实际并发 = min(scene 数, 上限) —— ep20 只有 2 个 scene → 实际并发 2。
@@ -5790,6 +5878,30 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .asset-name { font-size: 13px; font-weight: 600; }
 .asset-meta { font-size: 11px; }
 .asset-foot { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-top: 1px solid var(--border); }
+
+/* ★ msg-20261130-004: 分镜列表勾选框 + 勾选范围批量菜单 */
+.frame-pick-box {
+  width: 15px; height: 15px; flex-shrink: 0; cursor: pointer; margin: 0;
+  accent-color: var(--accent);
+}
+.batch-shot-picker { position: relative; display: inline-flex; }
+.batch-shot-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 60;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 236px; padding: 4px;
+  background: var(--bg-1); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-lg);
+}
+.batch-shot-menu-item {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  width: 100%; padding: 7px 9px; text-align: left;
+  border: none; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-1); cursor: pointer;
+}
+.batch-shot-menu-item:hover { background: var(--bg-0); }
+.batch-shot-menu-title { font-size: 12px; font-weight: 600; }
+.batch-shot-menu-desc { font-size: 10px; color: var(--text-3); }
+.batch-shot-summary { font-size: 11px; color: var(--text-2); padding: 4px 2px; }
 
 /* Frame grid */
 .frame-grid { display: flex; flex-direction: column; gap: 8px; }

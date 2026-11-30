@@ -1,6 +1,14 @@
 import { toast } from 'vue-sonner'
 // ★ Sprint 33 T5 (PM msg-20261103-140): 过渡镜工具 (接力跳过 / 首帧参考图规则)
 import { isTransitionShot, isCharacterEntryTransition } from '~/utils/transition'
+// ★ msg-20261130-004: 批量生成首尾帧的【勾选范围】纯函数 (范围过滤/依赖判定/增量-覆盖口径)
+import {
+  prevInChain as prevShotInChain,
+  planBatchShotTasks,
+  checkBatchShotDependency,
+  shotNumberOf,
+} from '~/utils/batch-shot-scope'
+import type { BatchShotMode } from '~/utils/batch-shot-scope'
 // ★ Sprint 36 (PM msg-20261106-155): 角色档案里的【剧情道具】剥离 (前后端同语义, 改动要同步)
 import { stripPropsFromAppearance } from '~/utils/prop-guard'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
@@ -39,6 +47,18 @@ type Deps = {
 
 export type ShotFrameType = 'first_frame' | 'last_frame'
 
+/** ★ msg-20261130-004: 一次批量运行的【范围 + 模式】 */
+interface BatchRunCtx {
+  /** 只跑这些任务 (key = `${shotId}:${frameType}`) —— 『重试失败的 N 张』 */
+  taskFilter?: Set<string>
+  /** 勾选范围 (null = 全集) */
+  scopeSet: Set<number> | null
+  /** missing = 只补缺失的; overwrite = 覆盖重生成 */
+  mode: BatchShotMode
+  /** 是不是勾选范围路径 (决定提示/计数口径) */
+  scoped: boolean
+}
+
 /** ★ Sprint 38 (PM msg-20261110-164): 批量生成里失败的帧 */
 export interface BatchShotFailure {
   storyboardId: number
@@ -70,6 +90,28 @@ export function useImageGeneration(deps: Deps) {
   const batchShotFailures = ref<BatchShotFailure[]>([])
   const batchShotInterrupted = ref(false)
   const batchShotConcurrency = ref(3)            // 并发上限 (可配, localStorage 持久化)
+
+  // ── ★ msg-20261130-004: 勾选范围 (只给【勾选的镜】批量生成首尾帧) ───────────
+  // ★ 口径⑥: 勾选状态【不持久化】(刷新 / 切集即清空) → 只放内存 ref, 不写 localStorage
+  const batchShotSelectedIds = ref<number[]>([])
+  /** 本次【勾选范围】运行的摘要 (全量老路径不写 → 老 UI 逐字不变) */
+  const batchShotSummary = ref('')
+  /** 上次运行的范围 (『重试失败的 N 张』要沿用同一范围 + 同一模式) */
+  const batchShotLastScope = ref<{ shotIds: number[] | null; mode: BatchShotMode } | null>(null)
+  const batchShotSelectedCount = computed(() => batchShotSelectedIds.value.length)
+
+  function toggleBatchShotSelection(id: number) {
+    const cur = batchShotSelectedIds.value
+    batchShotSelectedIds.value = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]
+  }
+  function selectAllBatchShots() {
+    batchShotSelectedIds.value = (ctx.sbs.value || []).map((s: any) => s.id)
+  }
+  function clearBatchShotSelection() {
+    batchShotSelectedIds.value = []
+  }
+  // 切集 → 勾选清空 (口径⑥: 不持久化)
+  watch(() => ctx.epId.value, () => { batchShotSelectedIds.value = [] })
 
 
   /** 场景/道具的图片 URL (snake/camel 双写兼容) */
@@ -932,47 +974,35 @@ export function useImageGeneration(deps: Deps) {
   }
   batchShotConcurrency.value = loadBatchConcurrency()
 
-  function shotNumOf(sb: any) { return Number(sb?.storyboard_number ?? sb?.storyboardNumber ?? 0) }
-  function shotSceneKey(sb: any) { return String(sb?.scene_id ?? sb?.sceneId ?? 0) }
+  function shotNumOf(sb: any) { return shotNumberOf(sb) }
   function frameUrlOf(sb: any, frameType: ShotFrameType): string | null {
     if (!sb) return null
     return frameType === 'first_frame' ? getFirstFrame(sb) : getLastFrame(sb)
   }
   function liveShot(id: number) { return ctx.sbs.value.find((s: any) => s.id === id) }
 
-  /** 同 scene 内的镜头, 按 storyboard_number 升序 (每条链 = 一个 scene) */
-  function buildBatchChains(): any[][] {
-    const shots = [...ctx.sbs.value].sort((a, b) => shotNumOf(a) - shotNumOf(b))
-    const byScene = new Map<string, any[]>()
-    for (const sb of shots) {
-      const key = shotSceneKey(sb)
-      if (!byScene.has(key)) byScene.set(key, [])
-      byScene.get(key)!.push(sb)
-    }
-    return [...byScene.values()]
-  }
-
-  /** 同 scene 内的上一镜 (跳过过渡镜, 与 findPrevShot 同语义) */
+  /** 同 scene 内的上一镜 (跳过过渡镜, 与 findPrevShot 同语义) —— 纯函数在 utils/batch-shot-scope */
   function prevInChain(chain: any[], sb: any): any | null {
-    const idx = chain.findIndex(s => s.id === sb.id)
-    if (idx <= 0) return null
-    for (let i = idx - 1; i >= 0; i--) {
-      if (!isTransitionShot(chain[i])) return chain[i]
-    }
-    return null
+    return prevShotInChain(chain, sb, isTransitionShot)
   }
 
   /**
    * 批量模式的依赖检查 (PM T1): 依赖没就绪【不提交】——
    *   不能像单张那样「上一镜尾帧不在生成中就不等直接降级」, 那个降级会让整批的参考图集合不一致。
+   * ★ msg-20261130-004: 判定抽成纯函数 (可离线断言); 勾选范围路径会把【原因】写进失败明细。
    */
-  function batchDependencyOk(chain: any[], sb: any, frameType: ShotFrameType): boolean {
-    // ① 尾帧任务: 本镜自己的首帧必须已就绪
-    if (frameType === 'last_frame' && !frameUrlOf(liveShot(sb.id), 'first_frame')) return false
-    // ② 同 scene 内上一镜 (跳过过渡镜) 的尾帧必须已就绪 (scene 边界 → prev 为 null → 不等)
+  function batchDependencyCheck(
+    chain: any[], sb: any, frameType: ShotFrameType,
+  ): { ok: boolean; reason?: string } {
     const prev = prevInChain(chain, sb)
-    if (prev && !frameUrlOf(liveShot(prev.id), 'last_frame')) return false
-    return true
+    return checkBatchShotDependency({
+      frameType,
+      // ① 尾帧任务: 本镜自己的首帧必须已就绪
+      hasOwnFirstFrame: !!frameUrlOf(liveShot(sb.id), 'first_frame'),
+      // ② 同 scene 内上一镜 (跳过过渡镜) 的尾帧必须已就绪 (scene 边界 → prev 为 null → 不等)
+      prevShotNumber: prev ? shotNumOf(prev) : null,
+      hasPrevLastFrame: prev ? !!frameUrlOf(liveShot(prev.id), 'last_frame') : true,
+    })
   }
 
   function recordBatchFailure(
@@ -991,16 +1021,25 @@ export function useImageGeneration(deps: Deps) {
     batchShotFailed.value = batchShotFailures.value.length
   }
 
-  async function runBatchTask(chain: any[], sb: any, frameType: ShotFrameType, filter?: Set<string>): Promise<void> {
+  async function runBatchTask(chain: any[], sb: any, frameType: ShotFrameType, rc: BatchRunCtx): Promise<void> {
     const taskKey = `${sb.id}:${frameType}`
-    if (filter && !filter.has(taskKey)) return
+    if (rc.taskFilter && !rc.taskFilter.has(taskKey)) return
+    // ★ msg-20261130-004: 勾选范围 —— 只有勾选的镜才提交请求 (其余镜一个请求都不发)
+    if (rc.scopeSet && !rc.scopeSet.has(sb.id)) return
     const live = liveShot(sb.id) || sb
     // 已完成 → 跳过 (续跑: 刷新页面后重进批量, 已完成的直接略过)
-    if (frameUrlOf(live, frameType)) { batchShotDone.value++; return }
+    //   ★ msg-20261130-004: 覆盖模式 (overwrite) 不跳过 → 已有帧也重做 (会提交请求)
+    if (rc.mode === 'missing' && frameUrlOf(live, frameType)) {
+      // 全量老路径: 计数口径逐字不变; 勾选路径: 不计入 done (保证 done ≤ total)
+      if (!rc.scoped) batchShotDone.value++
+      return
+    }
     // 手动正在生成 → 让手动的那次优先生效 (PM D7)
     if (isPendingShotFrame(live.id, frameType)) return
-    if (!batchDependencyOk(chain, live, frameType)) {
-      recordBatchFailure(live, frameType, '依赖没就绪')
+    const dep = batchDependencyCheck(chain, live, frameType)
+    if (!dep.ok) {
+      // ★ msg-20261130-004: 勾选范围路径要把【为什么】写清楚 (口径③: 不能静默少生成)
+      recordBatchFailure(live, frameType, '依赖没就绪', rc.scoped ? dep.reason : undefined)
       return
     }
     const label = `#${shotNumOf(live)}${frameType === 'first_frame' ? '首帧' : '尾帧'}`
@@ -1046,46 +1085,77 @@ export function useImageGeneration(deps: Deps) {
     })
   }
 
-  async function runBatchChain(chain: any[], filter?: Set<string>): Promise<void> {
+  async function runBatchChain(chain: any[], rc: BatchRunCtx): Promise<void> {
     for (const sb of chain) {
       if (batchShotInterrupted.value) return
-      await runBatchTask(chain, sb, 'first_frame', filter)
+      await runBatchTask(chain, sb, 'first_frame', rc)
       // ★ D5: 过渡镜只生成首帧 (它的尾帧 = 后一镜的首帧, 视频层直接复用 → 省一次生成)
       if (!isTransitionShot(sb)) {
         if (batchShotInterrupted.value) return
-        await runBatchTask(chain, sb, 'last_frame', filter)
+        await runBatchTask(chain, sb, 'last_frame', rc)
       }
     }
   }
 
   /**
    * ★ Sprint 38: 批量生成【当前集全部镜】的首尾帧。
+   * ★ msg-20261130-004: 新增【勾选范围】路径 —— 只给勾选的镜提交生成请求。
    * @param opts.retryFailures 只重试上次失败的那些 (PM T3: 『N 张失败, 点这里重试』)
+   * @param opts.scope         勾选范围 (shotIds + 模式); 不传 = 全集 (老行为逐字不变)
    */
-  async function batchShotFrames(opts?: { retryFailures?: boolean }): Promise<void> {
+  async function batchShotFrames(opts?: {
+    retryFailures?: boolean
+    scope?: { shotIds?: number[] | null; mode?: BatchShotMode }
+  }): Promise<void> {
     if (batchShotRunning.value) { toast.info('批量生成已在进行中'); return }
-    const chains = buildBatchChains()
-    if (!chains.length) { toast.info('本集没有镜头'); return }
+
+    // ★ msg-20261130-004: 范围与模式的解析
+    //   · 全量老路径 (不传 scope) → scopeIds = null (全集) + mode = missing → 行为与改动前逐字一致
+    //   · 勾选路径 (传 scope)      → scopeIds = 勾选的镜 + mode 由用户选 (missing / overwrite)
+    //   · 重试 (retryFailures)    → 沿用【上次运行】的范围与模式 (AC8: 重试也只重试这个范围内的失败项)
+    const lastScope = batchShotLastScope.value
+    const scopeIds = opts?.scope
+      ? (opts.scope.shotIds ?? null)
+      : (opts?.retryFailures ? (lastScope?.shotIds ?? null) : null)
+    const mode: BatchShotMode = opts?.scope
+      ? (opts.scope.mode ?? 'missing')
+      : (opts?.retryFailures ? (lastScope?.mode ?? 'missing') : 'missing')
+    const scoped = scopeIds !== null
+    if (scoped && (!scopeIds || scopeIds.length === 0)) { toast.info('请先勾选要生成的镜头'); return }
 
     const filter = opts?.retryFailures
       ? new Set(batchShotFailures.value.map(f => `${f.storyboardId}:${f.frameType}`))
       : undefined
 
+    // ★ 任务表 = 规划 (纯函数): 范围过滤 + 增量跳过 + 覆盖开关 + 过渡镜不生成尾帧
+    //   链按【全集】分 → 勾选范围只收窄【提交什么】, 不改『同 scene 串行 / 不同 scene 并行』的调度语义
+    const plan = planBatchShotTasks({
+      shots: ctx.sbs.value || [],
+      scopeIds,
+      mode,
+      taskFilter: filter ?? null,
+      hasFrame: (sb, ft) => !!frameUrlOf(liveShot(sb.id) || sb, ft),
+      isTransition: isTransitionShot,
+    })
+    const chains = plan.chains
+    if (!chains.length) { toast.info(scoped ? '勾选的镜头不在本集' : '本集没有镜头'); return }
+
     // 任务总数 (已完成的跳过 → 天然支持续跑)
-    let total = 0
-    for (const chain of chains) {
-      for (const sb of chain) {
-        const k1 = `${sb.id}:first_frame`
-        const k2 = `${sb.id}:last_frame`
-        if (!filter || filter.has(k1)) {
-          if (!frameUrlOf(liveShot(sb.id), 'first_frame')) total++
-        }
-        if ((!filter || filter.has(k2)) && !isTransitionShot(sb)) {
-          if (!frameUrlOf(liveShot(sb.id), 'last_frame')) total++
-        }
-      }
+    const total = plan.tasks.length
+    if (!total) {
+      toast.success(
+        opts?.retryFailures ? '没有需要重试的帧'
+          : scoped ? '勾选的镜头帧图都已生成' : '所有镜头的帧图都已生成',
+      )
+      return
     }
-    if (!total) { toast.success(opts?.retryFailures ? '没有需要重试的帧' : '所有镜头的帧图都已生成'); return }
+
+    const rc: BatchRunCtx = {
+      taskFilter: filter,
+      scopeSet: scopeIds ? new Set(scopeIds) : null,
+      mode,
+      scoped,
+    }
 
     batchShotRunning.value = true
     batchShotInterrupted.value = false
@@ -1094,6 +1164,8 @@ export function useImageGeneration(deps: Deps) {
     batchShotDone.value = 0
     batchShotTotal.value = total
     batchShotCurrent.value = []
+    batchShotSummary.value = ''
+    batchShotLastScope.value = { shotIds: scopeIds ? [...scopeIds] : null, mode }
     try {
       // ★ D2: 并发上限可配; 实际并发 = min(scene 数, 上限)
       const limit = Math.max(1, Math.min(batchShotConcurrency.value, chains.length))
@@ -1103,7 +1175,7 @@ export function useImageGeneration(deps: Deps) {
           if (batchShotInterrupted.value) return
           const idx = cursor++
           if (idx >= chains.length) return
-          await runBatchChain(chains[idx], filter)
+          await runBatchChain(chains[idx], rc)
         }
       }
       await Promise.all(Array.from({ length: limit }, () => worker()))
@@ -1111,8 +1183,32 @@ export function useImageGeneration(deps: Deps) {
       batchShotRunning.value = false
       batchShotCurrent.value = []
       const failed = batchShotFailures.value.length
-      if (failed) toast.error(`批量生成结束: ${batchShotDone.value} 张成功, ${failed} 张失败`)
-      else toast.success(`批量生成完成: ${batchShotDone.value} 张`)
+      if (scoped) {
+        // ★ msg-20261130-004: 勾选范围路径 —— 把【跑了几张 / 跳过了什么 / 为什么】写清楚 (口径③)
+        const depSkips = batchShotFailures.value.filter(f => f.reason === '依赖没就绪')
+        const parts: string[] = [
+          failed
+            ? `批量生成结束: ${batchShotDone.value} 张成功, ${failed} 张失败`
+            : `批量生成完成: ${batchShotDone.value} 张成功`,
+        ]
+        if (depSkips.length) {
+          parts.push(`其中 ${depSkips.length} 张因依赖没就绪被跳过: `
+            + depSkips.map(f => `#${f.shotNumber}${f.frameType === 'first_frame' ? '首帧' : '尾帧'}`
+              + `(${f.detail || '依赖没就绪'})`).join('、'))
+        }
+        if (plan.transitionShotNumbers.length) {
+          parts.push(`过渡镜 #${plan.transitionShotNumbers.join('、#')} 只生成了首帧`)
+        }
+        if (plan.skippedExisting) {
+          parts.push(`已有帧的 ${plan.skippedExisting} 张未重复生成`)
+        }
+        batchShotSummary.value = parts.join(' · ')
+        if (failed) toast.error(batchShotSummary.value)
+        else toast.success(batchShotSummary.value)
+      } else {
+        if (failed) toast.error(`批量生成结束: ${batchShotDone.value} 张成功, ${failed} 张失败`)
+        else toast.success(`批量生成完成: ${batchShotDone.value} 张`)
+      }
     }
   }
 
@@ -1130,6 +1226,9 @@ export function useImageGeneration(deps: Deps) {
     // ★ Sprint 38: 分镜帧批量生成
     batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
     batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,
+    // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
+    batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,
+    clearBatchShotSelection, batchShotSummary,
     buildShotReferenceAssets, getShotReferenceImages, buildShotImagePrompt,
   }
 }
