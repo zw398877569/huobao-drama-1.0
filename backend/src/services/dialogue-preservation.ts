@@ -132,6 +132,83 @@ export function parseShotDialogue(shot: ShotDialogue): string[] {
 }
 
 /**
+ * ★ msg-20261130-003: 一行剧本台词被【拆到相邻两镜】时的形态。
+ *   例: 剧本一行 "陈守义：前半句…后半句…" (66 字, 装不进单镜 15s 上限)
+ *        → 镜A "陈守义：前半句…" / 镜B "陈守义：后半句…" (两镜都带完整前缀)
+ *   ★ 判定前提 (缺一不可):
+ *     ① 两镜【相邻】(数组下标差 1)
+ *     ② 两镜的片段拼起来 == 剧本那一整行原文 (逐字, 去空白后比较)
+ *     ③ 两镜片段的角色前缀 == 剧本那一行的角色 (口径②: 两镜都写完整的「角色：台词」前缀)
+ *   ★ 反向 (截短 / 改写 / 合并 / 漏字) 一律【不放宽】: 片段拼不回整行 → 仍判硬违规。
+ */
+export interface CrossShotSplit {
+  /** 剧本行下标 (parseScriptDialogue 的顺序) */
+  scriptLineIndex: number
+  /** 两镜的数组下标 (升序, 差 1) */
+  shotPositions: [number, number]
+  /** 两镜里片段所在的行序号 (该镜的第几行台词) */
+  linePositions: [number, number]
+  /** 两镜的片段正文 (归一化: 去空白) */
+  fragments: [string, string]
+}
+
+/**
+ * ★ msg-20261130-003: 找出【一行剧本台词被拆到相邻两镜】的所有情形。
+ *   ★ 逐字校验与「未分配台词」检查共用这一份实现 → 两处口径不会分叉。
+ */
+export function findCrossShotSplits(script: string, shots: ShotDialogue[]): CrossShotSplit[] {
+  const scriptLines = parseScriptDialogue(script)
+  // 每镜的每一行台词 → { 行序号, 角色, 正文(去空白) }
+  const perShot: Array<Array<{ li: number; speaker: string; text: string }>> = (shots || []).map((s) =>
+    parseShotDialogue(s)
+      .map((line, li) => {
+        const p = splitSpeakerLine(line)
+        return { li, speaker: p ? p.speaker : '', text: stripSpace(p ? p.text : line) }
+      })
+      .filter((x) => x.text),
+  )
+  const out: CrossShotSplit[] = []
+  scriptLines.forEach((line, j) => {
+    const T = stripSpace(line.text)
+    if (!T) return
+    // 收集每一镜里属于这一行的【片段】(镜里的台词是这一行的真子串; 整行都在这镜 → 不算片段)
+    const frag = new Map<number, { li: number; text: string }>()
+    for (let i = 0; i < perShot.length; i++) {
+      for (const sl of perShot[i]) {
+        if (sl.speaker !== line.speaker) continue
+        if (sl.text === T) continue
+        if (!T.includes(sl.text)) continue
+        if (!frag.has(i)) frag.set(i, { li: sl.li, text: sl.text })
+      }
+    }
+    if (frag.size < 2) return
+    const keys = [...frag.keys()].sort((a, b) => a - b)
+    for (const i of keys) {
+      const k = i + 1
+      if (!frag.has(k)) continue
+      const a = frag.get(i)!
+      const b = frag.get(k)!
+      // ★ 两段拼起来必须【逐字等于】剧本那一整行 —— 否则是截短/漏字, 不豁免
+      if (a.text + b.text === T) {
+        out.push({
+          scriptLineIndex: j,
+          shotPositions: [i, k],
+          linePositions: [a.li, b.li],
+          fragments: [a.text, b.text],
+        })
+        return
+      }
+    }
+  })
+  return out
+}
+
+/** 片段在镜里的唯一键 (镜下标 + 行序号) */
+function splitFragmentKey(shotPosition: number, linePosition: number): string {
+  return `${shotPosition}#${linePosition}`
+}
+
+/**
  * ★ 逐句比对: 拆解出的台词是否原样来自剧本。
  */
 export function checkDialogueVerbatim(
@@ -164,19 +241,29 @@ export function checkDialogueVerbatim(
   //   带角色前缀去比会因为前缀不在子串里而匹配不上
   const scriptTexts = scriptLines.map((l) => stripSpace(l.text))
   const totalChars = scriptLines.reduce((a, l) => a + stripSpace(l.text).length, 0)
+  // ★ msg-20261130-003: 跨镜拆行的片段豁免 ——
+  //   一行台词被拆到相邻两镜时, 两段各自是剧本原句的真子串 → 逐字比对会判成"截短",
+  //   但拼起来 == 整行原文 → 属于合法拆行, 不记硬违规 (口径: 只为这一种形态开豁免)。
+  const splitFragmentKeys = new Set<string>()
+  for (const sp of findCrossShotSplits(script, shots)) {
+    splitFragmentKeys.add(splitFragmentKey(sp.shotPositions[0], sp.linePositions[0]))
+    splitFragmentKeys.add(splitFragmentKey(sp.shotPositions[1], sp.linePositions[1]))
+  }
 
   const violations: DialogueVerbatimViolation[] = []
   let keptChars = 0
   let detailChars = 0
   let emptyShots = 0
 
-  for (const shot of shots) {
+  for (let shotPosition = 0; shotPosition < shots.length; shotPosition++) {
+    const shot = shots[shotPosition]
     const lines = parseShotDialogue(shot)
     if (lines.length === 0) {
       // ★ 单 196: 空台词的镜要计数 (它不进比对循环 → 既不计入 keptChars 也不记违规)
       emptyShots++
     }
-    for (const line of lines) {
+    for (let linePosition = 0; linePosition < lines.length; linePosition++) {
+      const line = lines[linePosition]
       const parsedLine = splitSpeakerLine(line)
       // ★ 同样归一化 (剥掉状态描述) 后再比
       const raw = stripSpace(parsedLine ? `${parsedLine.speaker}:${parsedLine.text}` : line)
@@ -193,6 +280,10 @@ export function checkDialogueVerbatim(
         const partial = scriptTexts.find((sr) => sr.includes(rawText))
         if (partial) {
           keptChars += stripSpace(parsedLine?.text ?? line).length
+          // ★ msg-20261130-003: 跨镜拆行豁免 —— 这段是「剧本某行被拆到相邻两镜」的一段,
+          //   跟相邻镜的那段拼起来 == 剧本整行原文 → 合法拆行, 不记硬违规。
+          //   ★ 拼不回整行的 (截短/改写/合并/漏字) 仍照旧记硬违规 —— 判定强度不许放宽 (AC2)。
+          if (splitFragmentKeys.has(splitFragmentKey(shotPosition, linePosition))) continue
           violations.push({
             index: shot.index, shotNumber: shot.shotNumber,
             got: line, expected: '(剧本原句的前半段被丢掉)', kind: 'hard',
@@ -264,8 +355,12 @@ export function checkDialogueVerbatim(
 export function findUnassignedScriptLines(script: string, shots: ShotDialogue[]): string[] {
   const scriptLines = parseScriptDialogue(script)
   const allText = shots.map((s) => stripSpace(String(s.dialogue || ''))).join('')
+  // ★ msg-20261130-003: 被拆到相邻两镜的那一行 → 拼回来 == 整行 → 已分配, 不报未分配 (AC1)
+  const splitLineIdx = new Set(findCrossShotSplits(script, shots).map((sp) => sp.scriptLineIndex))
   const out: string[] = []
-  for (const l of scriptLines) {
+  for (let j = 0; j < scriptLines.length; j++) {
+    const l = scriptLines[j]
+    if (splitLineIdx.has(j)) continue
     const t = stripSpace(l.text)
     if (!t) continue
     if (!allText.includes(t)) out.push(l.raw)
