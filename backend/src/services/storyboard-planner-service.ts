@@ -49,6 +49,12 @@ import {
   decideStep2Retry, buildStep2LocalRetryPrompt, mergeStep2LocalRetryDetails,
   type Step2LocalRetryScope,
 } from './step2-local-retry.js'
+// ★ msg-20261130-003: 台词时长闸门也纳入局部重试 (阶梯: 只重问题镜 → 带相邻镜 → 报错让人改剧本)
+import {
+  planStep2DurationLocalRetry, buildStep2DurationLocalRetryPrompt, isStep2DurationScope,
+  decideStep2DurationRound,
+  type Step2DurationOverflow,
+} from './step2-duration-local-retry.js'
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
@@ -570,9 +576,13 @@ export async function runStep2(opts: {
   //     ③ 整集覆盖率/保留率 (单 196) → 同样回喂重试, 并把【具体缺哪几句】列出来
   //   ★ floor 处理完必须继续往下跑 verbatim/coverage 校验 (以前 floor 抛错把那道闸挡住了)。
   const MAX_STEP2_VALIDATION_RETRIES = 2   // 最多 3 次 LLM 调用 (每次 ~2 分钟, 不能再多)
+  // ★ msg-20261130-003: 时长闸门的阶梯轮次 (第 1 轮只重问题镜 / 第 2 轮带相邻镜)
+  const MAX_STEP2_DURATION_LOCAL_ROUNDS = 2
   let result: z.infer<typeof Step2Schema>
   let attempt = 0
   let feedback = ''
+  // ★ msg-20261130-003: 时长闸门已走过几轮局部重试 (0 = 还没走)
+  let durationRound = 0
   // ★ qa-20261130-002: 本轮是不是【局部重生成】(只重出不合规的那几镜, 其余镜首轮结果原样保留)
   let localScope: Step2LocalRetryScope | null = null
   // 首轮 (整包) 的全部镜头 —— 局部重生成的结果要合并回它
@@ -580,15 +590,23 @@ export async function runStep2(opts: {
 
   for (;;) {
     // ★ qa-20261130-002: 局部重生成时只带【问题镜 + 相关台词行】, 不再把整包镜头重生成一遍
+    // ★ msg-20261130-003: 时长闸门的局部轮用【自己的 prompt】 ——
+    //   只有它里才允许「把装不下的那句拆到相邻两镜」 (口径③: 不在通用 prompt 里开放主动拆行)
+    const localParts = {
+      plan,
+      scenes: ctx.scenes,
+      characters: ctx.characters.map((c: any) => ({
+        id: c.id, name: c.name, role: c.role,
+        appearancePermanent: c.appearancePermanent.slice(0, 300),
+      })),
+    }
     const attemptPrompt = localScope
-      ? JSON.stringify(buildStep2LocalRetryPrompt(localScope, {
-          plan,
-          scenes: ctx.scenes,
-          characters: ctx.characters.map((c: any) => ({
-            id: c.id, name: c.name, role: c.role,
-            appearancePermanent: c.appearancePermanent.slice(0, 300),
-          })),
-        }), null, 2)
+      ? JSON.stringify(
+          isStep2DurationScope(localScope)
+            ? buildStep2DurationLocalRetryPrompt(localScope, localParts)
+            : buildStep2LocalRetryPrompt(localScope, localParts),
+          null, 2,
+        )
       : JSON.stringify(
           feedback ? { ...userPromptObj, previous_issues: feedback } : userPromptObj,
           null, 2,
@@ -598,9 +616,10 @@ export async function runStep2(opts: {
       ctx: {
         dramaId, episodeId, step: 'step2', attempt: attempt + 1,
         ...(localScope ? {
-          mode: 'local_retry',
+          mode: isStep2DurationScope(localScope) ? 'local_retry_duration' : 'local_retry',
           targetShotCount: localScope.targetIndices.length,
           targetShotNumbers: localScope.targetShotNumbers,
+          ...(isStep2DurationScope(localScope) ? { durationRound: localScope.round } : {}),
         } : {}),
       },
       // ★★ 单 qa-20261127-004: H3 step2 的 non_diegetic_music 缺失/null/空 → 按【该镜头】补 "N/A"
@@ -679,9 +698,14 @@ export async function runStep2(opts: {
 
     // ★ qa-20261130-002: 后处理 (salvage / floor) 只作用在【本轮新生成或新合并】的镜上 ——
     //   首轮就合规的镜一个字段都不许动 (用户拍板: 其余镜头首轮的结果原样保留)
-    const touchedDetails: any[] = localScope
-      ? localScope.targetIndices.map((i) => (result.shot_details as any[])[i]).filter(Boolean)
-      : (result.shot_details as any[])
+    // ★ msg-20261130-003: touchedEntries 保留【全局下标】 ——
+    //   时长闸门要按整集下标定位问题镜 (局部轮里 touchedDetails 是被截出的子集)
+    const touchedEntries: Array<{ globalIndex: number; detail: any }> = localScope
+      ? localScope.targetIndices
+          .map((i) => ({ globalIndex: i, detail: (result.shot_details as any[])[i] }))
+          .filter((e) => e.detail)
+      : (result.shot_details as any[]).map((d, i) => ({ globalIndex: i, detail: d }))
+    const touchedDetails: any[] = touchedEntries.map((e) => e.detail)
 
     // QA msg-20261012-039 Fix 2.2: 治本不让 shot_type_ref (或 5 维) 非法值污染 planning_data.
     //   Step2Schema 已放宽 shot_type_ref 为 z.string().optional(), 这里用 salvageImagePromptPermanent 兜底:
@@ -703,6 +727,9 @@ export async function runStep2(opts: {
       }
     }
 
+    // ★ msg-20261130-003: 剧本原文提到 floor 闸门之前读 (时长闸门要用它算「该带哪些台词行」)
+    const scriptText = (await readStoryboardContextForPlanner(episodeId, dramaId)).script || ''
+
     // ── ① 台词 floor: 【代码自动调长】(确定性公式, 不该让 LLM 再来一遍) ──
     const floorFixes = fixDialogueFloorDurations(touchedDetails as any)
     const floorFixed = floorFixes.filter((f) => !f.impossible)
@@ -719,30 +746,65 @@ export async function runStep2(opts: {
       const detail = formatDialogueFloorViolations(floorImpossible as any)
       logTaskWarn('StoryboardPlanner', 'step2-dialogue-floor-impossible', {
         episodeId, count: floorImpossible.length, detail,
-        hint: '单镜上限也装不下 → 只能让 LLM 把台词重新分配到相邻的镜 (回喂后重跑 step2)',
+        hint: '单镜上限也装不下 → 局部重试: 第1轮只重问题镜, 第2轮带相邻镜一起重分配 (不再整包重跑)',
       })
-      const fb = [
-        `【上一次输出的问题】有 ${floorImpossible.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s): ${detail}`,
-        '→ 请把这一镜的台词重新分配到相邻的镜 (每一镜的台词仍必须【逐字复制】ctx.script_dialogue 里的整行, 不许改写/压缩)。',
-      ].join('\n')
-      if (attempt < MAX_STEP2_VALIDATION_RETRIES) {
-        logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
-          episodeId, attempt: attempt + 1, reason: 'dialogue-floor-impossible', detail,
+      // ★ msg-20261130-003: 阶梯式局部重试 (不再整包重跑)
+      //   第 1 轮: 只重生成装不下的那几镜 (其余镜首轮结果一字不动)
+      //   第 2 轮: 带相邻镜一起重分配 (把超长台词拆到相邻两镜)
+      //   两轮都不行 → 抛可读错误让人工改剧本 (不能无限重试, 也不能静默整包重跑)
+      const overflows: Step2DurationOverflow[] = floorImpossible.map((f) => ({
+        index: touchedEntries[f.index]?.globalIndex ?? f.index,
+        shotNumber: f.shotNumber,
+        chars: f.chars,
+        duration: f.duration,
+        floor: f.floor,
+      }))
+      const durationDecision = decideStep2DurationRound({
+        durationRound,
+        attempt,
+        maxRounds: MAX_STEP2_DURATION_LOCAL_ROUNDS,
+        maxAttempts: MAX_STEP2_VALIDATION_RETRIES,
+      })
+      const durationScope = durationDecision.action === 'local'
+        ? planStep2DurationLocalRetry({
+            script: scriptText,
+            shots: result.shot_details as any[],
+            overflowIndices: overflows.map((o) => o.index),
+            overflows,
+            round: durationDecision.round,
+          })
+        : null
+      if (durationScope) {
+        logTaskProgress('StoryboardPlanner', 'step2-duration-local-retry', {
+          episodeId, attempt: attempt + 1,
+          round: durationScope.round,
+          reason: 'dialogue-floor-impossible',
+          totalShots: (result.shot_details as any[]).length,
+          targetShots: durationScope.targetShotNumbers.length,
+          targetShotNumbers: durationScope.targetShotNumbers,
+          carriedLines: durationScope.scriptLineRaws.length,
+          hint: durationScope.round === 1
+            ? '第1轮: 只重生成装不下的那几镜 (其余镜首轮结果一字不动) —— 不再整包重来'
+            : '第2轮: 带相邻镜一起重分配 (把超长台词拆到相邻两镜, 两镜都写完整的「角色：台词」前缀)',
         })
-        // ★ qa-20261130-002: 台词装不下要重分配, 牵扯相邻镜 → 退回整包重试 (局部重生成救不了)
-        feedback = fb
-        localScope = null
+        logTaskPayload('StoryboardPlanner', 'step2-duration-local-retry-payload', {
+          round: durationScope.round,
+          overflows: durationScope.overflows,
+          target_groups: durationScope.groups,
+          script_dialogue: durationScope.scriptLineRaws,
+        })
+        localScope = durationScope
+        durationRound = durationScope.round
         attempt++
         continue
       }
       throw new Error(
-        `[拆解] 有 ${floorImpossible.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s), 重试 ${attempt + 1} 次仍不合规: ${detail}`
+        `[拆解] 有 ${floorImpossible.length} 个镜的台词装不进单镜上限 (${VIDEO_MAX_DURATION}s), ${durationDecision.action === 'stop' ? durationDecision.reason : `局部重试 ${durationRound} 轮仍不合规`}: ${detail}`
         + ` (若剧本这一行本身太长 (>${Math.round((VIDEO_MAX_DURATION - 1) * CHINESE_SPEECH_RATE)} 字), 需要改剧本或把它拆成两行)`,
       )
     }
 
     // ── ② 整集覆盖率 / 保留率 (单 196) —— floor 处理完必须跑到这道闸 ──
-    const scriptText = (await readStoryboardContextForPlanner(episodeId, dramaId)).script || ''
     const shotDialogues = (result.shot_details as any[]).map((d: any, i: number) => ({
       index: i, shotNumber: d?.shot_number, dialogue: d?.dialogue,
     }))
