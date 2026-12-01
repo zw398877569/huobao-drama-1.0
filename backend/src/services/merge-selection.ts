@@ -98,6 +98,19 @@ export function resolveMergeSelection(
   }
 
   const selected = ordered.filter(c => wanted.has(c.id))
+
+  // ★ 单 010 AC3: 没视频的分镜【不许进这次拼接】—— 直接拒绝, 不当"跳过"处理。
+  //   (前端已经把这些镜的勾选框禁掉了; 这里再兜一层, 保证接口层也不可能把它们送进来。
+  //    之前的行为是: 混进来 → 合成阶段必然失败 → 被记成"合成失败 (未返回错误信息)" → 静默少一个镜)
+  const notSelectable = selected.filter(c => !isMergeSelectable(c))
+  if (notSelectable.length) {
+    const nums = notSelectable.map(c => `#${c.storyboardNumber}`).join('、')
+    return {
+      ok: false,
+      error: `分镜 ${nums} 没有视频, 不能参与拼接 (没视频就没法合成)`,
+    }
+  }
+
   const ready = selected.filter(c => !!c.composedVideoUrl)
   const needsCompose = selected.filter(c => !c.composedVideoUrl && !!c.videoUrl)
   return { ok: true, selection: { mode: 'explicit', selected, ready, needsCompose } }

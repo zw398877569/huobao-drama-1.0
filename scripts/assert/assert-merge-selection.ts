@@ -74,10 +74,17 @@ group('B 可选条件 (没视频的不可选)')
   check('B1 已合成的可选', isMergeSelectable(all[0]))
   check('B2 有视频没合成的可选 (拼接时自动合成)', isMergeSelectable(all[3]))
   check('B3 连视频都没有的不可选', !isMergeSelectable(all[4]))
-  const r = resolveMergeSelection(all, [104, 105])
+  const r = resolveMergeSelection(all, [104])
   check('B4 勾选里 needsCompose / ready 分开算',
     r.ok && r.selection.needsCompose.map(c => c.id).join(',') === '104' && r.selection.ready.length === 0,
     r.ok ? { ready: r.selection.ready.map(c => c.id), needs: r.selection.needsCompose.map(c => c.id) } : null)
+  // ★ AC3 补强: 没视频的镜混进勾选 → 直接拒绝 (不许进片, 也不许当"跳过"静默少一个镜)
+  const withNoVideo = resolveMergeSelection(all, [101, 105])
+  check('B5 勾选里混进没视频的镜 → 报错并点名镜号',
+    !withNoVideo.ok && withNoVideo.error.includes('#5') && withNoVideo.error.includes('没有视频'),
+    withNoVideo.ok ? '居然通过了' : withNoVideo.error)
+  check('B6 没视频的镜不会进 selected',
+    !withNoVideo.ok && !withNoVideo.ok && (resolveMergeSelection(all, [105]) as any).ok === false)
 }
 
 // ── C 全选等价老行为 ─────────────────────────────────────────
@@ -85,10 +92,18 @@ group('C 全选 = 整集 (与改动前逐字一致)')
 {
   const all = makeCandidates()
   const legacy = resolveMergeSelection(all, null)
-  const full = resolveMergeSelection(all, all.map(c => c.id))
+  // ★ 全选 = 【所有可拼的镜】(前端"全选"按钮也只选可拼的 —— 没视频的镜勾选框是禁用的)
+  const selectableIds = all.filter(c => isMergeSelectable(c)).map(c => c.id)
+  const full = resolveMergeSelection(all, selectableIds)
   check('C1 不传 storyboardIds → 整集模式', legacy.ok && legacy.selection.mode === 'all')
+  // ★ 入片集合 = 整集模式里【会真的进片的那批】(ready + needsCompose); 整集模式里
+  //   连视频都没有的镜本来也进不了片 (老路径会 400), 所以两边入片集合必须逐字一致
+  const legacyFilmIds = legacy.ok
+    ? [...legacy.selection.ready, ...legacy.selection.needsCompose].map(c => c.id).sort((a, b) => a - b).join(',')
+    : ''
   check('C2 全勾的入片集合 = 整集', full.ok && legacy.ok
-    && full.selection.selected.map(c => c.id).join(',') === legacy.selection.selected.map(c => c.id).join(','))
+    && full.selection.selected.map(c => c.id).join(',') === legacyFilmIds,
+    { full: full.ok ? full.selection.selected.map(c => c.id) : null, legacyFilmIds })
   check('C3 全勾 vs 整集的 ready/needsCompose 一致', full.ok && legacy.ok
     && full.selection.ready.map(c => c.id).join(',') === legacy.selection.ready.map(c => c.id).join(',')
     && full.selection.needsCompose.map(c => c.id).join(',') === legacy.selection.needsCompose.map(c => c.id).join(','))
