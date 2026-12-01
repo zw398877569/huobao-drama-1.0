@@ -651,7 +651,7 @@
                   <div class="detail-preview-grid">
                     <div class="detail-preview-card">
                       <div class="detail-preview-title">首帧</div>
-                      <div class="detail-preview-media">
+                      <div class="detail-preview-media" :style="{ aspectRatio: previewAspectCss }">
                         <img
                           v-if="getFirstFrame(selectedSb)"
                           :src="'/' + getFirstFrame(selectedSb)"
@@ -663,7 +663,7 @@
                     </div>
                     <div class="detail-preview-card">
                       <div class="detail-preview-title">尾帧</div>
-                      <div class="detail-preview-media">
+                      <div class="detail-preview-media" :style="{ aspectRatio: previewAspectCss }">
                         <img
                           v-if="getLastFrame(selectedSb)"
                           :src="'/' + getLastFrame(selectedSb)"
@@ -1098,9 +1098,9 @@
                 </button>
               </div>
             </div>
-            <div class="asset-grid">
+            <div class="asset-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="c in visualChars" :key="c.id" class="card asset-card">
-                <div class="asset-cover">
+                <div class="asset-cover" :style="assetCoverStyle">
                   <img
                     v-if="c.image_url || c.imageUrl"
                     :src="'/' + (c.image_url || c.imageUrl)"
@@ -1143,9 +1143,9 @@
                 </button>
               </div>
             </div>
-            <div class="asset-grid">
+            <div class="asset-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="s in scenes" :key="s.id" class="card asset-card">
-                <div class="asset-cover wide">
+                <div class="asset-cover wide" :style="assetCoverStyle">
                   <img
                     v-if="s.image_url || s.imageUrl"
                     :src="'/' + (s.image_url || s.imageUrl)"
@@ -1192,9 +1192,9 @@
               <div class="empty-title">当前没有关键道具</div>
               <div class="empty-desc">先在提取页让 AI 提取关键道具，这里会出现道具卡片供生成参考图。</div>
             </div>
-            <div class="asset-grid" v-else>
+            <div class="asset-grid" v-else :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="p in keyProps" :key="p.id" class="card asset-card">
-                <div class="asset-cover">
+                <div class="asset-cover" :style="assetCoverStyle">
                   <img
                     v-if="p.image_url || p.imageUrl"
                     :src="'/' + (p.image_url || p.imageUrl)"
@@ -1571,7 +1571,7 @@
                   <!-- Thumbnails -->
                   <div class="frame-thumbs">
                     <div class="frame-thumb-wrap">
-                      <div class="frame-thumb" :class="{ 'frame-thumb-pending': isPendingShotFrame(sb.id, 'first_frame') }" @click.stop="!isPendingShotFrame(sb.id, 'first_frame') && genShotFrame(sb, 'first_frame')">
+                      <div class="frame-thumb" :style="{ aspectRatio: previewAspectCss }" :class="{ 'frame-thumb-pending': isPendingShotFrame(sb.id, 'first_frame'), 'is-portrait': isPortraitPreview }" @click.stop="!isPendingShotFrame(sb.id, 'first_frame') && genShotFrame(sb, 'first_frame')">
                         <img
                           v-if="getFirstFrame(sb)"
                           :src="'/' + getFirstFrame(sb)"
@@ -1594,7 +1594,7 @@
                       <span class="frame-thumb-label">{{ isPendingShotFrame(sb.id, 'first_frame') ? '首帧生成中' : '首帧' }}</span>
                     </div>
                     <div v-if="frameMode === 'first_last'" class="frame-thumb-wrap">
-                      <div class="frame-thumb" :class="{ 'frame-thumb-pending': isPendingShotFrame(sb.id, 'last_frame') }" @click.stop="!isPendingShotFrame(sb.id, 'last_frame') && genShotFrame(sb, 'last_frame')">
+                      <div class="frame-thumb" :style="{ aspectRatio: previewAspectCss }" :class="{ 'frame-thumb-pending': isPendingShotFrame(sb.id, 'last_frame'), 'is-portrait': isPortraitPreview }" @click.stop="!isPendingShotFrame(sb.id, 'last_frame') && genShotFrame(sb, 'last_frame')">
                         <img
                           v-if="getLastFrame(sb)"
                           :src="'/' + getLastFrame(sb)"
@@ -1880,9 +1880,9 @@
                 </button>
               </div>
             </div>
-            <div class="prod-grid">
+            <div class="prod-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="(sb, i) in sbs" :key="sb.id" class="card prod-card">
-                <div class="prod-cover">
+                <div class="prod-cover" :style="{ aspectRatio: previewAspectCss }">
                   <!-- ★ Sprint 41 追加单 177: 默认【不挂 <video>】(21 个媒体实例 = 页面卡) → 只显示封面图 + 播放按钮 -->
                   <video
                     v-if="hasVid(sb) && shotVideoActive(sb, false)"
@@ -1974,9 +1974,9 @@
                 </button>
               </div>
             </div>
-            <div class="prod-grid">
+            <div class="prod-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="(sb, i) in sbs" :key="sb.id" class="card prod-card">
-                <div class="prod-cover">
+                <div class="prod-cover" :style="{ aspectRatio: previewAspectCss }">
                   <!-- ★ Sprint 41 追加单 177: 同上 —— 默认只显示封面图, 点了才挂 <video> -->
                   <video
                     v-if="shotVideoActive(sb, true) && (hasComposed(sb) || hasVid(sb))"
@@ -2841,6 +2841,8 @@ import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propsAPI, 
 import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
+// ★ msg-20261201-002: 预览容器比例跟随剧集画幅 (方案 A)
+import { aspectRatioCss, isPortraitAspectRatio } from '~/utils/aspect-ratio'
 import { useAgent } from '~/composables/useAgent'
 import { useEpisodeContext } from '~/composables/useEpisodeContext'
 import { useImageGeneration } from '~/composables/useImageGeneration'
@@ -3686,6 +3688,26 @@ const dramaAspectRatio = computed<string>(() => {
     return ['16:9', '9:16', '4:3', '1:1'].includes(a) ? a : '16:9'
   } catch { return '16:9' }
 })
+// ★ msg-20261201-002 (PM 单): 预览容器比例【跟随剧集画幅】(方案 A —— 用户 2026-12-01 拍板)
+//   ★ 取【原始】metadata.aspect_ratio, 不走上面 dramaAspectRatio 的白名单 —— 那条白名单是
+//     【生成侧】横竖屏下拉的默认值用的 (只认 4 个值), 预览要按剧集真实画幅显示;
+//     画幅缺失/认不出 → 16/9 兜底 (与改动前硬编码一致)。
+const dramaPreviewAspect = computed<string>(() => {
+  try {
+    const m: any = drama.value?.metadata
+    const j: any = typeof m === 'string' ? JSON.parse(m || '{}') : (m || {})
+    const a = j?.aspect_ratio
+    return typeof a === 'string' && a.trim() ? a.trim() : '16:9'
+  } catch { return '16:9' }
+})
+/** 画幅 → CSS aspect-ratio 值 (16/9 / 9/16 …); 认不出 → 16/9 */
+const previewAspectCss = computed<string>(() => aspectRatioCss(dramaPreviewAspect.value))
+/** 竖屏 (高 > 宽) → 容器改比例 + 网格收窄; 横屏/认不出 → 老样式一个字不动 */
+const isPortraitPreview = computed<boolean>(() => isPortraitAspectRatio(dramaPreviewAspect.value))
+/** 资产卡覆盖样式: 只在竖屏给比例 (横屏 → undefined, 内联样式为空 → CSS 类规则原样生效) */
+const assetCoverStyle = computed<Record<string, string> | undefined>(() => (
+  isPortraitPreview.value ? { aspectRatio: previewAspectCss.value } : undefined
+))
 const videoAspectRatio = ref<string>('16:9')
 watch(dramaAspectRatio, (v) => { videoAspectRatio.value = v || '16:9' }, { immediate: true })
 const videoResolutionTier = ref<string>('')
@@ -5909,6 +5931,8 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 
 /* Asset grid */
 .asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+/* ★ msg-20261201-002: 竖屏剧集的资产卡按 9:16 变高 → 列宽同步收窄 */
+.asset-grid.is-portrait { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 .asset-card {
   display: flex; flex-direction: column; overflow: hidden;
   transition: transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
@@ -6011,6 +6035,8 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
   background: var(--bg-2); cursor: pointer;
   transition: all 0.15s; border: 1.5px solid var(--border);
 }
+/* ★ msg-20261201-002: 竖屏缩略图按 9:16 (84px 宽 → 149px 高), 免得一行被撑得过高 */
+.frame-thumb.is-portrait { width: 84px; }
 .frame-thumb:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
 .frame-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .frame-thumb-empty { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
@@ -6039,6 +6065,10 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 
 /* Prod grid */
 .prod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+/* ★ msg-20261201-002: 竖屏(9:16)剧集 —— 卡片按剧集画幅变高, 网格列宽相应收窄
+   (否则 190px 的列在 9:16 下每张卡近 340px 高, 一屏放不下几个)。
+   ★ 横屏剧集不带 is-portrait → 上面那条 minmax(190px,1fr) 原样生效 (零回归)。 */
+.prod-grid.is-portrait { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .prod-card {
   display: flex; flex-direction: column; overflow: hidden;
   transition: transform 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
