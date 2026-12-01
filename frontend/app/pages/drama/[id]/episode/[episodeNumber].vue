@@ -2186,6 +2186,46 @@
           </div>
           <div v-else class="export-split">
             <div class="export-main">
+              <!-- ★ 单 msg-20261201-010: 拼接范围勾选 (只拼选中的分镜; 没生成视频的不可选) -->
+              <div class="merge-group merge-select-group">
+                <div class="merge-group-title">拼接范围</div>
+                <div class="merge-group-body merge-select-body">
+                  <div class="merge-select-toolbar">
+                    <span class="dim" style="font-size:11px">
+                      已选 {{ mergeSelectedCount }} / 可选 {{ mergeSelectableCount }} 个分镜
+                      <template v-if="mergeSelectedCount > 0"> · 这次成片只含勾选的镜 (按镜号顺序拼)</template>
+                    </span>
+                    <button class="btn btn-sm" @click="selectAllMergeShots">全选</button>
+                    <button class="btn btn-sm" @click="clearMergeShots">清空</button>
+                  </div>
+                  <div v-if="mergeNeedsComposeCount > 0" class="merge-note">
+                    已选的 {{ mergeNeedsComposeCount }} 个分镜还没合成视频 —— 拼接时会先自动合成它们
+                  </div>
+                  <div class="merge-shot-list">
+                    <label
+                      v-for="r in mergeRows"
+                      :key="r.id"
+                      class="merge-shot-row"
+                      :class="{ 'is-disabled': !r.selectable }"
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="mergeSelectedIds.includes(r.id)"
+                        :disabled="!r.selectable"
+                        @change="toggleMergeShot(r.id)"
+                      />
+                      <span class="mono" style="font-size:11px; width:30px">#{{ r.shot }}</span>
+                      <span class="truncate" style="flex:1; font-size:11px">{{ r.title }}</span>
+                      <span class="mono dim" style="font-size:10px; width:40px; text-align:right">{{ r.durationSec.toFixed(1) }}s</span>
+                      <span class="merge-shot-status" :class="r.hasComposed ? 'st-ok' : (r.hasVideo ? 'st-wait' : 'st-none')">
+                        {{ r.hasComposed ? '已合成' : (r.hasVideo ? '待合成' : '无视频') }}
+                      </span>
+                    </label>
+                    <div v-if="!mergeRows.length" class="merge-note">本集还没有分镜</div>
+                  </div>
+                </div>
+              </div>
+
               <!-- ★ Sprint 46 T3 (PM msg-20261115-186): 拼接导出区【分组成组】——
                    以前是一堆散控件混排 (类按钮控件 / 下拉 / 数字输入 / 颜色 / 复选框 / 禁用按钮),
                    标签宽度还不一样 → 看着乱、标签和控件对不齐。
@@ -2315,11 +2355,11 @@
               <div class="merge-group">
                 <div class="merge-group-title">导出素材包</div>
                 <div class="merge-group-body">
-                  <button class="btn btn-sm" :disabled="exportingPack" @click="exportMergePack">
+                  <button class="btn btn-sm" :disabled="exportingPack || mergeSelectedCount === 0" @click="exportMergePack">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     {{ exportingPack ? '正在打包...' : '导出素材包 (ZIP)' }}
                   </button>
-                  <span class="dim" style="font-size:11px">整集视频 + 每镜字幕 + 结构化 manifest (给人工精修用)</span>
+                  <span class="dim" style="font-size:11px">只含上面勾选的 {{ mergeSelectedCount }} 个分镜 + 每镜字幕 + 结构化 manifest (给人工精修用)</span>
                 </div>
               </div>
 
@@ -2400,13 +2440,14 @@
                 <video :src="'/' + mergeUrl" controls class="export-video" />
                 <div class="export-bar">
                   <span class="tag tag-success">拼接完成</span>
-                  <span class="dim" style="font-size:12px">{{  sbs?.length ?? 0  }} 镜头{{ mergeTitleCard.enabled ? ' + 片头' : '' }} · {{  mergeDisplayDuration  }}s</span>
+                  <span v-if="mergeIsPartial" class="tag tag-warning" style="margin-left:6px">部分拼接</span>
+                  <span class="dim" style="font-size:12px">{{  mergeMergedShotCount  }} 镜头{{ mergeTitleCard.enabled ? ' + 片头' : '' }} · {{  mergeDisplayDuration  }}s</span>
                   <!-- ★ Sprint 38 追加单 166 (PM msg-20261110-166): 【重新拼接】入口 ——
                        成片旁边给一个按钮 (成片不藏起来): 改了转场时长想再试一版 / 某镜合成出错想重来,
                        都能从这里再拼一次; 流程与首次拼接一致 (按钮变『拼接中...』不可点, 完成后换成新成片) -->
                   <button
                     class="btn btn-sm ml-auto"
-                    :disabled="merging || composedCount === 0"
+                    :disabled="merging || mergeSelectedCount === 0"
                     title="用当前的合成结果重新拼一次 (改了转场时长 / 某镜合成出错想重来时用)"
                     @click="doMerge"
                   >
@@ -2417,9 +2458,16 @@
                     下载视频
                   </a>
                 </div>
+                <!-- ★ 单 010: 被跳过的镜 (勾了但合成失败) → 明确回报镜号 + 原因, 不静默少镜 -->
+                <div v-if="mergeSkippedList.length" class="merge-note merge-note-error" style="margin-top:8px">
+                  跳过了 {{ mergeSkippedList.length }} 个分镜:
+                  <span v-for="(sk, i) in mergeSkippedList" :key="sk.id">
+                    <template v-if="i > 0">、</template>#{{ sk.shot }} ({{ sk.reason }})
+                  </span>
+                </div>
                 <!-- ★ 重新拼接进行中 → 旧成片仍然可见, 但要告诉用户在跑 (别让用户以为没点上) -->
                 <div v-if="merging" class="empty-desc" style="margin-top:8px">
-                  正在重新拼接 {{ composedCount }} 个已合成镜头{{ mergeTitleCard.enabled ? ' + 片头' : '' }}, 完成后这里会换成新的成片 (旧成片先保留着)
+                  正在重新拼接 {{ mergeSelectedCount }} 个分镜{{ mergeTitleCard.enabled ? ' + 片头' : '' }}, 完成后这里会换成新的成片 (旧成片先保留着)
                 </div>
               </template>
               <template v-else>
@@ -2427,15 +2475,15 @@
                   <div class="empty-visual">
                     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
                   </div>
-                  <div class="empty-title">拼接全集视频</div>
-                  <div class="empty-desc">将 {{ composedCount }} 个已合成镜头拼接为完整视频</div>
-                  <button class="btn btn-primary" :disabled="composedCount === 0 || merging" @click="doMerge" style="margin-top:12px">
+                  <div class="empty-title">拼接选中的分镜</div>
+                  <div class="empty-desc">将上面勾选的 {{ mergeSelectedCount }} 个分镜拼接为视频 (按镜号顺序)</div>
+                  <button class="btn btn-primary" :disabled="mergeSelectedCount === 0 || merging" @click="doMerge" style="margin-top:12px">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
                     {{ merging ? '拼接中...' : '开始拼接' }}
                   </button>
                   <!-- ★ Sprint 38 T2-C: 拼接进行中 → 页面要能看出在跑 (别让用户以为没点上又点一次) -->
                   <div v-if="merging" class="empty-desc" style="margin-top:8px">
-                    正在拼接 {{ composedCount }} 个已合成镜头, 完成后这里会出现成片 (可刷新页面继续等)
+                    正在拼接 {{ mergeSelectedCount }} 个分镜, 完成后这里会出现成片 (可刷新页面继续等)
                   </div>
                 </div>
               </template>
@@ -4119,6 +4167,100 @@ function hasImg(s) { return !!getStoryboardCover(s) }
 function hasVid(s) { return !!getVideoUrl(s) }
 function hasComposed(s) { return !!getComposedVideoUrl(s) }
 
+// ── ★ 单 msg-20261201-010: 拼接范围勾选 (只拼选中的分镜; 没生成视频的不可选) ──
+//   ★ 默认全选【可拼的】分镜 → 全部齐了的时候, 用户不改直接提交 = 与改动前逐字一致
+//   ★ 顺序一律按镜号升序 (用户勾选的先后顺序不参与)
+//   ★ 用户手动改过之后就不再自动重置 (免得视频生成完把用户的勾选冲掉)
+interface MergeShotRow {
+  id: number
+  shot: number
+  title: string
+  durationSec: number
+  hasVideo: boolean
+  hasComposed: boolean
+  selectable: boolean
+}
+const mergeSelectedIds = ref<number[]>([])
+const mergeSelectionTouched = ref(false)
+const mergeRows = computed<MergeShotRow[]>(() => (sbs.value || []).map((sb: any, i: number) => {
+  const hasComposed = !!getComposedVideoUrl(sb)
+  const hasVideo = !!getVideoUrl(sb)
+  return {
+    id: Number(sb.id),
+    shot: Number(sb.storyboard_number ?? sb.storyboardNumber ?? i + 1),
+    title: sb.description || sb.title || '—',
+    durationSec: Number(sb.duration || 0),
+    hasVideo,
+    hasComposed,
+    // ★ 没生成视频的分镜不可选 (用户原话: 『未生成视频的分镜不能选择』)
+    selectable: hasComposed || hasVideo,
+  }
+}))
+const mergeSelectableCount = computed(() => mergeRows.value.filter(r => r.selectable).length)
+const mergeSelectedCount = computed(() => mergeSelectedIds.value.length)
+/** 已选里【还没合成】的个数 → 拼接时会先自动合成它们 */
+const mergeNeedsComposeCount = computed(() => {
+  const byId = new Map(mergeRows.value.map(r => [r.id, r]))
+  return mergeSelectedIds.value.filter(id => {
+    const r = byId.get(id)
+    return !!r && r.selectable && !r.hasComposed
+  }).length
+})
+/** 提交用: 按镜号升序 (后端也会再排一次 → 两边口径一致) */
+const mergeSelectedIdsOrdered = computed(() => {
+  const order = new Map(mergeRows.value.map((r, i) => [r.id, i]))
+  return mergeSelectedIds.value.slice().sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+})
+watch(mergeRows, (rows) => {
+  const valid = new Set(rows.map(r => r.id))
+  if (mergeSelectionTouched.value) {
+    mergeSelectedIds.value = mergeSelectedIds.value.filter(id => valid.has(id))
+    return
+  }
+  mergeSelectedIds.value = rows.filter(r => r.selectable).map(r => r.id)
+}, { immediate: true })
+function toggleMergeShot(id: number) {
+  mergeSelectionTouched.value = true
+  mergeSelectedIds.value = mergeSelectedIds.value.includes(id)
+    ? mergeSelectedIds.value.filter(x => x !== id)
+    : [...mergeSelectedIds.value, id]
+}
+// ★ 切集 → 勾选状态重置 (别的集的镜号对不上) → 回到默认全选
+watch(() => epId.value, () => {
+  mergeSelectionTouched.value = false
+  mergeSelectedIds.value = mergeRows.value.filter(r => r.selectable).map(r => r.id)
+})
+function selectAllMergeShots() {
+  mergeSelectionTouched.value = true
+  mergeSelectedIds.value = mergeRows.value.filter(r => r.selectable).map(r => r.id)
+}
+function clearMergeShots() {
+  mergeSelectionTouched.value = true
+  mergeSelectedIds.value = []
+}
+/** ★ 单 010: 这次拼接入片了几个镜 (来自 merge 记录) */
+const mergeMergedShotCount = computed(() => {
+  const ids = (mergeData.value as any)?.storyboard_ids
+  if (Array.isArray(ids)) return ids.length
+  return sbs.value?.length ?? 0
+})
+/** ★ 单 010: 是不是部分拼接 (入片镜数 < 本集镜数) */
+const mergeIsPartial = computed(() => {
+  const d = mergeData.value as any
+  if (typeof d?.partial === 'boolean') return d.partial
+  return mergeMergedShotCount.value < (sbs.value?.length ?? 0)
+})
+/** ★ 单 010: 勾了但合成失败被跳过的镜 → 回报镜号 + 原因 */
+const mergeSkippedList = computed<Array<{ id: number; shot: number; reason: string }>>(() => {
+  const raw = (mergeData.value as any)?.skipped_storyboards
+  if (!Array.isArray(raw)) return []
+  return raw.map((x: any) => ({
+    id: Number(x?.id),
+    shot: Number(x?.storyboard_number ?? x?.shot ?? 0),
+    reason: String(x?.reason || '未知原因'),
+  }))
+})
+
 // ★ Sprint 38 T2-C (PM msg-20261110-165): 拼接进行中 —— 状态【从后端读】, 所以刷新页面/切走再回来
 //   依然能看到『拼接中』(不只靠内存里那个轮询)。后端也会去重 (已有处理中的 merge → 复用那条)。
 const merging = computed(() => {
@@ -4347,7 +4489,10 @@ async function exportMergePack() {
   if (exportingPack.value) return
   exportingPack.value = true
   try {
-    await downloadBinaryFile(`/merge/episodes/${epId.value}/merge/export-pack`, `episode-${epId.value}-export-pack.zip`)
+    // ★ 单 010: 素材包只含勾选的镜 (不勾 = 不导半成品包)
+    const ids = mergeSelectedIdsOrdered.value
+    if (!ids.length) { toast.error('至少勾选一个分镜才能导出素材包'); return }
+    await downloadBinaryFile(`/merge/episodes/${epId.value}/merge/export-pack?storyboardIds=${ids.join(',')}`, `episode-${epId.value}-export-pack.zip`)
     toast.success('素材包已开始下载')
   } catch (e: any) {
     toast.error(e?.message || '导出素材包失败')
@@ -4379,7 +4524,14 @@ async function doMerge() {
         return
       }
     }
+    // ★ 单 010: 一个都不选 → 不提交 (后端也会拒 → 不产出空片)
+    if (!mergeSelectedIdsOrdered.value.length) {
+      toast.error('至少勾选一个分镜才能拼接')
+      return
+    }
     const resp: any = await mergeAPI.merge(epId.value, {
+      // ★ 单 010: 勾选范围 (按镜号升序; 后端再排一次)
+      storyboardIds: mergeSelectedIdsOrdered.value,
       transitions: {
         defaultType: 'fade',
         defaultDurationSec: 0.4,
@@ -5866,6 +6018,24 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .merge-group .merge-transition-select { height: 25px; padding: 0 6px; font-size: 12px; width: 220px; }
 .merge-note { font-size: 11px; color: var(--text-3); }
 .merge-note-error { color: var(--error); }
+
+/* ★ 单 msg-20261201-010: 拼接范围勾选器 (行: 勾选框 / 镜号 / 标题 / 时长 / 状态) */
+.merge-select-group { max-width: 720px; }
+.merge-select-body { flex-direction: column; align-items: stretch; gap: 6px; }
+.merge-select-toolbar { display: flex; align-items: center; gap: 8px; }
+.merge-shot-list {
+  max-height: 190px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 4px 6px; background: var(--bg-2, transparent);
+}
+.merge-shot-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.merge-shot-row:hover { background: var(--bg-hover); }
+.merge-shot-row.is-disabled { cursor: not-allowed; opacity: 0.5; }
+.merge-shot-row.is-disabled:hover { background: transparent; }
+.merge-shot-status { font-size: 10px; width: 44px; text-align: right; }
+.merge-shot-status.st-ok { color: var(--success, #4ade80); }
+.merge-shot-status.st-wait { color: var(--text-3); }
+.merge-shot-status.st-none { color: var(--text-3); }
 
 /* ★ Sprint 39 追加单 170 (PM msg-20261112-170): 三个配置入口 (转场设置 / 字幕烧录 / 调色设置)
    移到成片【上方】, 横着并排; 容器宽度与成片播放器一致 (720px, 同 .export-video)。 */
