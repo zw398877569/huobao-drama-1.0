@@ -15,6 +15,7 @@ import {
   countKeptBySource,
   trimDailyHot,
 } from '../../backend/src/services/daily-hot-trim.ts'
+import { resolveItemCount } from '../../frontend/app/utils/hot-item-count.ts'
 
 let pass = 0
 let fail = 0
@@ -117,6 +118,45 @@ group('E 页面: 残缺提示只在该出现时出现')
   check('E3 列出失败的源', page.includes('degradedInfo.failed.join'))
   check('E4 提示块挂在 v-else (数据有的分支) → 空状态不会误显示', page.includes('v-if="degradedInfo"'))
   check('E5 空状态文案没改 (仍是"还没有 daily-hot 数据")', page.includes('还没有 daily-hot 数据 —— 等 M3 上的 daily-hot 跑完后上报上来。'))
+}
+
+// ── G 去重条目数 (T3) ───────────────────────────────────────
+group('G 去重后的真实条目数 (有 unique_item_count 用去重, 没有就退回累加)')
+{
+  // G1 有去重数 → 用它, 标「跨源去重」
+  const withUnique = resolveItemCount({ uniqueItemCount: 381, summedCount: 407 })
+  check('G1 有 unique_item_count → 显示去重数', withUnique.count === 381, withUnique)
+  check('G2 口径标注为跨源去重', withUnique.basis === 'unique' && withUnique.label === '跨源去重', withUnique)
+  // G3 历史数据 (没有这个字段) → 退回累加口径, 不报错、不显示成 0
+  const legacy = resolveItemCount({ summedCount: 407 })
+  check('G3 没有 unique_item_count → 退回累加口径', legacy.count === 407 && legacy.basis === 'summed', legacy)
+  check('G4 累加口径的标签是「分区累加」', legacy.label === '分区累加', legacy)
+  // G5 非法值 → 退回累加 (不当 0, 也不当成去重数)
+  const bad = resolveItemCount({ uniqueItemCount: 'abc' as any, summedCount: 407 })
+  check('G5 非法值 → 退回累加口径', bad.count === 407 && bad.basis === 'summed', bad)
+  // G6 0 是合法的去重数 (别把它当成"没有")
+  const zero = resolveItemCount({ uniqueItemCount: 0, summedCount: 407 })
+  check('G6 unique_item_count = 0 → 按去重数显示 0', zero.count === 0 && zero.basis === 'unique', zero)
+  // G7 裁剪后必须保留 unique_item_count (跟那五个 degraded 字段走同一套保留机制)
+  const raw = makeRaw(true)
+  raw.unique_item_count = 381
+  const trimmed = trimDailyHot(raw).data
+  check('G7 裁剪后 unique_item_count 被保留', trimmed.unique_item_count === 381, trimmed.unique_item_count)
+  // G8 sources_count / kept_count 的同构关系不变 (一个键都不能多)
+  check('G8 kept_count 与 sources_count 仍严格同构',
+    Object.keys(trimmed.kept_count || countKeptBySource(trimmed)).sort().join(',')
+      === Object.keys(trimmed.sources_count).sort().join(','))
+  // G9 路由顶层透出 + 页面用这个纯函数
+  const route = readFileSync(resolve(findRepoRoot(), 'backend/src/routes/dailyHot.ts'), 'utf-8')
+  const page = readFileSync(resolve(findRepoRoot(), 'frontend/app/pages/hot.vue'), 'utf-8')
+  check('G9 GET 顶层透出 unique_item_count', route.includes("'unique_item_count'"))
+  check('G10 页面用 resolveItemCount 取数 + 显示口径标签',
+    page.includes('resolveItemCount') && page.includes('itemCountView.label') && page.includes('itemCountView.count'))
+  check('G11 裁剪保留名单里有 unique_item_count',
+    readFileSync(resolve(findRepoRoot(), 'backend/src/services/daily-hot-trim.ts'), 'utf-8')
+      .includes("UNIQUE_ITEM_COUNT_KEY = 'unique_item_count'")
+      && readFileSync(resolve(findRepoRoot(), 'backend/src/services/daily-hot-trim.ts'), 'utf-8')
+        .includes('...DEGRADED_KEYS, UNIQUE_ITEM_COUNT_KEY]'))
 }
 
 console.log(`\n通过 ${pass} / 失败 ${fail}`)

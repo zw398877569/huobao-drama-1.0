@@ -61,6 +61,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
  */
 const PASSTHROUGH_TOP_KEYS = [
   'degraded', 'degraded_reasons', 'failed_sources', 'stale_sources', 'source_status',
+  // ★ 单 007 T3: 去重条目数 (采集侧算好的整数, 原样带出)
+  'unique_item_count',
 ]
 
 function ensureDir(): void {

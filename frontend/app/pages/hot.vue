@@ -15,6 +15,13 @@
               数据源文件<span class="dim mono"> {{ currentDate || '-' }}</span>
             </button>
             数据日期 {{ currentDate || '-' }} · 生成于 {{ generatedAt || '-' }}
+            <!-- ★ 单 007 T3: 条目数 + 口径标注 (去重数 vs 分区累加) -->
+            <span class="hot-item-count">
+              · 条目 {{ itemCountView.count }} 条
+              <span class="hot-item-count-basis" :title="itemCountView.basis === 'unique' ? '跨源去重后的真实条目数' : '各分区条目数累加 (同一条内容可能被重复计入)'">
+                {{ itemCountView.label }}
+              </span>
+            </span>
           </div>
         </div>
         <div class="hot-nav">
@@ -144,6 +151,8 @@ import { buildHotSections, unpackHot, isNoDataError, hasAnyBoard } from '~/utils
 import type { Group, Section } from '~/utils/hot-dashboard'
 // ★ 单 243 T2: 统计概览 (题材分布 Top 12 + 各平台数据量对比) —— 纯函数在 utils/hot-overview.ts
 import { buildGenreTop, buildPlatformRows } from '~/utils/hot-overview'
+// ★ 单 msg-20261201-007 T3: 条目数口径 (有 unique_item_count 用去重数, 没有就退回累加)
+import { resolveItemCount } from '~/utils/hot-item-count'
 
 /**
  * ★ Sprint 58 (PM msg-20261123-227) + 返工 (PM msg-20261126-240): daily-hot 数据看板 /hot
@@ -254,6 +263,24 @@ function toggleLabel(s: Section, g: Group): string {
  *   ★ 历史数据没有 degraded 字段 → 这里返回 null → 页面一个字都不多显示
  *   ★ degraded 严格 === true 才算残缺 (别把 undefined/false 当成残缺)
  */
+/** ★ 单 007 T3: 分区累加口径的条目数 (各分区条目数加起来) */
+const summedItemCount = computed(() => {
+  const d = raw.value
+  if (!d) return 0
+  let n = 0
+  for (const s of sections) n += countItems(s)
+  return n
+})
+/**
+ * ★ 单 007 T3: 看板显示的条目数
+ *   有 unique_item_count (采集侧算好的跨源去重数) → 用它, 标「跨源去重」
+ *   历史数据没有这个字段 → 退回分区累加口径, 标「分区累加」(不报错、不显示成 0)
+ */
+const itemCountView = computed(() => resolveItemCount({
+  uniqueItemCount: raw.value?.unique_item_count,
+  summedCount: summedItemCount.value,
+}))
+
 const degradedInfo = computed(() => {
   const d = raw.value || {}
   if (d.degraded !== true) return null
@@ -422,6 +449,12 @@ onMounted(load)
 .hot-link:hover { text-decoration: underline; }
 .hot-title-plain { color: var(--text-0); }
 .hot-sub { font-size: 11px; margin-left: 8px; }
+/* ★ 单 007 T3: 条目数 + 口径标签 */
+.hot-item-count { white-space: nowrap; }
+.hot-item-count-basis {
+  margin-left: 4px; padding: 1px 6px; border-radius: 99px; font-size: 10.5px;
+  background: rgba(76, 125, 255, 0.12); color: var(--accent-dark, #4c7dff);
+}
 /* ★ 单 007 T1: 残缺日提示条 (正常日不出现) */
 .hot-degraded { border-color: var(--warning, #f59e0b); background: var(--warning-bg, rgba(245, 158, 11, 0.08)); padding: 12px 14px; }
 .hot-degraded-title { font-size: 12px; font-weight: 700; color: var(--warning, #f59e0b); margin-bottom: 6px; }

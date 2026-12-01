@@ -29,8 +29,14 @@ export const KEEP_FULL_KEYS = ['genre_stats', 'sources_count']
  *   ★ 必须进【保留名单】: 裁剪是按名单保留的, 不在名单里的字段会被递归裁掉
  */
 export const DEGRADED_KEYS = ['degraded', 'degraded_reasons', 'failed_sources', 'stale_sources', 'source_status']
-/** ★ 默认保留名单 = 完整保留的 key + 残缺标记 key (裁剪时这些字段原样带出) */
-export const DEFAULT_KEEP_KEYS: string[] = [...KEEP_FULL_KEYS, ...DEGRADED_KEYS]
+/**
+ * ★ 单 msg-20261201-007 T3: 去重后的条目数 (跨源全局去重)
+ *   ★ 值由采集侧算好写进 raw 顶层 —— 后端只原样带出, 不自己实现去重
+ *   ★ 与那五个 degraded 字段走【同一套保留机制】(必须在裁剪后的输出里被保留下来)
+ */
+export const UNIQUE_ITEM_COUNT_KEY = 'unique_item_count'
+/** ★ 默认保留名单 = 完整保留的 key + 残缺标记 key + 去重条目数 (裁剪时这些字段原样带出) */
+export const DEFAULT_KEEP_KEYS: string[] = [...KEEP_FULL_KEYS, ...DEGRADED_KEYS, UNIQUE_ITEM_COUNT_KEY]
 /** 绝对热度数值字段 (按优先级) —— ★ 不含 rank / position (那是名次不是热度) */
 export const HEAT_FIELDS = ['like_num', 'like', 'hot', 'view', 'count', 'fans'] as const
 
