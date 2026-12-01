@@ -415,6 +415,11 @@ export const videoMerges = sqliteTable('video_merges', {
   model: text('model'),
   status: text('status').default('pending'),
   scenes: text('scenes'), // JSON
+  // ★ 单 msg-20261201-010: 这次拼接【入片的是哪几镜】(JSON 数组 of storyboard.id)
+  //   部分拼接时用来回看『这条成片是哪几镜拼出来的』; 整集老路径写 null
+  storyboardIds: text('storyboard_ids'),
+  // ★ 单 msg-20261201-010: 勾选但最终没合成成功而被跳过的镜 (JSON 数组 of {id, storyboard_number, reason})
+  skippedStoryboards: text('skipped_storyboards'),
   mergedUrl: text('merged_url'),
   duration: integer('duration'),
   taskId: text('task_id'),

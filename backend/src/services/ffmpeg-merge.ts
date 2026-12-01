@@ -50,6 +50,12 @@ import {
 import {
   TARGET_PIX_FMT, canCopyClipWithoutTranscode,
 } from './merge-codec-spec.js'
+// ★ 单 msg-20261201-010: 拼接导出支持【勾选分镜】—— 纯逻辑 (选哪些 / 顺序 / 镜缝重映射)
+import {
+  remapGapsBySelection,
+  type MergeCandidate,
+  type MergeSelection,
+} from './merge-selection.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const STORAGE_ROOT = process.env.STORAGE_PATH || path.resolve(__dirname, '../../../data/static')
@@ -94,6 +100,17 @@ export async function mergeEpisodeVideos(
     sfx?: MergeSfxConfig | null
     /** ★ Sprint 40 T4: 片头 / 集数卡 (不传或 enabled=false = 不加片头) */
     titleCard?: MergeTitleCardConfig | null
+    /**
+     * ★ 单 msg-20261201-010: 勾选模式的选择结果 (不传 / mode='all' = 整集 = 与改动前逐字一致)
+     */
+    selection?: MergeSelection | null
+    /**
+     * ★ 单 msg-20261201-010: 勾到【还没合成】的镜时, 由调用方注入"先把它合成掉"的能力
+     *   (路由层注入 → 避免 ffmpeg-merge ↔ ffmpeg-compose 的循环依赖)
+     */
+    prepareClips?: (
+      candidates: MergeCandidate[],
+    ) => Promise<Map<number, { ok: boolean; url?: string; reason?: string }>>
   },
 ): Promise<number> {
   const storyboards = db.select().from(schema.storyboards)
@@ -101,17 +118,32 @@ export async function mergeEpisodeVideos(
     .orderBy(schema.storyboards.storyboardNumber)
     .all()
 
+  const selection = options?.selection || null
+  const explicitMode = selection?.mode === 'explicit'
+
+  // ── 整集模式 (老路径): 行为必须与改动前逐字一致 ──
   const composedStoryboards = storyboards.filter(sb => !!sb.composedVideoUrl)
-  if (composedStoryboards.length !== storyboards.length) {
+  if (!explicitMode && composedStoryboards.length !== storyboards.length) {
     throw new Error(`Only composed storyboards can be merged (${composedStoryboards.length}/${storyboards.length} ready)`)
   }
-  const videos = composedStoryboards
-    .map(sb => sb.composedVideoUrl)
-    .filter(Boolean) as string[]
+  // ★ 单 010 勾选模式: 只算【选中的且已合成】的那些 (未选中的已合成片不进这次拼接)
+  const videos = explicitMode
+    ? (selection?.ready || []).map(c => c.composedVideoUrl).filter(Boolean) as string[]
+    : (composedStoryboards.map(sb => sb.composedVideoUrl).filter(Boolean) as string[])
 
-  if (videos.length === 0) throw new Error('No videos to merge')
+  if (!explicitMode && videos.length === 0) throw new Error('No videos to merge')
 
-  logTaskStart('MergeTask', 'episode-merge', { episodeId, dramaId, clips: videos.length })
+  // ★ 单 010: 勾选模式 → 这批镜是【用户勾的】(按镜号升序), 不是全量
+  const selectedCandidates = explicitMode ? (selection?.selected || []) : []
+  if (explicitMode && selectedCandidates.length === 0) {
+    throw new Error('至少选择一个分镜才能拼接')
+  }
+
+  logTaskStart('MergeTask', 'episode-merge', {
+    episodeId, dramaId,
+    clips: explicitMode ? selectedCandidates.length : videos.length,
+    mode: explicitMode ? 'partial-selection' : 'full-episode',
+  })
 
   // 创建 merge 记录
   const ts = now()
@@ -123,15 +155,83 @@ export async function mergeEpisodeVideos(
     model: 'ffmpeg-concat-h264-aac',
     status: 'processing',
     scenes: JSON.stringify(videos),
+    // ★ 单 010: 记下这次拼了哪几镜 (partial 时用户要看得到)
+    storyboardIds: explicitMode ? JSON.stringify(selectedCandidates.map(c => c.id)) : null,
     createdAt: ts,
   }).run()
   const mergeId = Number(res.lastInsertRowid)
 
   // 异步执行 (★ Sprint 39 T2: 逐镜缝转场配置透传给拼接执行)
-  doMerge(
-    mergeId, episodeId, videos, options?.transitions, options?.grade, options?.subtitleStage,
-    composedStoryboards, options?.bgm, options?.sfx, options?.titleCard,
-  ).catch(err => {
+  const runMerge = async () => {
+    if (!explicitMode) {
+      // ★ 整集: 老流程一字不改
+      await doMerge(
+        mergeId, episodeId, videos, options?.transitions, options?.grade, options?.subtitleStage,
+        composedStoryboards, options?.bgm, options?.sfx, options?.titleCard,
+      )
+      return
+    }
+
+    // ★ 单 010 勾选模式: 选中的镜里, 还没合成的先合成掉 (不许静默少镜)
+    const sbById = new Map(storyboards.map(sb => [sb.id, sb]))
+    const listIndexById = new Map(storyboards.map((sb, i) => [sb.id, i]))
+    const composeResults = selection?.needsCompose?.length && options?.prepareClips
+      ? await options.prepareClips(selection.needsCompose)
+      : new Map<number, { ok: boolean; url?: string; reason?: string }>()
+
+    const finalClips: Array<{ sb: any; url: string }> = []
+    const skipped: Array<{ id: number; storyboard_number: number; reason: string }> = []
+    for (const c of selectedCandidates) {
+      const sb = sbById.get(c.id)
+      if (!sb) continue
+      if (c.composedVideoUrl) {
+        finalClips.push({ sb, url: c.composedVideoUrl })
+        continue
+      }
+      const r = composeResults.get(c.id)
+      if (r?.ok && r.url) {
+        finalClips.push({ sb, url: r.url })
+      } else {
+        skipped.push({
+          id: c.id,
+          storyboard_number: c.storyboardNumber,
+          reason: r?.reason || '合成失败 (未返回错误信息)',
+        })
+      }
+    }
+
+    // 把最终入片的镜与被跳过的镜落进 merge 记录 (用户能查到这次拼了什么)
+    db.update(schema.videoMerges)
+      .set({
+        scenes: JSON.stringify(finalClips.map(c => c.url)),
+        skippedStoryboards: JSON.stringify(skipped),
+      })
+      .where(eq(schema.videoMerges.id, mergeId)).run()
+
+    if (skipped.length) {
+      logTaskWarn('MergeTask', 'merge-selection-skipped', {
+        mergeId, episodeId,
+        skipped: skipped.map(s => ({ id: s.id, shot: s.storyboard_number, reason: s.reason })),
+        hint: '选中的镜里有几个没合成成功 → 已跳过并在结果里回报 (其余照常拼)',
+      })
+    }
+    if (!finalClips.length) {
+      throw new Error(`选中的 ${selectedCandidates.length} 个分镜一个都没合成成功, 无法拼接`)
+    }
+
+    // ★ 镜缝按【选中集合里的相邻关系】重映射 (原来标给某镜的转场, 只在前一个镜也被选中时生效)
+    const listPositions = finalClips.map(c => listIndexById.get(c.sb.id) ?? 0)
+    // ★ 部分拼接不许覆盖整集成片字段 (episodes.videoUrl = 整集成片)
+    const writeBack = finalClips.length === storyboards.length
+    await doMerge(
+      mergeId, episodeId, finalClips.map(c => c.url),
+      options?.transitions, options?.grade, options?.subtitleStage,
+      finalClips.map(c => c.sb), options?.bgm, options?.sfx, options?.titleCard,
+      { listPositions, writeBack },
+    )
+  }
+
+  runMerge().catch(err => {
     logTaskError('MergeTask', 'episode-merge', { mergeId, episodeId, error: err.message })
     console.error(`[Merge] Failed:`, err)
     db.update(schema.videoMerges)
@@ -833,6 +933,11 @@ async function doMerge(
   sfxConfig?: MergeSfxConfig | null,
   /** ★ Sprint 40 T4: 片头 / 集数卡配置 (默认关) */
   titleCardConfig?: MergeTitleCardConfig | null,
+  /**
+   * ★ 单 msg-20261201-010 勾选模式: 这次入片的镜在【原分镜列表】里的位置 + 要不要写回整集成片字段
+   *   (不传 = 整集老路径 → 镜缝不重映射, 照旧写回 episodes.videoUrl)
+   */
+  clipMeta?: { listPositions: number[]; writeBack: boolean },
 ) {
   // 输出文件 (先定路径, 归一化与两种拼接方式都写到这里)
   const outputDir = path.join(STORAGE_ROOT, 'merged')
@@ -846,7 +951,29 @@ async function doMerge(
   //   ★ Sprint 40 T4: 开了片头 → 链里多一个片段 → 镜缝数 +1 (用户配置的镜缝序号整体 +1, 前端已处理)
   const cardEnabled = !!titleCardConfig?.enabled
   const chainClipCount = (cardEnabled ? 1 : 0) + videos.length
-  const transitions = buildTransitionList(transitionConfig, Math.max(0, chainClipCount - 1))
+  // ★ 单 010 勾选模式: 镜缝按【选中集合里的相邻关系】重映射 ——
+  //   原配置里标给某镜的转场, 只有当它在选中集合里的前一个镜也被选中才生效
+  //   (例: 勾 #1 与 #3 → 新链 1→3 用【原 #1 后面】的转场; 原 #2 后面那个不生效)
+  let transitionConfigForChain = transitionConfig
+  let sfxConfigForChain = sfxConfig
+  if (clipMeta?.listPositions?.length) {
+    const cardOffset = cardEnabled ? 1 : 0
+    const remappedTransitions = remapGapsBySelection(transitionConfig?.gaps, {
+      cardOffset, clipListPositions: clipMeta.listPositions,
+    })
+    transitionConfigForChain = { ...(transitionConfig || {}), gaps: remappedTransitions }
+    const sfxGaps = sfxConfig?.gaps || []
+    if (sfxGaps.length) {
+      const remappedSfx = remapGapsBySelection(sfxGaps, {
+        cardOffset, clipListPositions: clipMeta.listPositions,
+      })
+      sfxConfigForChain = {
+        volumeDb: sfxConfig?.volumeDb ?? DEFAULT_MERGE_SFX.volumeDb,
+        gaps: remappedSfx,
+      }
+    }
+  }
+  const transitions = buildTransitionList(transitionConfigForChain, Math.max(0, chainClipCount - 1))
   if (encode.rejectedPreset) {
     logTaskWarn('MergeTask', 'merge-preset-rejected', {
       mergeId, episodeId,
@@ -1005,8 +1132,8 @@ async function doMerge(
         gradeConfig,
         mergedSrtPath,
         bgmSource,
-        // ★ Sprint 40 T3: 逐镜缝音效
-        sfxConfig,
+        // ★ Sprint 40 T3: 逐镜缝音效 (★ 单 010: 勾选模式下用重映射后的那份)
+        sfxConfigForChain,
         // ★ Sprint 40 T4: 片头 (第 0 个片段)
         card,
       )
@@ -1115,7 +1242,7 @@ async function doMerge(
         }
         // ★ Sprint 40 T3: 音效 (硬切路径的切点 = 前面各镜的累计时长)
         const sfxFiles: Array<{ path: string; gapIndex: number; startSec: number }> = []
-        if (sfxConfig?.gaps?.length) {
+        if (sfxConfigForChain?.gaps?.length) {
           const gapStarts: number[] = []
           let acc = fallbackCardPath ? (cardRender?.durationSec ?? 0) : 0
           for (let i = 0; i < normalized.length - 1; i++) {
@@ -1123,7 +1250,7 @@ async function doMerge(
             acc += normalizedProbes[i]?.durationSec || 0
           }
           const placements: SfxPlacement[] = []
-          for (const g of sfxConfig.gaps) {
+          for (const g of sfxConfigForChain.gaps) {
             const start = gapStarts[g.index]
             if (start == null) continue
             const abs = resolveSfxPath(g.file)
@@ -1135,7 +1262,7 @@ async function doMerge(
             sfxFiles.push({ path: abs, gapIndex: g.index, startSec: start })
           }
           if (placements.length) {
-            const chain = buildSfxMixChain(audioLabel, sfxConfig, placements, nextInput)
+            const chain = buildSfxMixChain(audioLabel, sfxConfigForChain, placements, nextInput)
             audioFilters.push(...chain.filters)
             audioLabel = chain.audioOutLabel
             nextInput += placements.length
@@ -1220,9 +1347,18 @@ async function doMerge(
     .where(eq(schema.videoMerges.id, mergeId)).run()
 
   // 更新 episode
-  db.update(schema.episodes)
-    .set({ videoUrl: mergedRelative, updatedAt: now() })
-    .where(eq(schema.episodes.id, episodeId)).run()
+  //   ★ 单 010: 部分拼接【不覆盖】整集成片字段 (episodes.videoUrl 代表整集成片)
+  //     → 只在这次拼的是全集时才写回 (partial 时用户看 video_merges 记录里的那条)
+  if (clipMeta?.writeBack !== false) {
+    db.update(schema.episodes)
+      .set({ videoUrl: mergedRelative, updatedAt: now() })
+      .where(eq(schema.episodes.id, episodeId)).run()
+  } else {
+    logTaskProgress('MergeTask', 'merge-partial-no-episode-writeback', {
+      mergeId, episodeId,
+      hint: '部分拼接 → 不覆盖 episodes.videoUrl (那个字段代表整集成片); 这次的成片在 merge 记录里',
+    })
+  }
 
   // ── ★ Sprint 39 T5 (PM msg-20261111-169): 拼接流程日志补全 ──
   //   ★ 没有配置时也记录默认值 (不然事后分不清『没配』还是『没记』)
@@ -1262,9 +1398,9 @@ async function doMerge(
       : { enabled: false },
     // ★ Sprint 40 T3: 音效 (逐镜缝; 详细落位见 MergeTask/sfx-mix-done)
     sfx: {
-      enabled: !!(sfxConfig?.gaps?.length),
+      enabled: !!(sfxConfigForChain?.gaps?.length),
       volumeDb: sfxConfig?.volumeDb ?? DEFAULT_MERGE_SFX.volumeDb,
-      count: sfxConfig?.gaps?.length ?? 0,
+      count: sfxConfigForChain?.gaps?.length ?? 0,
     },
     // 链内片段数 (★ 开了片头 = 镜头数 + 1)
     fragments: chainClipCount,

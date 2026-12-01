@@ -86,9 +86,13 @@ export interface MergePackResult {
 
 /**
  * 构建本集的素材包 (ZIP)。
+ * @param opts.storyboardIds ★ 单 msg-20261201-010: 只导出【选中的镜】(不传 = 整集 = 与改动前一致)
  * @throws 本集还有镜没合成完 → 抛错 (message 里列出缺哪几镜)
  */
-export async function buildMergeExportPack(episodeId: number): Promise<MergePackResult> {
+export async function buildMergeExportPack(
+  episodeId: number,
+  opts?: { storyboardIds?: number[] | null },
+): Promise<MergePackResult> {
   const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId)).all()
   if (!ep) throw new Error(`Episode ${episodeId} not found`)
   const [drama] = db.select().from(schema.dramas).where(eq(schema.dramas.id, ep.dramaId)).all()
@@ -99,8 +103,20 @@ export async function buildMergeExportPack(episodeId: number): Promise<MergePack
     .all()
   if (!sbs.length) throw new Error('本集没有镜头, 无法导出素材包')
 
+  // ★ 单 010: 只导出【选中的镜】(勾选范围; 不传 = 整集 = 与改动前逐字一致)
+  let targetSbs = sbs
+  if (opts?.storyboardIds) {
+    const wanted = new Set(opts.storyboardIds.map(Number).filter(n => Number.isInteger(n)))
+    const notInEpisode = [...wanted].filter(id => !sbs.some(sb => sb.id === id))
+    if (notInEpisode.length) {
+      throw new Error(`分镜 ${notInEpisode.join('、')} 不属于本集, 无法导出素材包`)
+    }
+    targetSbs = sbs.filter(sb => wanted.has(sb.id))
+    if (!targetSbs.length) throw new Error('至少选择一个分镜才能导出素材包')
+  }
+
   // ★ 没合成完的镜 → 明确报错并列出缺哪几镜 (不导半成品包)
-  const missing = sbs.filter(sb => !sb.composedVideoUrl)
+  const missing = targetSbs.filter(sb => !sb.composedVideoUrl)
   if (missing.length) {
     throw new Error(
       `还有 ${missing.length} 个镜头没合成完, 不能导出素材包: `
@@ -109,7 +125,7 @@ export async function buildMergeExportPack(episodeId: number): Promise<MergePack
   }
 
   // 场景 / 角色 / 道具 的名字
-  const sceneIds = [...new Set(sbs.map(sb => sb.sceneId).filter(Boolean) as number[])]
+  const sceneIds = [...new Set(targetSbs.map(sb => sb.sceneId).filter(Boolean) as number[])]
   const scenes = sceneIds.length
     ? db.select().from(schema.scenes).where(inArray(schema.scenes.id, sceneIds)).all()
     : []
@@ -118,7 +134,7 @@ export async function buildMergeExportPack(episodeId: number): Promise<MergePack
   // ★ 角色/道具 都在【关联表】里 (storyboards 表上没有这两个列):
   //   角色 = storyboardCharacters, 道具 = storyboardProps
   //   ★ 踩过一次坑: 一开始去读 sb.character_ids (那列根本不存在) → manifest 里 characters[] 全是空的
-  const sbIds = sbs.map(sb => sb.id)
+  const sbIds = targetSbs.map(sb => sb.id)
   const charLinks = db.select().from(schema.storyboardCharacters)
     .where(inArray(schema.storyboardCharacters.storyboardId, sbIds)).all()
   const charIdsBySb = new Map<number, number[]>()
@@ -152,8 +168,8 @@ export async function buildMergeExportPack(episodeId: number): Promise<MergePack
   const entries: ZipEntry[] = []
   const clips: MergePackClip[] = []
   let start = 0
-  for (let i = 0; i < sbs.length; i++) {
-    const sb = sbs[i]
+  for (let i = 0; i < targetSbs.length; i++) {
+    const sb = targetSbs[i]
     const base = `sb-${pad2(i + 1)}`
     const videoAbs = toAbsPath(sb.composedVideoUrl as string)
     if (!fs.existsSync(videoAbs)) {

@@ -19,6 +19,13 @@ import {
 } from '../services/merge-stale-recovery.js'
 // ★ Sprint 40 T1 (PM msg-20261112-171): 导出素材包 (manifest.json + clips/ + subtitles/ + bgm/)
 import { buildMergeExportPack } from '../services/merge-export-pack.js'
+// ★ 单 msg-20261201-010: 勾选分镜 —— 纯逻辑 + 单镜合成能力 (拼接前把还没合成的镜合成掉)
+import {
+  resolveMergeSelection,
+  type MergeCandidate,
+  type MergeSelection,
+} from '../services/merge-selection.js'
+import { composeStoryboardWithRetry } from '../services/ffmpeg-compose.js'
 import { toSnakeCase } from '../utils/transform.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 
@@ -51,6 +58,38 @@ app.post('/episodes/:id/merge', async (c) => {
 
   let body: any = {}
   try { body = await c.req.json() } catch { body = {} }
+
+  // ── ★ 单 msg-20261201-010: 勾选分镜 (不传 storyboardIds = 整集老路径, 行为一字不变) ──
+  const storyboardRows = db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .orderBy(schema.storyboards.storyboardNumber)
+    .all()
+  const candidates: MergeCandidate[] = storyboardRows.map((sb: any, i: number) => ({
+    id: sb.id,
+    listIndex: i,
+    storyboardNumber: sb.storyboardNumber,
+    videoUrl: sb.videoUrl,
+    composedVideoUrl: sb.composedVideoUrl,
+    duration: sb.duration,
+  }))
+  let selection: MergeSelection | null = null
+  if (body?.storyboardIds != null) {
+    const res = resolveMergeSelection(candidates, body.storyboardIds)
+    if (!res.ok) {
+      logTaskWarn('MergeAPI', 'episode-merge-invalid-selection', {
+        episodeId, dramaId: ep.dramaId, error: res.error,
+        hint: '勾选范围不合法 → 已拒绝, 没有新建 merge 记录',
+      })
+      return badRequest(c, res.error)
+    }
+    selection = res.selection
+    logTaskProgress('MergeAPI', 'episode-merge-selection', {
+      episodeId, dramaId: ep.dramaId,
+      selected: selection.selected.length,
+      total: candidates.length,
+      needsCompose: selection.needsCompose.length,
+    })
+  }
 
   // ★ Sprint 39 T2 (PM msg-20261111-169): 逐镜缝转场配置校验 ——
   //   非法类型 / 非法时长【在这里就被挡住】(可读提示), 不建 merge 记录 → 不产生 failed 脏数据/半成品成片
@@ -174,6 +213,21 @@ app.post('/episodes/:id/merge', async (c) => {
     logTaskStart('MergeAPI', 'episode-merge', { episodeId, dramaId: ep.dramaId })
     const mergeId = await mergeEpisodeVideos(episodeId, ep.dramaId, {
       transitions: t.config, grade, subtitleStage, bgm, sfx, titleCard,
+      // ★ 单 010: 勾选范围 (不传 = 整集老路径)
+      selection: selection,
+      // ★ 单 010: 勾到还没合成的镜 → 拼接前先把它合成掉 (失败 → 回报跳过的镜号, 不静默少镜)
+      prepareClips: async (cands: MergeCandidate[]) => {
+        const out = new Map<number, { ok: boolean; url?: string; reason?: string }>()
+        for (const cand of cands) {
+          try {
+            const url = await composeStoryboardWithRetry(cand.id)
+            out.set(cand.id, { ok: true, url })
+          } catch (e: any) {
+            out.set(cand.id, { ok: false, reason: e?.message || String(e) })
+          }
+        }
+        return out
+      },
     })
     logTaskSuccess('MergeAPI', 'episode-merge', { episodeId, mergeId })
     return success(c, { merge_id: mergeId, status: 'processing' })
@@ -190,8 +244,14 @@ app.post('/episodes/:id/merge', async (c) => {
 //   ★ 本集还有镜没合成完 → 400 + 列出缺哪几镜 (不导半成品包)。
 app.get('/episodes/:id/merge/export-pack', async (c) => {
   const episodeId = Number(c.req.param('id'))
+  // ★ 单 010: 素材包只包含【选中的镜】 (?storyboardIds=1,2,3; 不传 = 整集 = 与改动前一致)
+  const rawIds = c.req.query('storyboardIds')
+  let storyboardIds: number[] | null = null
+  if (rawIds != null && String(rawIds).trim() !== '') {
+    storyboardIds = String(rawIds).split(',').map(x => Number(x.trim())).filter(n => Number.isInteger(n))
+  }
   try {
-    const pack = await buildMergeExportPack(episodeId)
+    const pack = await buildMergeExportPack(episodeId, { storyboardIds })
     logTaskSuccess('MergeAPI', 'episode-export-pack', {
       episodeId,
       zip: pack.zipName,
@@ -284,7 +344,27 @@ app.get('/episodes/:id/merge', async (c) => {
   // ★ Sprint 40 追加单 174: 告诉前端这条是不是已经僵死 (超过阈值的 processing)
   //   → 前端别无限期显示『拼接中...』, 让用户能重新发起
   row.stale = isStaleMerge(latest)
+  // ★ 单 010: 这次拼了哪几镜 + 被跳过的镜 (JSON 字符串 → 数组, 前端直接显示)
+  row.storyboard_ids = parseJsonArray(row.storyboard_ids)
+  row.skipped_storyboards = parseJsonArray(row.skipped_storyboards)
+  // ★ 单 010: 是不是部分拼接 (入片镜数 < 本集镜数) → 前端据此提示『这次没覆盖整集』
+  const sbTotal = db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId)).all().length
+  row.partial = Array.isArray(row.storyboard_ids)
+    ? row.storyboard_ids.length < sbTotal
+    : false
+  row.episode_storyboard_total = sbTotal
   return success(c, row)
 })
 
 export default app
+
+/** JSON 字符串 → 数组 (解析失败就返回 null, 不抛) */
+function parseJsonArray(raw: any): any[] | null {
+  if (raw == null) return null
+  if (Array.isArray(raw)) return raw
+  try {
+    const v = JSON.parse(String(raw))
+    return Array.isArray(v) ? v : null
+  } catch { return null }
+}
