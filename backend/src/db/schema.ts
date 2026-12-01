@@ -504,6 +504,9 @@ export const cronRuns = sqliteTable('cron_runs', {
   source: text('source').notNull().default('unknown'),
   // ★ 命中的档位 key, 形如 '2026-11-25_2315' (老记录为空)
   slot: text('slot'),
+  // ★ 单 msg-20261201-007 T2: 本次跑是不是【残缺】(采集侧跑批结束才知道)
+  //   1 = 残缺 / 0 = 完整 / NULL = 没标记过 (★ 存量行保持 NULL, 不回填)
+  degraded: integer('degraded'),
 })
 
 /**

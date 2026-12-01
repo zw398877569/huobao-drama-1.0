@@ -22,6 +22,8 @@ import { now } from '../utils/response.js'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger.js'
 // ★ Sprint 57 T2-A (PM msg-20261123-226): 调度健康度 (应跑 N / 实跑 M / 漏跑 K) —— 纯逻辑在 services/cron-health.ts
 import { computeAllTaskHealth, parseSlots, isProtectedTaskName, dayRange, normalizeSource } from '../services/cron-health.js'
+// ★ 单 msg-20261201-007 T2: 本次跑是否残缺 (采集侧跑批结束时才带上来)
+import { normalizeDegradedFlag, degradedForRead, hasDegradedField } from '../services/cron-degraded.js'
 
 const app = new Hono()
 
@@ -100,6 +102,8 @@ app.post('/runs', async (c) => {
   // ★ Sprint 57 T2-A: 区分【定时跑】与【手动跑】—— 没有它就分不清"定时器死了"与"手动调试跑"
   const source = normalizeSource(body.source)
   const slot = typeof body.slot === 'string' && body.slot.trim() ? body.slot.trim() : null
+  // ★ 单 007 T2: 残缺标记 (创建时一般还没有 → 缺省存 NULL, 不当 false)
+  const degraded = normalizeDegradedFlag(body.degraded)
   if (!runId || typeof runId !== 'string') return badRequest(c, 'runId required (string)')
   if (!name || typeof name !== 'string') return badRequest(c, 'name required (string)')
   if (typeof startedAt !== 'number') return badRequest(c, 'startedAt required (number, unix ms)')
@@ -109,7 +113,7 @@ app.post('/runs', async (c) => {
     db.insert(schema.cronRuns).values({
       runId, name, status: 'running',
       startedAt, createdAt: ts, updatedAt: ts,
-      source, slot,
+      source, slot, degraded,
     }).run()
     return created(c, { runId })
   } catch (e: any) {
@@ -127,6 +131,10 @@ app.patch('/runs/:runId', async (c) => {
   let body: any
   try { body = await c.req.json() } catch { return badRequest(c, 'invalid json body') }
   const { status, endedAt, exitCode, output, outputs } = body
+  // ★ 单 007 T2: 跑批【结束】时采集侧带上的残缺标记 —— 这里必须解构并落库,
+  //   不解构的话它会被静默忽略 (不报 400 也不入库 = 字段发了但永远存不进去)
+  //   ★ 没传 → 不动这一列 (保留原值); 传了 (含 null) → 照写
+  const degradedPatch = hasDegradedField(body) ? { degraded: normalizeDegradedFlag(body.degraded) } : {}
   if (status !== 'success' && status !== 'failed') {
     return badRequest(c, 'status must be "success" or "failed"')
   }
@@ -158,10 +166,14 @@ app.patch('/runs/:runId', async (c) => {
       outputs: trimmedOutputs,
       durationMs,
       updatedAt: now(),
+      ...degradedPatch,
     })
     .where(eq(schema.cronRuns.runId, runId))
     .run()
-  return success(c, { runId, durationMs })
+  // ★ 回读一次: 没传 degraded 时不动那一列 —— 回执里的值必须是【库里真实存着的值】
+  const [after] = db.select().from(schema.cronRuns)
+    .where(eq(schema.cronRuns.runId, runId)).all()
+  return success(c, { runId, durationMs, degraded: degradedForRead(after?.degraded) })
 })
 
 /** 列表查询 — 支持 date / status / name 过滤 */
@@ -193,13 +205,15 @@ app.get('/runs', async (c) => {
   const rows = q.orderBy(desc(schema.cronRuns.startedAt)).limit(limit).all()
 
   // 聚合 stats + parse outputs
-  const stats: { total: number; success: number; failed: number; running: number; avgDurationMs: number; suspectZeroDuration: number } = { total: rows.length, success: 0, failed: 0, running: 0, avgDurationMs: 0, suspectZeroDuration: 0 }
+  const stats: { total: number; success: number; failed: number; running: number; avgDurationMs: number; suspectZeroDuration: number; degraded: number } = { total: rows.length, success: 0, failed: 0, running: 0, avgDurationMs: 0, suspectZeroDuration: 0, degraded: 0 }
   let totalDur = 0, durCount = 0
   // ★ Sprint 57 T2-A: duration_ms=0 且 success 的记录 → 明确标记 (不拒收, 但看板要能看出可疑)
   const runs = rows.map(r => ({
     ...r,
     outputs: parseOutputs(r.outputs),
     suspectZeroDuration: r.status === 'success' && typeof r.durationMs === 'number' && r.durationMs === 0,
+    // ★ 单 007 T2: 残缺标记 → 前端能区分【残缺的跑】与【正常的跑】(存量行 = null = 没标记过)
+    degraded: degradedForRead(r.degraded),
   }))
   for (const r of runs) {
     if (r.status === 'success') stats.success++
@@ -209,6 +223,8 @@ app.get('/runs', async (c) => {
   }
   stats.avgDurationMs = durCount > 0 ? Math.round(totalDur / durCount) : 0
   stats.suspectZeroDuration = runs.filter((r: any) => r.suspectZeroDuration).length
+  // ★ 单 007 T2: 这批跑里有几个是【残缺】的 (degraded === true)
+  stats.degraded = runs.filter((r: any) => r.degraded === true).length
 
   // ★ Sprint 57 T2-A: 调度健康度 (应跑 N / 实跑 M / 漏跑 K) —— 按 cron_schedules 的档位表算
   let health: any[] = []
@@ -297,7 +313,7 @@ app.get('/runs/:runId', async (c) => {
   const [row] = db.select().from(schema.cronRuns)
     .where(eq(schema.cronRuns.runId, runId)).all()
   if (!row) return success(c, null)
-  return success(c, { ...row, outputs: parseOutputs(row.outputs) })
+  return success(c, { ...row, outputs: parseOutputs(row.outputs), degraded: degradedForRead(row.degraded) })
 })
 
 /** POST /runs/:runId/log — 增量: wrapper 上传完整 log (末尾 ~50KB)

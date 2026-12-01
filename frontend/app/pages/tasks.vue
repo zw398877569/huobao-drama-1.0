@@ -46,6 +46,8 @@ const date = ref(todayStr(-1))         // 默认昨天
 const statusFilter = ref<string>('')   // '' / running / success / failed
 const nameFilter = ref<string>('')
 const runs = ref<any[]>([])
+/** ★ 单 007 T2: 这批跑里【残缺】的次数 (degraded === true; null = 没标记过, 不算) */
+const degradedRunCount = computed(() => runs.value.filter(r => r?.degraded === true).length)
 const stats = ref<{ total: number; success: number; failed: number; running: number; avgDurationMs: number }>(
   { total: 0, success: 0, failed: 0, running: 0, avgDurationMs: 0 }
 )
@@ -384,6 +386,11 @@ onMounted(load)
       </div>
     </div>
 
+    <!-- ★ 单 007 T2: 残缺的跑 —— 一眼能看出这批里哪几次的数据不完整 -->
+    <div v-if="degradedRunCount > 0" class="tasks-degraded-note">
+      本次查询里有 <b>{{ degradedRunCount }}</b> 次跑是<span class="tasks-degraded-strong">残缺</span>的（数据不完整，但退出码可能是 0）
+    </div>
+
     <!-- 表格 -->
     <div class="tasks-table-wrap">
       <table class="tasks-table">
@@ -417,6 +424,8 @@ onMounted(load)
             <td>{{ r.name }}</td>
             <td>
               <span :class="['tag', statusBadge(r.status)]">{{ statusTag(r.status).label }}</span>
+              <!-- ★ 单 007 T2: 本次跑【残缺】(采集侧跑批结束时标记) —— 与"成功但数据不全"区分开 -->
+              <span v-if="r.degraded === true" class="tag tag-degraded" title="这次跑的数据不完整 (采集侧标记)">残缺</span>
             </td>
             <td class="mono">{{ r.exitCode ?? '—' }}</td>
             <td class="mono">{{ fmtDur(r.durationMs) }}</td>
@@ -637,6 +646,13 @@ onMounted(load)
 .tag-error { background: rgba(220, 53, 69, 0.15); color: #dc3545; }
 .tag-pending { background: rgba(76, 125, 255, 0.15); color: var(--accent-dark); }
 .tag-default { background: var(--bg-2); color: var(--text-3); }
+/* ★ 单 007 T2: 残缺的跑 (数据不完整, 但退出码可能是 0) */
+.tag-degraded { background: rgba(245, 158, 11, 0.16); color: #d97706; margin-left: 4px; }
+.tasks-degraded-note {
+  margin: 8px 0 6px; padding: 6px 10px; font-size: 11.5px; color: var(--text-2);
+  background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px;
+}
+.tasks-degraded-strong { color: #d97706; font-weight: 700; }
 
 /* 详情抽屉 */
 .tasks-detail-mask {

@@ -446,6 +446,9 @@ function ensureColumn(table: string, column: string, definition: string) {
 //   老记录不动 (source 默认 unknown -> 不计入"实跑", 宁可显示漏跑也不虚报全绿)
 ensureColumn('cron_runs', 'source', "TEXT NOT NULL DEFAULT 'unknown'")
 ensureColumn('cron_runs', 'slot', 'TEXT')
+// ★ 单 msg-20261201-007 T2: cron_runs 加 degraded (本次跑是否残缺)
+//   ★ 存量行保持 NULL (不回填、不改任何存量数据) —— 加列走 ensureColumn 幂等机制
+ensureColumn('cron_runs', 'degraded', 'INTEGER')
 // ★ 单 msg-20261201-010: video_merges 加两列 (勾选分镜)
 //   存量行的这两列保持 NULL (不改任何存量数据) —— 加列走 ensureColumn 幂等机制
 ensureColumn('video_merges', 'storyboard_ids', 'TEXT')
