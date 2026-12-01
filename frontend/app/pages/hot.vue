@@ -41,6 +41,21 @@
     </div>
 
     <template v-else>
+      <!-- ★ 单 007 T1: 残缺日提示 (只有 degraded 严格为 true 才显示;
+           正常日一个字都不加 —— 与改动前逐字一致; 完全没有数据走上面的空状态, 不混成"抓取失败") -->
+      <section v-if="degradedInfo" class="card hot-degraded">
+        <div class="hot-degraded-title">当日抓取失败，数据不完整</div>
+        <div v-if="degradedInfo.failed.length" class="hot-degraded-line">
+          失败的源（{{ degradedInfo.failed.length }} 个）：{{ degradedInfo.failed.join('、') }}
+        </div>
+        <div v-if="degradedInfo.stale.length" class="hot-degraded-line">
+          数据陈旧的源（{{ degradedInfo.stale.length }} 个）：{{ degradedInfo.stale.join('、') }}
+        </div>
+        <div v-if="degradedInfo.reasons.length" class="hot-degraded-line">
+          原因：{{ degradedInfo.reasons.join('；') }}
+        </div>
+      </section>
+
       <!-- ★ 单 243 T2: 统计概览 (页头正下方, 8 个分区列表的上方) —— 两个图并排 -->
       <section class="hot-overview">
         <div class="card hot-chart">
@@ -233,6 +248,23 @@ function toggleLabel(s: Section, g: Group): string {
   return isExpanded(s, g) ? '收起' : `展开全部 ${g.items.length} 条`
 }
 
+/**
+ * ★ 单 007 T1: 当日是不是【残缺】(抓取失败 / 取数为 0 / 数据陈旧)
+ *   ★ 判定在采集侧 (Data 写在 raw 顶层) —— 前端只读, 不自己判
+ *   ★ 历史数据没有 degraded 字段 → 这里返回 null → 页面一个字都不多显示
+ *   ★ degraded 严格 === true 才算残缺 (别把 undefined/false 当成残缺)
+ */
+const degradedInfo = computed(() => {
+  const d = raw.value || {}
+  if (d.degraded !== true) return null
+  const arr = (v: any): string[] => (Array.isArray(v) ? v.map(x => String(x)) : [])
+  return {
+    failed: arr(d.failed_sources),
+    stale: arr(d.stale_sources),
+    reasons: arr(d.degraded_reasons),
+  }
+})
+
 /* ── T2: 统计概览数据 (题材 Top 12 / 各平台数据量) ── */
 const genreTop = computed(() => buildGenreTop(raw.value))
 const platformRows = computed(() => buildPlatformRows(raw.value))
@@ -390,5 +422,10 @@ onMounted(load)
 .hot-link:hover { text-decoration: underline; }
 .hot-title-plain { color: var(--text-0); }
 .hot-sub { font-size: 11px; margin-left: 8px; }
+/* ★ 单 007 T1: 残缺日提示条 (正常日不出现) */
+.hot-degraded { border-color: var(--warning, #f59e0b); background: var(--warning-bg, rgba(245, 158, 11, 0.08)); padding: 12px 14px; }
+.hot-degraded-title { font-size: 12px; font-weight: 700; color: var(--warning, #f59e0b); margin-bottom: 6px; }
+.hot-degraded-line { font-size: 11px; color: var(--text-2); line-height: 1.7; word-break: break-all; }
+
 .hot-empty { padding: 14px; font-size: 12px; color: var(--text-3); }
 </style>

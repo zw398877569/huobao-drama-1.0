@@ -54,6 +54,15 @@ export const DAILY_HOT_RAW_DIR = path.join(DAILY_HOT_DIR, 'raw')
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+/**
+ * ★ 单 msg-20261201-007 T1: 原样透出到响应顶层的字段 (五个残缺标记)
+ *   degraded / degraded_reasons / failed_sources / stale_sources / source_status
+ *   ★ 值都来自采集侧上报的 raw —— 后端不自己判定, 不自己实现判定规则
+ */
+const PASSTHROUGH_TOP_KEYS = [
+  'degraded', 'degraded_reasons', 'failed_sources', 'stale_sources', 'source_status',
+]
+
 function ensureDir(): void {
   if (!fs.existsSync(DAILY_HOT_DIR)) fs.mkdirSync(DAILY_HOT_DIR, { recursive: true })
 }
@@ -207,7 +216,13 @@ app.get('/', async (c) => {
   try {
     const raw = fs.readFileSync(path.join(DAILY_HOT_DIR, `${date}.json`), 'utf-8')
     const json = JSON.parse(raw)
-    return success(c, { date, size_bytes: Buffer.byteLength(raw, 'utf-8'), available_dates: dates, data: json })
+    // ★ 单 007 T1/T3: 残缺标记与去重条目数【提到响应顶层】(data 里也有一份)
+    //   —— 历史数据没有这些字段时【不出现】(前端按"没有 degraded"处理, 不报错)
+    const payload: any = { date, size_bytes: Buffer.byteLength(raw, 'utf-8'), available_dates: dates, data: json }
+    for (const k of PASSTHROUGH_TOP_KEYS) {
+      if (json && typeof json === 'object' && json[k] !== undefined) payload[k] = json[k]
+    }
+    return success(c, payload)
   } catch (err: any) {
     return notFound(c, `读取 ${date} 失败: ${err?.message || err}`)
   }

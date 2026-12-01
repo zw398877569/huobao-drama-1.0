@@ -22,6 +22,15 @@ export const MAX_AUTHOR_LEN = 50
 export const MAX_DAILY_BYTES = 40 * 1024
 /** ★ 完整保留、不参与裁剪的顶层 key (体积小价值高) */
 export const KEEP_FULL_KEYS = ['genre_stats', 'sources_count']
+/**
+ * ★ 单 msg-20261201-007 T1: 残缺标记 (Data 侧在采集时写进 raw 顶层)
+ *   degraded (布尔) / degraded_reasons (数组) / failed_sources (数组) / stale_sources (数组) / source_status (对象)
+ *   ★ 判定规则在 Data 侧 (M3 采集脚本) —— 后端只【原样带出】, 不自己实现判定
+ *   ★ 必须进【保留名单】: 裁剪是按名单保留的, 不在名单里的字段会被递归裁掉
+ */
+export const DEGRADED_KEYS = ['degraded', 'degraded_reasons', 'failed_sources', 'stale_sources', 'source_status']
+/** ★ 默认保留名单 = 完整保留的 key + 残缺标记 key (裁剪时这些字段原样带出) */
+export const DEFAULT_KEEP_KEYS: string[] = [...KEEP_FULL_KEYS, ...DEGRADED_KEYS]
 /** 绝对热度数值字段 (按优先级) —— ★ 不含 rank / position (那是名次不是热度) */
 export const HEAT_FIELDS = ['like_num', 'like', 'hot', 'view', 'count', 'fans'] as const
 
@@ -78,7 +87,7 @@ export function trimBoardItems(items: any[], limit: number = MAX_ITEMS_PER_BOARD
  *   - dict → 逐 key 递归 (★ by_rid 这种嵌套 dict 里的 list 也会被裁)
  *   - 其它 (数字 / 字符串 / null) → 原样
  */
-export function trimValue(value: any, limit: number = MAX_ITEMS_PER_BOARD, keepKeys: string[] = KEEP_FULL_KEYS): any {
+export function trimValue(value: any, limit: number = MAX_ITEMS_PER_BOARD, keepKeys: string[] = DEFAULT_KEEP_KEYS): any {
   if (Array.isArray(value)) return trimBoardItems(value, limit)
   if (value && typeof value === 'object') {
     const out: any = {}
