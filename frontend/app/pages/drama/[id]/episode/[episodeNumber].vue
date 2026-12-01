@@ -6078,7 +6078,12 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .prod-card:hover { transform: translateY(-2px); box-shadow: 0 16px 30px rgba(20, 32, 54, 0.08); }
 .prod-cover { position: relative; aspect-ratio: 16/9; background: var(--bg-2); overflow: hidden; }
 .prod-cover img { width: 100%; height: 100%; object-fit: cover; }
-.prod-video { width: 100%; height: 100%; object-fit: cover; background: #000; display: block; }
+/* ★ msg-20261201-003: object-fit 由 cover 改 contain —— 【卡片内零视觉变化】(002 已把 .prod-cover
+   的 aspect-ratio 改成跟随剧集画幅, 容器与视频同比例时 contain 与 cover 渲染结果完全一样);
+   ★ 全屏/放大态: 原生播放器全屏时 video 按视口比例铺开, 作者样式的 cover 优先级高于 UA 对
+   :fullscreen 的 contain 默认值 → 9:16 视频被按宽铺满、上下裁掉 (人物只剩躯干) → 改 contain 兜底,
+   多余部分留黑边; 顺带把『单镜画幅与剧集不一致会被 cover 裁掉』那条遗留的可见症状一起解决。 */
+.prod-video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
 /* ★ Sprint 41 追加单 177: 封面上的播放按钮 (默认不挂 <video>, 点了才挂) */
 .prod-play-overlay {
   position: absolute; inset: 0; margin: auto;

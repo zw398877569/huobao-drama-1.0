@@ -136,16 +136,34 @@ check('宫格缩略图 .grid-history-thumb 仍是 16 / 9 且没挂 is-portrait',
 check('宫格缩略图 .latest-grid-strip-thumb 仍是 16 / 9 且没挂 is-portrait',
   /\.latest-grid-strip-thumb\s*\{[^}]*aspect-ratio: 16 \/ 9/.test(src)
   && !/\.latest-grid-strip-thumb[^{]*\{[^}]*is-portrait/.test(src))
-check('方案 A: 4 处预览容器都没用 object-fit: contain 蒙混 (容器跟画幅才是修法)',
-  ['.prod-cover {', '.prod-cover img {', '.prod-video {', '.detail-preview-media {',
-   '.detail-preview-media img {', '.asset-cover {', '.asset-cover img {',
-   '.frame-thumb {', '.frame-thumb img {']
-    .every((sel) => !cssBlock(sel).includes('contain')))
-check('页面里唯一那处 object-fit: contain 是【宫格大图 .grid-preview-img】(改动前就有, 不在本单范围)',
-  countOf('object-fit: contain') === 1 && cssBlock('.grid-preview-img {').includes('object-fit: contain'),
+check('方案 A: 4 处预览容器的【图片】规则仍是 cover (002 的修法是容器跟画幅, 不是改 img 的裁切)',
+  ['.prod-cover img {', '.detail-preview-media img {', '.asset-cover img {', '.frame-thumb img {']
+    .every((sel) => cssBlock(sel).includes('object-fit: cover')))
+check('页面里 object-fit: contain 只有 2 处: 宫格大图 .grid-preview-img (改动前就有) + .prod-video (003 新增)',
+  countOf('object-fit: contain') === 2
+  && cssBlock('.grid-preview-img {').includes('object-fit: contain')
+  && cssBlock('.prod-video {').includes('object-fit: contain'),
   countOf('object-fit: contain'))
 check('Sprint 41 懒加载没动 (默认不挂 video + preload=none 仍在)',
   src.includes('preload="none"') && src.includes('shotVideoActive(sb, false)'))
+
+// ── F .prod-video 全屏/放大态 (msg-20261201-003) ───────────────────────────
+group('F .prod-video 全屏/放大态 (msg-20261201-003)')
+check('★ .prod-video 的 object-fit 必须是 contain (不得再是 cover)',
+  cssBlock('.prod-video {').includes('object-fit: contain')
+  && !cssBlock('.prod-video {').includes('object-fit: cover'))
+check('.prod-video 的其它属性没动 (width/height/background/display)',
+  cssBlock('.prod-video {').includes('width: 100%')
+  && cssBlock('.prod-video {').includes('height: 100%')
+  && cssBlock('.prod-video {').includes('background: #000')
+  && cssBlock('.prod-video {').includes('display: block'))
+check('do_not_touch: .export-video 没写 object-fit (成片播放器全屏走 UA contain, 本来就不裁)',
+  cssBlock('.export-video {').length > 0 && !cssBlock('.export-video {').includes('object-fit'))
+check('do_not_touch: 002 的容器比例逻辑一行没动 (4 处仍绑 previewAspectCss / assetCoverStyle)',
+  countOf(':style="{ aspectRatio: previewAspectCss }') === 6 && countOf(':style="assetCoverStyle"') === 3)
+check('do_not_touch: .prod-grid / .asset-grid 列宽没动 (仍是 190px / 170px)',
+  cssBlock('.prod-grid {').includes('minmax(190px, 1fr)')
+  && cssBlock('.asset-grid {').includes('minmax(170px, 1fr)'))
 
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
