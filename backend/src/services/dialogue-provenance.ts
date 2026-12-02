@@ -214,6 +214,10 @@ export interface DescriptionLeak {
   got: string
   /** 这段描述的字数 (取【描述原文】与【拆解里那一行】里更长的那个) */
   chars: number
+  /** ★ 整镜台词字数 (与时长闸门算 floor 同一份文本) */
+  shotChars: number
+  /** ★ 这镜的台词【整段】就是那段描述 (true) 还是【混进了】一段描述 (false) */
+  wholeShot: boolean
   /** 出处标签 (例: '第 13 镜画面描述') */
   sourceLabel: string
   /** 出处镜号 */
@@ -241,6 +245,8 @@ export function findDescriptionLeaks(input: {
   const leaks: DescriptionLeak[] = []
   for (const shot of input.shots || []) {
     const lines = parseShotDialogue(shot as any)
+    // ★ 整镜台词字数 (与时长闸门算 floor 用的是同一份 dialogue 文本)
+    const shotChars = countChars(shot.dialogue || '')
     for (const line of lines) {
       const sp = splitSpeakerLine(line)
       const candidates = [line, sp?.text ?? ''].filter(Boolean)
@@ -250,18 +256,22 @@ export function findDescriptionLeaks(input: {
           desc.blockNoDialogue ? sameTextLoose(c, d) : sameText(c, d)
         )))
         if (!hit) continue
-        // ★ 阈值口径:
-        //   · 普通画面描述 → 只在【字数够触发时长闸门】时才报 (与时长闸门同一把尺子, 不误伤既有样本)
-        //   · 剧本标注「(无台词)」的块 → 任何长度都算违规 (那种镜的 dialogue 必须是空的)
+        // ★ 什么时候要报:
+        //   ① 剧本标注「(无台词)」的块 → 任何长度都算违规 (那种镜的 dialogue 必须是空的)
+        //   ② 普通画面描述 → 只在【整镜台词字数够触发时长闸门】时报
+        //      (与时长闸门同一把尺子: 不够触发闸门的描述一律放过 —— 既有成功样本里
+        //       有一镜的 dialogue 就是 46 字的画面描述 (ep25 镜#1), 动它就回归了)
         const gotChars = countChars(line)
         if (gotChars < MIN_PROVENANCE_MATCH_CHARS) continue
-        if (!desc.blockNoDialogue && gotChars <= input.minChars) continue
+        if (!desc.blockNoDialogue && shotChars <= input.minChars) continue
         const chars = Math.max(countChars(desc.raw), gotChars)
         leaks.push({
           shotIndex: shot.index,
           shotNumber: shot.shotNumber ?? null,
           got: line,
           chars,
+          shotChars,
+          wholeShot: chars >= shotChars * 0.9,
           sourceLabel: desc.label,
           sourceShotNumber: desc.shotNumber,
         })
@@ -279,7 +289,12 @@ export function findDescriptionLeaks(input: {
  */
 export function formatDescriptionLeakError(leaks: DescriptionLeak[]): string {
   const detail = leaks
-    .map((l) => `镜#${l.shotNumber ?? l.shotIndex + 1}: 这段文字在剧本里的位置是【${l.sourceLabel}】(${l.chars} 字)`)
+    .map((l) => {
+      const head = `镜#${l.shotNumber ?? l.shotIndex + 1}`
+      return l.wholeShot
+        ? `${head}: 台词整段就是【${l.sourceLabel}】(${l.chars} 字) —— 那段文字在剧本里不是台词`
+        : `${head}: 台词共 ${l.shotChars} 字, 其中【${l.sourceLabel}】(${l.chars} 字) 那段在剧本里不是台词`
+    })
     .join('; ')
   return `[拆解] 有 ${leaks.length} 个镜的台词不是剧本台词, 已终止: ${detail}`
     + ' (台词必须逐字来自剧本的「角色：台词」行; 画面描述/旁白不能当台词 —— 这不是「台词太长」, 不用去改剧本的台词行)'

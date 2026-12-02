@@ -110,6 +110,34 @@ group('C 既有成功样本 (ep25 49 镜 / ep21 21 镜) 不误伤')
     { desc1: desc1?.raw, shot1 })
 }
 
+// ── C2 ep25 实测形态: 「画面描述 + 真台词」混在一镜 (整镜 67 字 > 闸门阈值) ──────
+group('C2 「画面描述 + 真台词」混在一镜 (整镜超阈值 → 也要抓, 且文案说清是混进)')
+{
+  // 实测 (2026-12-02 基线跑, drama 23 / ep25, 旧代码): 模型把第 1 镜的画面描述
+  // 与「陈守义：别急，一人一碗，汤管够。」一起塞进镜#1 → 整镜 66 字 → 时长闸门说"台词太长"
+  const mixed = `${EP25_SHOTS[0].dialogue}\n**陈守义**：别急，一人一碗，汤管够。`
+  const leaks = findDescriptionLeaks({
+    script: EP25_SCRIPT, characterNames: EP25_CHARS,
+    shots: [{ index: 0, shotNumber: 1, dialogue: mixed }],
+    minChars: TOO_LONG,
+  })
+  check('整镜 66 字 (>63) 且含画面描述 → 抓到', leaks.length === 1, leaks)
+  check('出处说清是「第 1 镜画面描述」', String(leaks[0]?.sourceLabel).includes('第 1 镜画面描述'), leaks[0]?.sourceLabel)
+  check('文案说清是「混进了」而不是整段都是', leaks[0]?.wholeShot === false, leaks[0])
+  const msg = formatDescriptionLeakError(leaks)
+  console.log(`  → 实际消息: ${msg}`)
+  check('文案带整镜字数 66', msg.includes('66 字'), msg)
+  check('★ 不与「台词太长」文案混用', !msg.includes('装不进单镜上限'), msg)
+
+  // ★ 对照: 同一段描述【单独成镜】(46 字, 整镜不超阈值) → 不报 (既有成功样本不许回归)
+  const alone = findDescriptionLeaks({
+    script: EP25_SCRIPT, characterNames: EP25_CHARS,
+    shots: [{ index: 0, shotNumber: 1, dialogue: EP25_SHOTS[0].dialogue }],
+    minChars: TOO_LONG,
+  })
+  check('同一段描述单独成镜 (46 字, 不超阈值) → 不报 (AC7 既有样本零回归)', alone.length === 0, alone)
+}
+
 // ── D 角色名单为空 → 判定不生效 (不误伤) ───────────────────────────────────
 group('D 角色名单为空 → 整个判定不生效')
 {
