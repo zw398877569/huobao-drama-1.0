@@ -2215,7 +2215,7 @@
                         @change="toggleMergeShot(r.id)"
                       />
                       <span class="mono" style="font-size:11px; width:30px">#{{ r.shot }}</span>
-                      <span class="truncate" style="flex:1; font-size:11px">{{ r.title }}</span>
+                      <span class="truncate merge-shot-title">{{ r.title }}</span>
                       <span class="mono dim" style="font-size:10px; width:40px; text-align:right">{{ r.durationSec.toFixed(1) }}s</span>
                       <span class="merge-shot-status" :class="r.hasComposed ? 'st-ok' : (r.hasVideo ? 'st-wait' : 'st-none')">
                         {{ r.hasComposed ? '已合成' : (r.hasVideo ? '待合成' : '无视频') }}
@@ -2891,6 +2891,8 @@ import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
 // ★ msg-20261201-002: 预览容器比例跟随剧集画幅 (方案 A)
 import { aspectRatioCss, isPortraitAspectRatio } from '~/utils/aspect-ratio'
+// ★ qa-20261202-001: 拼接范围列表每行只显示一行短标题 (不铺整段 description)
+import { mergeShotShortTitle } from '~/utils/merge-shot-title'
 import { useAgent } from '~/composables/useAgent'
 import { useEpisodeContext } from '~/composables/useEpisodeContext'
 import { useImageGeneration } from '~/composables/useImageGeneration'
@@ -4188,7 +4190,8 @@ const mergeRows = computed<MergeShotRow[]>(() => (sbs.value || []).map((sb: any,
   return {
     id: Number(sb.id),
     shot: Number(sb.storyboard_number ?? sb.storyboardNumber ?? i + 1),
-    title: sb.description || sb.title || '—',
+    // ★ qa-20261202-001: 短标题 (一行, 截断) —— 以前铺整段 description → 撑高行 + 横向溢出压住右侧面板
+    title: mergeShotShortTitle(sb),
     durationSec: Number(sb.duration || 0),
     hasVideo,
     hasComposed,
@@ -6024,7 +6027,7 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .merge-select-body { flex-direction: column; align-items: stretch; gap: 6px; }
 .merge-select-toolbar { display: flex; align-items: center; gap: 8px; }
 .merge-shot-list {
-  max-height: 190px; overflow-y: auto;
+  max-height: 190px; overflow-y: auto; overflow-x: hidden;
   border: 1px solid var(--border); border-radius: var(--radius);
   padding: 4px 6px; background: var(--bg-2, transparent);
 }
@@ -6032,6 +6035,9 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .merge-shot-row:hover { background: var(--bg-hover); }
 .merge-shot-row.is-disabled { cursor: not-allowed; opacity: 0.5; }
 .merge-shot-row.is-disabled:hover { background: transparent; }
+/* ★ qa-20261202-001: 短标题单行显示 —— min-width:0 才能让 flex 子项收缩,
+   .truncate 的 text-overflow:ellipsis 才生效 (否则 min-content 撑开 → 横向溢出)。 */
+.merge-shot-title { flex: 1; min-width: 0; font-size: 11px; }
 .merge-shot-status { font-size: 10px; width: 44px; text-align: right; }
 .merge-shot-status.st-ok { color: var(--success, #4ade80); }
 .merge-shot-status.st-wait { color: var(--text-3); }
