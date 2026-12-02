@@ -29,7 +29,7 @@
  *     既不误伤既有样本, 也不会把没触发闸门的镜拦下来。
  */
 
-import { parseScriptDialogue, parseShotDialogue, splitSpeakerLine, stripSpace } from './dialogue-preservation.js'
+import { parseScriptDialogue, parseShotDialogue, splitSpeakerLine, stripSpace, type ScriptLine } from './dialogue-preservation.js'
 
 /** ★ 匹配用的最小字数 (比它短的文本不足以判定"出处") */
 export const MIN_PROVENANCE_MATCH_CHARS = 15
@@ -172,6 +172,29 @@ export function buildScriptProvenance(script: string, characterNames: string[]):
     })
   })
   return out
+}
+
+/**
+ * ★ msg-20261202-009: 取剧本的【真台词行】—— 把画面描述段落剔掉。
+ *
+ * 【为什么需要】(实测 drama 28 / ep31《别数床》)
+ *   剧本的画面描述段落常带中文冒号 (例: 第 13 镜的「前景：门牌「42」…」/ ep25 的「竖构图：陈守义站在…」) →
+ *   平铺的 parseScriptDialogue 只看『冒号』→ 会把这些描述段落当成「角色：台词」行 →
+ *   ① 它们被当成台词喂进 ctx.script_dialogue → 模型照抄 → 【画面描述混进 dialogue】(msg-20261202-008 的现象);
+ *   ② 它们被算进【剧本台词总字数】→ 保留率/覆盖率永远不达标 (ep31 实测 keepRate 只有 49%)。
+ *   ★ 本模块的块级判定 (第N镜 → 描述段落 → 台词行) 本来就能分清这两者 —— 这里直接复用, 不另立口径。
+ *
+ * 【口径】角色名单为空 → 一行都不滤 (宁可放过, 也不误伤) —— 与 isConfidentDialogue 同一把尺子。
+ */
+export function parseRealScriptDialogue(script: string, characterNames: string[]): ScriptLine[] {
+  const all = parseScriptDialogue(script)
+  const names = (characterNames || []).map((n) => stripSpace(n)).filter(Boolean)
+  if (!names.length) return all
+  const descRaws = new Set<string>()
+  for (const l of buildScriptProvenance(script, names)) {
+    if (!l.isDialogue) descRaws.add(l.raw)
+  }
+  return all.filter((line) => !descRaws.has(line.raw))
 }
 
 /** 两段文字是不是同一段 (短串是长串的子串, 且覆盖 ≥ MIN_PROVENANCE_COVERAGE) */

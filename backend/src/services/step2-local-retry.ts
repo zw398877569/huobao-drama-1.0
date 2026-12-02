@@ -25,6 +25,7 @@ import {
   parseShotDialogue,
   splitSpeakerLine,
   stripSpace,
+  type ScriptLine,
 } from './dialogue-preservation.js'
 
 /** 校验器给出的违规 (与 DialogueVerbatimViolation 同构, 这里只声明用到的字段) */
@@ -84,6 +85,8 @@ export type Step2RetryDecision =
 export function planStep2LocalRetry(input: {
   /** 剧本原文 */
   script: string
+  /** ★ msg-20261202-009: 剧本的【真台词行】(剔掉画面描述段落后的集合) —— 不传就是老口径 */
+  scriptLines?: ScriptLine[]
   /** 首轮生成的全部镜头 (顺序 = shot_details 顺序) */
   shots: Array<{ dialogue?: string | null; shot_number?: number | null }>
   /** 校验器给出的逐字违规 */
@@ -91,7 +94,8 @@ export function planStep2LocalRetry(input: {
   /** 校验器口径的『剧本里有但没被任何一镜引用』的台词行 (raw) —— 可空 */
   unassignedLines?: string[]
 }): Step2LocalRetryScope | null {
-  const scriptLines = parseScriptDialogue(input.script || '')
+  // ★ msg-20261202-009: 用【真台词行】(剔掉画面描述段落) —— 不传就是老口径
+  const scriptLines = input.scriptLines ?? parseScriptDialogue(input.script || '')
   const shots = input.shots || []
   const hard = (input.violations || []).filter(v => v.kind === 'hard')
   if (!hard.length || !shots.length) return null
@@ -276,6 +280,8 @@ export function buildStep2LocalRetryPrompt(
  */
 export function decideStep2Retry(input: {
   script: string
+  /** ★ msg-20261202-009: 剧本的【真台词行】(剔掉画面描述段落后的集合) —— 不传就是老口径 */
+  scriptLines?: ScriptLine[]
   shots: Array<{ dialogue?: string | null; shot_number?: number | null }>
   violations: Step2LocalRetryViolation[]
   unassignedLines?: string[]

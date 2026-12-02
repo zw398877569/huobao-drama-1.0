@@ -85,6 +85,17 @@ function stripParenNoise(s: string): string {
   return String(s || '').replace(/[（(].+?[)）]/g, '').trim()
 }
 
+/**
+ * ★ msg-20261202-009 (R5d / AC13): 剥掉 markdown 强调标记。
+ *   剧本里的角色名常写成 `**陈守义**` / `**医院广播（画外）**` →
+ *   星号会被当成角色名的一部分 → 一路带进 ctx.script_dialogue → 模型逐字抄 → 落进 dialogue /
+ *   配音角色名 / H3 提示词 / 字幕 (实测 ep25 既有产物里就是 `**陈守义**：别急，一人一碗，汤管够。`)。
+ *   ★ 只作用于【说话人】—— 台词正文一个字都不动 (逐字校验口径不变)。
+ */
+export function stripMarkdownEmphasis(s: string): string {
+  return String(s || '').replace(/[*_`~]/g, '').trim()
+}
+
 /** 去掉空白 (半角/全角) */
 export function stripSpace(s: string): string {
   return String(s || '').replace(/[\s　]/g, '')
@@ -102,7 +113,9 @@ export function splitSpeakerLine(line: string): { speaker: string; text: string 
 //   所以只导出、不复制实现 (复制一份就等于埋一个口径漂移的坑)。
   const m = String(line || '').match(/^\s*([^：:]{1,12})\s*[：:]\s*(.+)$/)
   if (!m) return null
-  const speaker = stripParenNoise(m[1]).trim()
+  // ★ msg-20261202-009 (R5d): 说话人去 markdown 星号 —— 剧本里角色名常写成 `**陈守义**`
+  //   (剧本行 raw 本身不动 —— 只有解析出来的【说话人】去星号; 台词正文一个字都不动)
+  const speaker = stripMarkdownEmphasis(stripParenNoise(m[1]))
   const text = stripParenNoise(m[2]).trim()
   if (!speaker || !text) return null
   return { speaker, text }
@@ -132,6 +145,29 @@ export function parseShotDialogue(shot: ShotDialogue): string[] {
 }
 
 /**
+ * ★ msg-20261202-009 (AC13): 把【拆解产物里每行台词的说话人前缀】的 markdown 星号去掉。
+ *
+ * 【为什么还要这一层】(prompt 侧已经去星号了, 这里兜底)
+ *   ctx.script_dialogue 里的角色名已经不含星号 (R5d) → 模型【逐字抄】时正常不会带星号;
+ *   但模型仍可能自己给角色名加粗 (`**阿芬**：…`) → 落库后星号会进配音角色名 / H3 提示词 / 字幕。
+ *   ★ 只重写【每行的说话人前缀】(第一个冒号之前那一段), 台词正文一个字都不动
+ *     → 逐字校验口径不变 (比较时两边都走 splitSpeakerLine, 同样去星号)。
+ *   ★ 存量 storyboards 不回溯 (R5e) —— 本函数只作用在【新拆解】的产物上。
+ */
+export function normalizeShotDialogueSpeakers(dialogue: string): string {
+  return String(dialogue || '')
+    .split('\n')
+    .map((line) => {
+      const m = line.match(/^(\s*)([^：:]{1,12}?)\s*([：:])(.*)$/)
+      if (!m) return line
+      const speaker = stripMarkdownEmphasis(m[2])
+      if (speaker === m[2]) return line
+      return `${m[1]}${speaker}${m[3]}${m[4]}`
+    })
+    .join('\n')
+}
+
+/**
  * ★ msg-20261130-003: 一行剧本台词被【拆到相邻两镜】时的形态。
  *   例: 剧本一行 "陈守义：前半句…后半句…" (66 字, 装不进单镜 15s 上限)
  *        → 镜A "陈守义：前半句…" / 镜B "陈守义：后半句…" (两镜都带完整前缀)
@@ -156,8 +192,9 @@ export interface CrossShotSplit {
  * ★ msg-20261130-003: 找出【一行剧本台词被拆到相邻两镜】的所有情形。
  *   ★ 逐字校验与「未分配台词」检查共用这一份实现 → 两处口径不会分叉。
  */
-export function findCrossShotSplits(script: string, shots: ShotDialogue[]): CrossShotSplit[] {
-  const scriptLines = parseScriptDialogue(script)
+export function findCrossShotSplits(script: string, shots: ShotDialogue[], providedLines?: ScriptLine[]): CrossShotSplit[] {
+  // ★ msg-20261202-009: 允许调用方传【真台词行】(剔掉画面描述段落后的集合) —— 不传就是老口径
+  const scriptLines = providedLines ?? parseScriptDialogue(script)
   // 每镜的每一行台词 → { 行序号, 角色, 正文(去空白) }
   const perShot: Array<Array<{ li: number; speaker: string; text: string }>> = (shots || []).map((s) =>
     parseShotDialogue(s)
@@ -214,6 +251,7 @@ function splitFragmentKey(shotPosition: number, linePosition: number): string {
 export function checkDialogueVerbatim(
   script: string,
   shots: ShotDialogue[],
+  providedLines?: ScriptLine[],
 ): {
   violations: DialogueVerbatimViolation[]
   hardCount: number
@@ -233,7 +271,8 @@ export function checkDialogueVerbatim(
   /** ★ 单 196: 整集层面的违规 */
   episodeViolations: DialogueEpisodeViolation
 } {
-  const scriptLines = parseScriptDialogue(script)
+  // ★ msg-20261202-009: 允许调用方传【真台词行】(剔掉画面描述段落后的集合) —— 不传就是老口径
+  const scriptLines = providedLines ?? parseScriptDialogue(script)
   // ★ 比对用【归一化】的 "角色：台词" (剥掉状态描述) —— 剧本里带 "（合上书卷,抬眼）" 的行也能匹配上
   const scriptRaw = scriptLines.map((l) => stripSpace(l.norm))
   const scriptNoPunct = scriptRaw.map((s) => stripPunct(s))
@@ -245,7 +284,7 @@ export function checkDialogueVerbatim(
   //   一行台词被拆到相邻两镜时, 两段各自是剧本原句的真子串 → 逐字比对会判成"截短",
   //   但拼起来 == 整行原文 → 属于合法拆行, 不记硬违规 (口径: 只为这一种形态开豁免)。
   const splitFragmentKeys = new Set<string>()
-  for (const sp of findCrossShotSplits(script, shots)) {
+  for (const sp of findCrossShotSplits(script, shots, scriptLines)) {
     splitFragmentKeys.add(splitFragmentKey(sp.shotPositions[0], sp.linePositions[0]))
     splitFragmentKeys.add(splitFragmentKey(sp.shotPositions[1], sp.linePositions[1]))
   }
@@ -352,11 +391,12 @@ export function checkDialogueVerbatim(
  * ★ Sprint 48 单 198 (PM msg-20261116-198): 找出【剧本里有、但没出现在任何一镜里】的台词行。
  *   用途: LLM 重试时不能只说"覆盖不足", 要把【具体缺哪几句】喂回去, 它才知道要补什么。
  */
-export function findUnassignedScriptLines(script: string, shots: ShotDialogue[]): string[] {
-  const scriptLines = parseScriptDialogue(script)
+export function findUnassignedScriptLines(script: string, shots: ShotDialogue[], providedLines?: ScriptLine[]): string[] {
+  // ★ msg-20261202-009: 允许调用方传【真台词行】(剔掉画面描述段落后的集合) —— 不传就是老口径
+  const scriptLines = providedLines ?? parseScriptDialogue(script)
   const allText = shots.map((s) => stripSpace(String(s.dialogue || ''))).join('')
   // ★ msg-20261130-003: 被拆到相邻两镜的那一行 → 拼回来 == 整行 → 已分配, 不报未分配 (AC1)
-  const splitLineIdx = new Set(findCrossShotSplits(script, shots).map((sp) => sp.scriptLineIndex))
+  const splitLineIdx = new Set(findCrossShotSplits(script, shots, scriptLines).map((sp) => sp.scriptLineIndex))
   const out: string[] = []
   for (let j = 0; j < scriptLines.length; j++) {
     const l = scriptLines[j]

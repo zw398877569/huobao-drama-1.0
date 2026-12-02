@@ -43,9 +43,9 @@ import { normalizeDialogueForStorage } from '../utils/dialogue-parser.js'
 // ★ Sprint 47 T9 (PM msg-20261115-188): 拆解阶段的台词 floor 校验 (与 T5 收敛下界同一个常量)
 import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDurations, VIDEO_MAX_DURATION, CHINESE_SPEECH_RATE } from '../constants/shot-type-baseline.js'
 // ★ Sprint 48 T2 (PM msg-20261116-194): 拆解产出的台词必须原样引用剧本 (逐句比对)
-import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines } from './dialogue-preservation.js'
+import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers } from './dialogue-preservation.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
-import { findDescriptionLeaks, formatDescriptionLeakError } from './dialogue-provenance.js'
+import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ qa-20261130-002: step2 逐字校验不通过时【只重生成不合规的那几镜】(局部重试, 不再整包重来)
 import {
   decideStep2Retry, buildStep2LocalRetryPrompt, mergeStep2LocalRetryDetails,
@@ -547,6 +547,14 @@ export async function runStep2(opts: {
   if (!plan || !plan.length) throw new Error('No step1 plan found, run step1 first')
 
   const ctx = await readStoryboardContextForPlanner(episodeId, dramaId)
+  // ★ msg-20261202-009: 剧本台词行【只取真台词】——
+  //   剧本的画面描述段落常带中文冒号 (例: ep31 第 13 镜的「前景：门牌「42」…」/ ep25 的「竖构图：…」) →
+  //   平铺的 parseScriptDialogue 只看冒号 → 会把它们当成「角色：台词」行 →
+  //   ① 被当成台词喂进 ctx.script_dialogue → 模型照抄 → 【画面描述混进 dialogue】(msg-20261202-008 的现象);
+  //   ② 被算进剧本台词总字数 → 保留率/覆盖率永远不达标 (ep31 实测 keepRate 只有 49%)。
+  //   ★ 角色名单为空 → 一行都不滤 (宁可放过, 也不误伤)。
+  const characterNames: string[] = (ctx.characters || []).map((c: any) => String(c.name || ''))
+  const realScriptLines = parseRealScriptDialogue(ctx.script, characterNames)
   const config = textConfigId
     ? (getConfigById(textConfigId) || getTextConfig())
     : getTextConfig()
@@ -558,7 +566,7 @@ export async function runStep2(opts: {
   //   LLM 手里只有 step1_plan 的 action 残片, 台词只能【凭残片自己编】→ 台词对不上剧本 (长期现象, 不是某次改动引入的)。
   //   现在把剧本原文 + 剧本台词行一起送进来 → 台词的唯一来源 = 剧本原文 (逐字复制)。
   //   ★ script_dialogue 不截断 (逐句比对按整集剧本算覆盖率, 截断了模型永远凑不齐 → 整轮必然失败)。
-  const scriptDialogueLines = parseScriptDialogue(ctx.script).map((l) => `${l.speaker}：${l.text}`)
+  const scriptDialogueLines = realScriptLines.map((l) => `${l.speaker}：${l.text}`)
 
   const userPromptObj = {
     step1_plan: plan,
@@ -707,6 +715,19 @@ export async function runStep2(opts: {
       result = llmResult
       fullDetails = llmResult.shot_details as any[]
     }
+
+    // ★ msg-20261202-009 (AC13): 产物里每行台词的【说话人前缀】去 markdown 星号 ——
+    //   剧本角色名常写成 `**陈守义**` → ctx.script_dialogue 已去星号 (R5d), 这里再兜一层 →
+    //   保证【新拆解产物】的 dialogue 里一个星号都不落 (星号会被带进配音角色名 / H3 提示词 / 字幕)。
+    //   ★ 只动说话人前缀, 台词正文一个字都不动 (逐字校验口径不变); 存量 storyboards 不回溯 (R5e)。
+    result = {
+      ...(result as any),
+      shot_details: (result.shot_details as any[]).map((d: any) => {
+        if (!d || typeof d !== 'object' || typeof d.dialogue !== 'string') return d
+        const dialogue = normalizeShotDialogueSpeakers(d.dialogue)
+        return dialogue === d.dialogue ? d : { ...d, dialogue }
+      }),
+    } as any
 
     // ★ qa-20261130-002: 后处理 (salvage / floor) 只作用在【本轮新生成或新合并】的镜上 ——
     //   首轮就合规的镜一个字段都不许动 (用户拍板: 其余镜头首轮的结果原样保留)
@@ -903,7 +924,7 @@ export async function runStep2(opts: {
     const shotDialogues = (result.shot_details as any[]).map((d: any, i: number) => ({
       index: i, shotNumber: d?.shot_number, dialogue: d?.dialogue,
     }))
-    const verbatim = checkDialogueVerbatim(scriptText, shotDialogues)
+    const verbatim = checkDialogueVerbatim(scriptText, shotDialogues, realScriptLines)
     logTaskProgress('StoryboardPlanner', 'step2-dialogue-verbatim-check', {
       episodeId,
       keepRate: Math.round(verbatim.keepRate * 1000) / 10,
@@ -918,7 +939,7 @@ export async function runStep2(opts: {
     if (verbatim.episodeViolations.reasons.length > 0) {
       const detail = verbatim.episodeViolations.reasons.join('; ')
       // ★ 把【具体缺哪几句】算出来喂回去 (只说"覆盖不足"模型不知道要补什么)
-      const missing = findUnassignedScriptLines(scriptText, shotDialogues)
+      const missing = findUnassignedScriptLines(scriptText, shotDialogues, realScriptLines)
       logTaskWarn('StoryboardPlanner', 'step2-dialogue-coverage-violation', {
         episodeId,
         keepRate: Math.round(verbatim.keepRate * 1000) / 10,
@@ -942,6 +963,7 @@ export async function runStep2(opts: {
         //   能 (缺口台词都在问题镜的台词窗口里) → 只重生成问题镜; 不能 → 整包重试 (老路)
         const decision = decideStep2Retry({
           script: scriptText,
+          scriptLines: realScriptLines,
           shots: result.shot_details as any[],
           violations: verbatim.violations as any[],
           unassignedLines: missing,
@@ -995,9 +1017,10 @@ export async function runStep2(opts: {
         //   还可能撞上游 420s 超时 → step2 整体失败, 用户什么都拿不到)。
         const decision = decideStep2Retry({
           script: scriptText,
+          scriptLines: realScriptLines,
           shots: result.shot_details as any[],
           violations: verbatim.violations as any[],
-          unassignedLines: findUnassignedScriptLines(scriptText, shotDialogues),
+          unassignedLines: findUnassignedScriptLines(scriptText, shotDialogues, realScriptLines),
           coverageFailed: false,
         })
         if (decision.kind === 'local') {
