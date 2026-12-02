@@ -22,6 +22,8 @@ import {
   splitSpeakerLine,
   stripSpace,
 } from './dialogue-preservation.js'
+// ★ msg-20261202-008: 台词出处 (画面描述 vs 真台词)
+import { buildScriptProvenance } from './dialogue-provenance.js'
 import { buildStep2LocalRetryPrompt, type Step2LocalRetryScope, type Step2LocalRetryShot } from './step2-local-retry.js'
 // ★ msg-20261130-003: floor 公式与单镜上限 (纯常量模块, 不引 DB)
 import { computeDialogueFloor, countDialogueChars } from '../constants/shot-type-baseline.js'
@@ -147,8 +149,22 @@ export function planStep2DurationLocalRetry(input: {
   round: 1 | 2
   /** 单镜上限 (VIDEO_MAX_DURATION) */
   maxDuration: number
+  /** ★ msg-20261202-008: 本剧角色名 (用来认出台本画面描述, 不让它进 mustUseLines) */
+  characterNames?: string[]
 }): Step2DurationRetryScope | null {
-  const scriptLines = parseScriptDialogue(input.script || '')
+  // ★ msg-20261202-008: 回喂给 LLM 的台词行【必须是真台词】——
+  //   剧本画面描述里常带中文冒号 (例: '前景：门牌「42」…') → 会被 parseScriptDialogue 当成台词行 →
+  //   一旦某镜的 dialogue 抄了这段描述, mustUseLines 就把【画面描述】回喂给模型 → 它继续当台词抄 (越改越歪)。
+  //   口径: 角色名单为空 → 一行都不滤 (宁可原样, 不误伤)。
+  const allScriptLines = parseScriptDialogue(input.script || '')
+  const charNames = (input.characterNames || []).map((n) => stripSpace(n)).filter(Boolean)
+  const descRaws = new Set<string>()
+  if (charNames.length) {
+    for (const l of buildScriptProvenance(input.script || '', charNames)) {
+      if (!l.isDialogue) descRaws.add(l.raw)
+    }
+  }
+  const scriptLines = allScriptLines.filter((line) => !descRaws.has(line.raw))
   const shots = input.shots || []
   if (!shots.length || !input.overflowIndices.length) return null
 

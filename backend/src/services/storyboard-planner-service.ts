@@ -44,6 +44,8 @@ import { normalizeDialogueForStorage } from '../utils/dialogue-parser.js'
 import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDurations, VIDEO_MAX_DURATION, CHINESE_SPEECH_RATE } from '../constants/shot-type-baseline.js'
 // ★ Sprint 48 T2 (PM msg-20261116-194): 拆解产出的台词必须原样引用剧本 (逐句比对)
 import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines } from './dialogue-preservation.js'
+// ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
+import { findDescriptionLeaks, formatDescriptionLeakError } from './dialogue-provenance.js'
 // ★ qa-20261130-002: step2 逐字校验不通过时【只重生成不合规的那几镜】(局部重试, 不再整包重来)
 import {
   decideStep2Retry, buildStep2LocalRetryPrompt, mergeStep2LocalRetryDetails,
@@ -740,6 +742,36 @@ export async function runStep2(opts: {
     // ★ msg-20261130-003: 剧本原文提到 floor 闸门之前读 (时长闸门要用它算「该带哪些台词行」)
     const scriptText = (await readStoryboardContextForPlanner(episodeId, dramaId)).script || ''
 
+    // ★ msg-20261202-008: 台词【出处】校验 —— 必须排在【时长闸门】前面, 否则白烧 3 次 LLM 再报错。
+    //   实测 (drama 28 / ep31《别数床》): 模型把【剧本第 13 镜的画面描述】原样塞进某镜的 dialogue →
+    //   老流程把它当台词算字数 (175~182 字) → 时长闸门说「装不进单镜 15s 上限」→
+    //   回喂这段【画面描述】给 LLM 重试 (mustUseLines 就是它) → 白烧 3 次 LLM (约 6 分钟) →
+    //   最后报「台词 153 字装不进… 若剧本这一行本身太长 (>63 字), 需要改剧本」——
+    //   ★ 剧本里根本没这行 (那是画面描述, 不是台词行) → 报错把用户指向错误方向。
+    //   现在: 先查出处 → 是画面描述就【一次终止】, 并说清这段文字在剧本里的实际位置。
+    //   ★ 阈值用时长闸门同一把尺子 (floor>15s ⟺ 字数>63): 短描述 (ep25 实测 46 字) 不报 → 不误伤既有样本。
+    const descriptionLeaks = findDescriptionLeaks({
+      script: scriptText,
+      characterNames: (ctx.characters || []).map((c) => c.name),
+      shots: touchedEntries.map((e) => ({
+        index: e.globalIndex,
+        shotNumber: e.detail?.shot_number,
+        dialogue: e.detail?.dialogue,
+      })),
+      minChars: Math.round((VIDEO_MAX_DURATION - 1) * CHINESE_SPEECH_RATE),
+    })
+    if (descriptionLeaks.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'step2-dialogue-description-leak', {
+        episodeId,
+        count: descriptionLeaks.length,
+        detail: descriptionLeaks
+          .map((l) => `镜#${l.shotNumber ?? l.shotIndex + 1}: ${l.sourceLabel} (${l.chars} 字)`)
+          .join('; '),
+        hint: '某镜的 dialogue 里混进了剧本的画面描述 (不是台词) → 一次终止并报错; 不再把它当台词送进时长闸门重试 (不白烧 LLM 预算)',
+      })
+      throw new Error(formatDescriptionLeakError(descriptionLeaks))
+    }
+
     // ── ① 台词 floor: 【代码自动调长】(确定性公式, 不该让 LLM 再来一遍) ──
     const floorFixes = fixDialogueFloorDurations(touchedDetails as any)
     const floorFixed = floorFixes.filter((f) => !f.impossible)
@@ -818,6 +850,8 @@ export async function runStep2(opts: {
             overflows,
             round: durationDecision.round,
             maxDuration: VIDEO_MAX_DURATION,
+            // ★ msg-20261202-008: 回喂给 LLM 的 mustUseLines 里不许出现剧本画面描述 (AC4)
+            characterNames: (ctx.characters || []).map((c) => c.name),
           })
         : null
       if (durationScope) {
