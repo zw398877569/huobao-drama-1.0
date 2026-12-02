@@ -102,7 +102,7 @@ export function stripSpace(s: string): string {
 }
 
 /** 去掉标点 (用于"只差标点"的软判定) */
-function stripPunct(s: string): string {
+export function stripPunct(s: string): string {
   return stripSpace(s).replace(/[，。！？、；：""''（）《》…—~,.!?;:"'()<>\[\]\-]/g, '')
 }
 

@@ -46,6 +46,8 @@ import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDura
 import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers } from './dialogue-preservation.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
+// ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
+import { detectDuplicateDialogueAssignments, formatDuplicateDialogueError } from './dialogue-duplication.js'
 // ★ qa-20261130-002: step2 逐字校验不通过时【只重生成不合规的那几镜】(局部重试, 不再整包重来)
 import {
   decideStep2Retry, buildStep2LocalRetryPrompt, mergeStep2LocalRetryDetails,
@@ -1056,6 +1058,31 @@ export async function runStep2(opts: {
       throw new Error(`[拆解] 有 ${verbatim.hardCount} 句台词不是剧本原句 (保留率 ${(verbatim.keepRate * 100).toFixed(1)}%): ${detail} (重试 ${attempt + 1} 次仍不合规)`)
     }
 
+    // ── ③ 【同一句台词被分配到多个镜】的独立检查 (msg-20261203-002) ──────────
+    //   ★ 为什么必须独立于逐字校验: 逐字校验是【逐句命中】口径 —— 两镜各自都逐字命中剧本同一行,
+    //     它就 0 硬违规 (保留率 100%) → 「同一句被分配给两镜」这种形态结构上抓不到。
+    //     实测 (drama 28 / ep31): 台词行数 15 vs 剧本 14 —— 多出来的是「阿芬：拿好。别数。」,
+    //     同时出现在镜 #18 与 #19 (剧本里只有 1 次) → 成片里这句连着念两遍。
+    //   ★ 判定按【次数】比: 剧本里同一句合法写两遍 (ep31「夜班补贴按四十二张床结算。」在第 10/13 块各一遍)
+    //     → 产物落 2 镜不算违规; 剧本 1 次 / 产物 2 次才算。
+    //   ★ 命中即【一次终止】: 不回喂 LLM 重试、不自动删改任何台词内容 (PM 定: 用户接受重新拆解)
+    //     → 抛出去后 step2_details 不落库, step3 不执行 → 不会产出带重复台词的 storyboards。
+    const duplicates = detectDuplicateDialogueAssignments({
+      scriptLines: realScriptLines,
+      shots: shotDialogues,
+    })
+    if (duplicates.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'step2-dialogue-duplicate-assignment', {
+        episodeId,
+        count: duplicates.length,
+        detail: duplicates.map((d) => ({
+          line: d.line, scriptCount: d.scriptCount, productCount: d.productCount, shotNumbers: d.shotNumbers,
+        })),
+        hint: '同一句台词在剧本里出现几次, 产物里就只能出现几次 → 一次终止, 不删改任何台词内容 (重跑一次拆解即可)',
+      })
+      throw new Error(formatDuplicateDialogueError(duplicates))
+    }
+
     break
   }
 
@@ -1156,6 +1183,25 @@ export async function runStep3(opts: {
       episodeId, count: step3Violations.length, detail,
     })
     throw new Error(`[拆解] 收敛后仍有 ${step3Violations.length} 个镜装不下台词: ${detail}`)
+  }
+  // ★ msg-20261203-002: 【同一句台词被分配到多个镜】的独立检查 —— 落库前的最后一道闸。
+  //   ★ 为什么 step2 之外还要再卡一道: step2 命中时【不落 step2_details】(抛错在 savePlanningData 之前)
+  //     → planning_data 里还留着【上一次】的 step2_details → 用户直接点 step3 会把那份旧的重复台词产物落库。
+  //     这里再卡一道 → 任何路径都落不下带重复台词的 storyboards (PM: 终止时不得落 storyboards)。
+  //   ★ 不改 step3 的落库/清库逻辑 (DELETE+INSERT 替换语义一行未动) —— 只是多一道校验闸。
+  const step3Duplicates = detectDuplicateDialogueAssignments({
+    scriptLines: parseRealScriptDialogue(ctx.script, (ctx.characters || []).map((c: any) => String(c.name || ''))),
+    shots: validatedDetails.map((d: any, i: number) => ({ index: i, shotNumber: d?.shot_number, dialogue: d?.dialogue })),
+  })
+  if (step3Duplicates.length > 0) {
+    logTaskWarn('StoryboardPlanner', 'step3-dialogue-duplicate-assignment', {
+      episodeId, count: step3Duplicates.length,
+      detail: step3Duplicates.map((d) => ({
+        line: d.line, scriptCount: d.scriptCount, productCount: d.productCount, shotNumbers: d.shotNumbers,
+      })),
+      hint: '同一句台词在剧本里出现几次, 产物里就只能出现几次 → 落库前终止 (不删改任何台词内容)',
+    })
+    throw new Error(formatDuplicateDialogueError(step3Duplicates))
   }
   // ★ Sprint 33 追加单2 (PM msg-20261103-149): 过渡镜豁免全局时长策略 —— duration 强制 2s。
   //   applyDurationPolicy 是 Sprint 11 起的既有机制 (五因子估算 → 钩子保护 → Σ 收敛), 它不认识
