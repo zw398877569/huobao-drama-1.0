@@ -1,0 +1,283 @@
+{
+ "说明": "★ qa-20261203-001: ep31 的 step1_plan (含 is_transition) + step2 产物 (25 镜) —— 从 2026-12-03 00:08 那次真实实跑落盘 (/tmp/e2e_ep31/llm-raw.jsonl + DB 副本) 导出, 供纯断言离线跑【块→镜映射】与【台词行总数】两条断言 (不连数据库/不调 LLM 也能复跑)。",
+ "来源": "ep31 实跑: step1_plan 25 镜 (transition 镜 = 2/5/10/13/15/17/20/22/24), step2 产物 25 镜 (13 个有台词的镜 / 14 行台词 —— 镜#3 一镜两行)",
+ "step1_plan": [
+  {
+   "shot_number": 1,
+   "is_transition": false,
+   "action": "俯拍金属床号牌，手电光横扫并最终停在“42”上，翘起一角的手写便签进入视线。阿芬画外说：“又是你值夜班？那本手册你看一眼就行——别数床。”"
+  },
+  {
+   "shot_number": 2,
+   "is_transition": true,
+   "action": "镜头沿昏暗走廊从床号牌区域推进至走廊尽头，完整落在关着的42号房门上，空间由牌列切换为尽头门口。"
+  },
+  {
+   "shot_number": 3,
+   "is_transition": false,
+   "action": "仰拍走廊尽头的旧门，门牌位于画面右上角，门缝下没有光，磨白的下沿被走廊冷光截出。医院广播画外说：“本院不承认 42 号病人，请护士核对人数。”"
+  },
+  {
+   "shot_number": 4,
+   "is_transition": false,
+   "action": "镜头进一步压向没有光的门缝与旧门漆面，画面持续静止。小宁画外音说：“不承认。”"
+  },
+  {
+   "shot_number": 5,
+   "is_transition": true,
+   "action": "镜头离开尽头的门，沿护士站内部横移至交接台，完整落到台面、白板和表格上，完成空间切换。"
+  },
+  {
+   "shot_number": 6,
+   "is_transition": false,
+   "action": "特写小宁胸前的塑封工牌，卡面朝外且边角有磨白折痕，一只手伸入画面把工牌翻到背面。小宁画外音说：“四十一。”"
+  },
+  {
+   "shot_number": 7,
+   "is_transition": false,
+   "action": "俯拍交接台，左侧白板与右侧表格各有一个不同的数字，一只手把笔拍在右侧表格的格线上，笔杆弹动。阿芬画外说：“签 42。那一格是咱们的。”"
+  },
+  {
+   "shot_number": 8,
+   "is_transition": false,
+   "action": "俯拍交接台，多双穿不同袖口的手依次握笔签字，上半身轮廓全部虚化且没有清晰面孔。医院广播画外说：“夜班交接开始。请各位护工在交接表上签字。”"
+  },
+  {
+   "shot_number": 9,
+   "is_transition": false,
+   "action": "镜头沿交接队列保持俯拍，一只签完放下笔，下一只手立刻在另一张表格上继续签，所有人动作整齐一致。小宁画外音问：“……都签 42 号？”"
+  },
+  {
+   "shot_number": 10,
+   "is_transition": true,
+   "action": "镜头从交接台抬离，越过护士站内部回到床号牌所在的走廊，一名浅色短褂背影从画面左侧进入，完整完成空间切换与人物入画。"
+  },
+  {
+   "shot_number": 11,
+   "is_transition": false,
+   "action": "中景跟随浅色短褂背影横穿走廊，只见后脑、肩线、白大褂下摆和平底鞋；记录夹被稍稍抬起，夹口在横格上划过。小宁画外音说：“他划到四十一就停了。”"
+  },
+  {
+   "shot_number": 12,
+   "is_transition": false,
+   "action": "与开场相同的俯拍机位，手电光不再横扫，而是逐格缓慢挪动，最终停在“41”床号牌上，后方牌列延伸进黑暗。"
+  },
+  {
+   "shot_number": 13,
+   "is_transition": true,
+   "action": "镜头从黑暗中的床号牌抬起并移向护士站交接台，最终落在空白表格与悬停的笔尖上，完整完成从走廊到台面的空间切换。"
+  },
+  {
+   "shot_number": 14,
+   "is_transition": false,
+   "action": "笔尖特写压在表格的一行上，先洇开墨点，再一笔写下“四十二”；签完后笔抬起，手把表格推向画面中央。小宁画外音说：“四十二。”"
+  },
+  {
+   "shot_number": 15,
+   "is_transition": true,
+   "action": "镜头从交接台上的表格抬离，移入护士站并落到膝上的小册子，完整完成空间切换，夹层中露出的薄纸进入画面。"
+  },
+  {
+   "shot_number": 16,
+   "is_transition": false,
+   "action": "特写摊在膝上的小册子，卷角书页被逐页翻过；翻到最后一页时，夹层中露出半张更薄的纸，一只手将薄纸缓缓抽出一半。"
+  },
+  {
+   "shot_number": 17,
+   "is_transition": true,
+   "action": "镜头从小册子抬起，沿护士站横移回交接台，一张签好的表格被双手推向画面左侧，另一只手在终点接住，完整完成从护士站到交接台的空间切换。"
+  },
+  {
+   "shot_number": 18,
+   "is_transition": false,
+   "action": "中景拍摄交接台，小宁双手把签好的表格推过台面，阿芬伸手接住。医院广播画外说：“夜班补贴按四十二张床结算。”"
+  },
+  {
+   "shot_number": 19,
+   "is_transition": false,
+   "action": "阿芬接过的表格在台面上被翻面，边角对齐后压到一摞表格最上方。阿芬画外说：“拿好。别数。”"
+  },
+  {
+   "shot_number": 20,
+   "is_transition": true,
+   "action": "镜头从交接台上的表格移开，沿护士站走廊推进至尽头，完整落在关着的42号房门及门缝下方，场景切换完成。"
+  },
+  {
+   "shot_number": 21,
+   "is_transition": false,
+   "action": "同一扇门、同一机位，门牌边角压着与开场相同的手写便签；一只手伸入画面按住把手向下压，门顺滑打开，露出的不是灯光而是更深的黑。小宁画外音说：“空的。”"
+  },
+  {
+   "shot_number": 22,
+   "is_transition": true,
+   "action": "镜头随打开的门越过门槛进入42号房，最终停在两指宽门缝投下的微光和旧棉被表面，完整完成从走廊到房内的空间切换。"
+  },
+  {
+   "shot_number": 23,
+   "is_transition": false,
+   "action": "特写门缝与伸入房内的手，手背朝下贴到旧棉被的被面后停住；手背没有夹子、病历牌或任何标识，其余画面沉入黑暗。小宁画外音说：“……温的。”"
+  },
+  {
+   "shot_number": 24,
+   "is_transition": true,
+   "action": "镜头从被面抬起，沿门缝退出至42号房门口，前景门牌与“空床”便签重新清晰，走廊深处的模糊背影进入画面，完整完成房内到门口的切换。"
+  },
+  {
+   "shot_number": 25,
+   "is_transition": false,
+   "action": "中景转特写，前景是“42”门牌、压着的“空床”便签和捏住表格一角的手；门缝仍是没有光的黑，走廊深处一个虚化背影拿着笔逐渐走近。医院广播画外说：“夜班补贴按四十二张床结算。”"
+  }
+ ],
+ "product": [
+  {
+   "shot_number": 1,
+   "duration": 10,
+   "dialogue": "阿芬：又是你值夜班？那本手册你看一眼就行——别数床。",
+   "shot_type": "全景"
+  },
+  {
+   "shot_number": 2,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "全景"
+  },
+  {
+   "shot_number": 3,
+   "duration": 10,
+   "dialogue": "医院广播：本院不承认 42 号病人，请护士核对人数。\n小宁：不承认。",
+   "shot_type": "全景"
+  },
+  {
+   "shot_number": 4,
+   "duration": 5,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 5,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 6,
+   "duration": 6,
+   "dialogue": "小宁：四十一。",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 7,
+   "duration": 9,
+   "dialogue": "阿芬：签 42。那一格是咱们的。",
+   "shot_type": "近景"
+  },
+  {
+   "shot_number": 8,
+   "duration": 10,
+   "dialogue": "医院广播：夜班交接开始。请各位护工在交接表上签字。",
+   "shot_type": "近景"
+  },
+  {
+   "shot_number": 9,
+   "duration": 8,
+   "dialogue": "小宁：……都签 42 号？",
+   "shot_type": "近景"
+  },
+  {
+   "shot_number": 10,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 11,
+   "duration": 11,
+   "dialogue": "小宁：他划到四十一就停了。",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 12,
+   "duration": 8,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 13,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 14,
+   "duration": 8,
+   "dialogue": "小宁：四十二。",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 15,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 16,
+   "duration": 8,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 17,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 18,
+   "duration": 10,
+   "dialogue": "医院广播：夜班补贴按四十二张床结算。",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 19,
+   "duration": 8,
+   "dialogue": "阿芬：拿好。别数。",
+   "shot_type": "近景"
+  },
+  {
+   "shot_number": 20,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 21,
+   "duration": 10,
+   "dialogue": "小宁：空的。",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 22,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 23,
+   "duration": 7,
+   "dialogue": "小宁：……温的。",
+   "shot_type": "特写"
+  },
+  {
+   "shot_number": 24,
+   "duration": 2,
+   "dialogue": "",
+   "shot_type": "中景"
+  },
+  {
+   "shot_number": 25,
+   "duration": 11,
+   "dialogue": "医院广播：夜班补贴按四十二张床结算。",
+   "shot_type": "中景"
+  }
+ ]
+}

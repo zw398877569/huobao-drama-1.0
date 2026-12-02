@@ -29,6 +29,118 @@ function charsOf(lines: any[]): number {
   return lines.reduce((s: number, l: any) => s + String(l.text || '').replace(/[\s　]/g, '').length, 0)
 }
 
+// ── qa-20261203-001 的三处修复 ──────────────────────────────────────────
+// ① better-sqlite3 解析: ★ 本脚本在 scripts/assert/ 下, node 的模块解析从【脚本所在目录】往上找 node_modules
+//    → 够不到 backend/node_modules → require('better-sqlite3') 抛 MODULE_NOT_FOUND (落库段断言根本跑不到)。
+//    ★ 修法: 用 createRequire 从 backend/ 的 package.json 起解析 (与本脚本里 undici 同一把尺子)。
+function loadBetterSqlite3(): any {
+  const { createRequire } = require('node:module')
+  const bases = [
+    process.cwd(),
+    typeof __dirname !== 'undefined' ? pathMod.resolve(__dirname, '../../backend') : '',
+    pathMod.resolve(process.cwd(), 'backend'),
+  ].filter(Boolean)
+  const tried: string[] = []
+  for (const b of bases) {
+    try { return createRequire(pathMod.join(b, 'package.json'))('better-sqlite3') }
+    catch (e: any) { tried.push(`${b} [${e?.code || e?.message}]`) }
+  }
+  throw new Error(`找不到 better-sqlite3 —— 试过: ${tried.join(' | ')}`)
+}
+
+/** 比对用的归一化: 去空白 + 去 markdown 标记 (★ 产物里的说话人没有状态括号, 剧本里有 → 只比正文) */
+function normMatch(s: any): string {
+  return String(s || '').replace(/[\s　]/g, '').replace(/[*_`~]/g, '')
+}
+
+/** ★ qa-20261203-001 AC3: 产物里的【台词行总数】(一镜多行时拆开数) —— 不再拿『有台词的镜数』当等式 */
+function countDialogueLines(shots: any[]): number {
+  return shots.reduce((s: number, x: any) =>
+    s + String(x?.dialogue || '').split('\n').filter((l: string) => l.trim()).length, 0)
+}
+
+/**
+ * ★ qa-20261203-001 AC2: 剧本块 → 产出的镜 的【可靠映射】(机械推导, 不看 dialogue 有没有内容)。
+ *
+ * 【旧写法为什么假失败】step1_plan 里【action 不含 '：“'】的非过渡镜 —— 那是碎片特征,
+ *   会把别的剧本块的镜也选进来 (实测误选 #7/#9, 而真正对应剧本第 7/9 块的是 #12/#16)。
+ *
+ * 【新口径】三步, 每步都可复算:
+ *   ① 锚点: 每句【真台词行】按剧本顺序, 逐字命中产物里【第一个还往后的镜】→ 得到 (剧本块 → 镜) 的锚点
+ *      (★ 用台词正文比对: 产物里的说话人没有『（画外音）』这类状态括号, 剧本里有)
+ *   ② 缺口: 某个「(无台词)」块 = 上一个有锚点的块的最大镜号 与 下一个有锚点的块的最小镜号 之间的镜
+ *   ③ 剔掉过渡镜 (过渡镜是 step1 拆镜时插入的, 不属于任何剧本块)
+ */
+function mapNoDialogueBlocksToShots(script: string, characterNames: string[], shots: any[], plan: any) {
+  const prov = buildScriptProvenance(script, characterNames)
+  const realLines = parseRealScriptDialogue(script, characterNames)
+  // ★ 台词行 → 剧本块: 【按【下标】对齐, 不按 raw 文本】—— 同一句台词在剧本里可能出现两次
+  //   (ep31: 「夜班补贴按四十二张床结算。」在第 10 块与第 13 块各一遍 → 用 raw 做键会串块, 实测把块13 的锚点错落到 #18)
+  const provDialogue = prov.filter((l) => l.isDialogue)
+  if (provDialogue.length !== realLines.length) {
+    throw new Error(`台词行与出处行数对不上 (prov=${provDialogue.length} vs real=${realLines.length}) —— 映射不可靠, 宁可报错不猜`)
+  }
+  const blockOfLine = new Map<number, number>()
+  realLines.forEach((_line, i) => {
+    const b = provDialogue[i]?.shotNumber
+    if (b !== null && b !== undefined) blockOfLine.set(i, b)
+  })
+  const noDlgBlocks = [...new Set(prov
+    .filter((l) => l.blockNoDialogue && l.shotNumber !== null)
+    .map((l) => l.shotNumber as number))].sort((a, b) => a - b)
+
+  // ① 锚点 (单调推进: 后一句只能落在前一镜或更后面)
+  const anchors = new Map<number, number[]>()
+  const anchorTrace: string[] = []
+  let cursor = 0
+  for (let li = 0; li < realLines.length; li++) {
+    const line = realLines[li]
+    const body = normMatch(line.text)
+    if (!body) continue
+    let hit = -1
+    for (let i = cursor; i < shots.length; i++) {
+      const d = normMatch(shots[i]?.dialogue)
+      if (d && d.includes(body)) { hit = i; break }
+    }
+    if (hit < 0) continue
+    cursor = hit
+    const b = blockOfLine.get(li)
+    if (b === undefined) continue
+    const arr = anchors.get(b) || []
+    arr.push(Number(shots[hit].shot_number))
+    anchors.set(b, arr)
+    anchorTrace.push(`块${b}「${String(line.text).slice(0, 10)}」→镜#${shots[hit].shot_number}`)
+  }
+
+  // ② 缺口 + ③ 剔过渡镜
+  const transitionShots = new Set<number>
+    (((plan?.step1_plan || []) as any[])
+      .filter((x: any) => x?.is_transition)
+      .map((x: any) => Number(x.shot_number)))
+  const shotNumbers = shots.map((s: any) => Number(s.shot_number)).sort((a, b) => a - b)
+  const derivations: string[] = []
+  const mapped: number[] = []
+  for (const b of noDlgBlocks) {
+    const anchoredBlocks = [...anchors.keys()].sort((x, y) => x - y)
+    const prevBlocks = anchoredBlocks.filter((k) => k < b)
+    const nextBlocks = anchoredBlocks.filter((k) => k > b)
+    const prevMax = prevBlocks.length ? Math.max(...(anchors.get(prevBlocks[prevBlocks.length - 1]) as number[])) : -Infinity
+    const nextMin = nextBlocks.length ? Math.min(...(anchors.get(nextBlocks[0]) as number[])) : Infinity
+    const gap = shotNumbers.filter((n) => n > prevMax && n < nextMin)
+    const dropped = gap.filter((n) => transitionShots.has(n))
+    const kept = gap.filter((n) => !transitionShots.has(n))
+    mapped.push(...kept)
+    derivations.push(`块${b}: 前锚#${prevMax === -Infinity ? '-' : prevMax} 后锚#${nextMin === Infinity ? '-' : nextMin}`
+      + ` 缺口镜[${gap.join(',')}] 剔过渡[${dropped.join(',')}] → 保留[${kept.join(',')}]`)
+  }
+  return {
+    noDlgBlocks,
+    noDlgShots: [...new Set(mapped)].sort((a, b) => a - b),
+    derivations,
+    anchorTrace,
+  }
+}
+
 let pass = 0
 let fail = 0
 function check(name: string, cond: boolean, extra?: unknown) {
@@ -299,6 +411,60 @@ group('F1 真剧本三集: 台词行判定 + 说话人去星号 + 三处同源')
   check('★ AC14: 局部重试回喂的行里没有「前景：…」', !scopeRaws.some((raw) => raw.startsWith('前景：')))
 }
 
+// ── G qa-20261203-001: 断言脚本自身的三处缺陷 (离线: 用落盘 fixture, 不连数据库/不调 LLM) ──
+group('G qa-20261203-001: 块→镜映射可靠 + 台词行总数口径 (离线 fixture)')
+{
+  function loadEp31PlanProduct(): any {
+    const cands = [
+      pathMod.join(typeof __dirname !== 'undefined' ? __dirname : process.cwd(), 'fixtures/step2-ep31-plan-product.json'),
+      pathMod.join(process.cwd(), 'scripts/assert/fixtures/step2-ep31-plan-product.json'),
+      pathMod.join(process.cwd(), '../scripts/assert/fixtures/step2-ep31-plan-product.json'),
+    ]
+    for (const c of cands) if (fsMod.existsSync(c)) return JSON.parse(fsMod.readFileSync(c, 'utf-8'))
+    throw new Error('ep31 产物 fixture 找不到: ' + cands.join(' | '))
+  }
+  const FIX2 = loadEp31PlanProduct()
+  const planFix = { step1_plan: FIX2.step1_plan }
+  const prodFix = FIX2.product as any[]
+  check('★ G: fixture 自洽 (25 镜产物 + 25 镜 step1_plan)', prodFix.length === 25 && FIX2.step1_plan.length === 25,
+    { product: prodFix.length, plan: FIX2.step1_plan.length })
+
+  // ① AC2: 块→镜映射 —— 连续跑 3 次必须恒定, 且恒等于 {12,16}
+  const runs = [0, 1, 2].map(() => mapNoDialogueBlocksToShots(EP31_SCRIPT, EP31_CHARS, prodFix, planFix))
+  check('★ AC2: 块→镜映射 3 次结果完全一致 (稳定, 不看 dialogue 有没有内容)',
+    runs.every((r) => JSON.stringify(r.noDlgShots) === JSON.stringify(runs[0].noDlgShots)),
+    runs.map((r) => r.noDlgShots))
+  check('★ AC2: 块→镜映射 = {12, 16} (剧本第 7/9 块拆出来的那两镜)',
+    JSON.stringify(runs[0].noDlgShots) === JSON.stringify([12, 16]), runs[0].noDlgShots)
+  check('★ AC2: 映射结果里没有旧启发式的错镜号 {7, 9}',
+    !runs[0].noDlgShots.includes(7) && !runs[0].noDlgShots.includes(9), runs[0].noDlgShots)
+  check('★ AC2: 映射推导可复算 (每块给 前锚/后锚/缺口镜/剔过渡/保留)',
+    runs[0].derivations.length === runs[0].noDlgBlocks.length
+    && runs[0].derivations.every((d) => d.includes('缺口镜[') && d.includes('保留[')),
+    runs[0].derivations)
+  console.log(`  · 映射推导: ${runs[0].derivations.join(' ; ')}`)
+  console.log(`  · 锚点: ${runs[0].anchorTrace.join(' / ')}`)
+
+  // ② AC3: 台词行总数口径 —— QA 的合法产物 (13 个有台词的镜 / 14 行台词) 必须【通过】
+  const realFix = parseRealScriptDialogue(EP31_SCRIPT, EP31_CHARS)
+  const prodLines = countDialogueLines(prodFix)
+  const shotsWithDlg = prodFix.filter((s: any) => String(s.dialogue || '').trim()).length
+  check('★ AC3: QA 的合法产物 (13 个有台词的镜 / 14 行台词) 通过台词行总数等式 (不再判负)',
+    prodLines === realFix.length && prodLines === 14 && shotsWithDlg === 13,
+    { prodLines, scriptLines: realFix.length, shotsWithDialogue: shotsWithDlg })
+
+  // ③ AC3 负例: 删掉一句剧本台词 → 行数不等 (判负) + 未分配台词行能被报出来
+  const broken = prodFix.map((s: any) => ({ ...s }))
+  const victim = broken.find((s: any) => String(s.dialogue || '').includes('不承认。'))
+  if (victim) victim.dialogue = String(victim.dialogue).replace(/小宁：不承认。\s*/g, '')
+  const brokenLines = countDialogueLines(broken)
+  check('★ AC3: 删掉一句台词后行数不再相等 (必须判负)', brokenLines !== realFix.length && brokenLines === 13,
+    { brokenLines, scriptLines: realFix.length })
+  const unassignedFix = findUnassignedScriptLines(EP31_SCRIPT, broken as any, realFix)
+  check('★ AC3: 「剧本台词行没被分配」仍能判负 (未分配行被抓到)', unassignedFix.length > 0,
+    unassignedFix.slice(0, 3))
+}
+
 // ── F 端到端 (可选): 真实跑一次 ep31 拆解 ─────────────────────────────────
 //   --e2e    : 真调 LLM 跑一次 ep31 (3~10 分钟, 会烧额度)
 //   --replay : 不调 LLM —— 直接拿【上一次实跑落下来的 LLM 原始响应】重跑下面同一套验收断言
@@ -325,11 +491,12 @@ async function assertProduct(shots: any[], plan: any, totalDuration: number) {
   // ★ AC4: 剧本标注「(无台词)」的块 → 对应镜的 dialogue 必须是空字符串
   //   映射 (机械推导): step1_plan 里【非过渡镜】且【action 里没有 "：“" 台词引号】的那几镜
   //     = 剧本「(无台词)」块拆出来的那几镜 (ep31: 剧本第 7/9 镜 → step1 镜#12/#16)
-  const prov = buildScriptProvenance(EP31_SCRIPT, EP31_CHARS)
-  const noDlgBlocks = [...new Set(prov.filter((l) => l.blockNoDialogue).map((l) => l.shotNumber))]
-  const noDlgShots: number[] = (plan.step1_plan || [])
-    .filter((x: any) => !x.is_transition && !/：“/.test(String(x.action || '')))
-    .map((x: any) => Number(x.shot_number))
+  //   ★ qa-20261203-001 AC2: 映射换成【可靠口径】(锚点 → 缺口 → 剔过渡镜), 不再用 action 里有没有 '：“' 的碎片特征
+  const mapFix = mapNoDialogueBlocksToShots(EP31_SCRIPT, EP31_CHARS, shots, plan)
+  const noDlgBlocks = mapFix.noDlgBlocks
+  const noDlgShots: number[] = mapFix.noDlgShots
+  console.log(`  · AC4 块→镜映射 (锚点: ${mapFix.anchorTrace.join(' / ')})`)
+  console.log(`  · AC4 缺口推导: ${mapFix.derivations.join(' ; ')}`)
   check(`★ AC4: 「(无台词)」块数 = 对应的非过渡无台词镜数 (${noDlgBlocks.length} vs ${noDlgShots.length})`,
     noDlgBlocks.length === noDlgShots.length, { noDlgBlocks, noDlgShots })
   const filled = noDlgShots.filter((n) => {
@@ -337,10 +504,12 @@ async function assertProduct(shots: any[], plan: any, totalDuration: number) {
     return s && String(s.dialogue || '').trim()
   })
   check(`★ AC4: 剧本标注(无台词)的镜 (${noDlgShots.join('/')}) 的 dialogue 都是空字符串`, filled.length === 0, filled)
-  // 兜底: 有台词的镜数 = 剧本台词行数 (每一句台词各占一镜, 不多不少)
+  // ★ qa-20261203-001 AC3: 兜底改成【台词行总数】口径 —— prompt 允许一镜多行 (多角色时每个角色写一行),
+  //   所以拿『有台词的镜数』当等式会把合法产物判负 (QA 实跑: 13 个有台词的镜 / 14 行台词)。
   const withDlg = shots.filter((s: any) => String(s.dialogue || '').trim()).length
-  check(`★ AC4: 有台词的镜数 = 剧本台词行数 (${withDlg} = ${realLines.length})`,
-    withDlg === realLines.length, { withDlg, scriptLines: realLines.length })
+  const totalDlgLines = countDialogueLines(shots)
+  check(`★ AC4: 台词行总数 (${totalDlgLines}) = 剧本台词行数 (${realLines.length})`,
+    totalDlgLines === realLines.length, { totalDlgLines, scriptLines: realLines.length, shotsWithDialogue: withDlg })
 
   // ★ AC13: 新拆解产物里说话人不许带 markdown 星号
   const starred = shots.filter((s: any) => String(s.dialogue || '').includes('*'))
@@ -360,6 +529,8 @@ async function assertProduct(shots: any[], plan: any, totalDuration: number) {
   console.log(`  · dialogue 为空的镜: ${empty.length ? empty.join(',') : '(无)'}`)
   console.log(`  · 保留率 ${(verbatim.keepRate * 100).toFixed(1)}% / 覆盖率 ${(verbatim.coverage * 100).toFixed(1)}% / 硬违规 ${verbatim.hardCount}`)
   console.log(`  · 时长合计 ${total}s`)
+  // ★ qa-20261203-001: 把映射结果带出去 (落库段要用同一份口径, 不再写死 [12,16])
+  return { noDlgShots }
 }
 
 async function main() {
@@ -368,7 +539,9 @@ if (process.argv.includes('--replay')) {
   const { getPlanningData } = await import('../../backend/src/services/storyboard-planner-service.ts')
   const plan = await getPlanningData(31) as any
   const totalDuration = plan.step1_plan?.reduce((s: number, x: any) => s + Number(x.duration || 0), 0) || 0
-  const raw = require('fs').readFileSync('/tmp/e2e_ep31/llm-raw.jsonl', 'utf-8')
+  // ★ qa-20261203-001: RAW 路径可用环境变量覆盖 (EP31_RAW_PATH) —— 免得多次实跑互相覆盖落盘产物
+  const rawPath = process.env.EP31_RAW_PATH || '/tmp/e2e_ep31/llm-raw.jsonl'
+  const raw = require('fs').readFileSync(rawPath, 'utf-8')
   const bodies = raw.split('\n=====\n').filter((x: string) => x.trim())
   let shots: any[] | null = null
   for (const b of bodies) {
@@ -390,7 +563,7 @@ if (process.argv.includes('--replay')) {
 
   // ★ 抓 LLM 原始响应 (本地 in-process 跑没有 index.ts 的 fetch 打补丁 → 自己补一个)
   //   失败时要把模型【实际产出的每一镜 dialogue】打印出来, 否则只知道「抄了描述」不知道抄在哪
-  const RAW = '/tmp/e2e_ep31/llm-raw.jsonl'
+  const RAW = process.env.EP31_RAW_PATH || '/tmp/e2e_ep31/llm-raw.jsonl'
   const rawBodies: string[] = []
   // ★ Node 内置 fetch 的 undici 默认 headersTimeout=300s → 25 镜大输出偶发被预断 (UND_ERR_HEADERS_TIMEOUT)。
   //   这里换用 undici 包 + 长 headersTimeout 跑本地实测; 应用层 AbortSignal.timeout(420s) 保持原样不动。
@@ -455,7 +628,7 @@ if (process.argv.includes('--replay')) {
     throw err
   }
   dumpRaw()
-  await assertProduct(result.shot_details as any[], plan, totalDuration)
+  const prodMap = await assertProduct(result.shot_details as any[], plan, totalDuration)
 
   // ★ AC5 / AC15: 落库验证 —— runStep3 把 step2 产物写成 storyboards (纯写库, 不调 LLM)
   //   ★ 重点看【落库后的 dialogue】: AC13 要验的是"新拆解产物"里没有星号, 落库行才是最终产物
@@ -466,8 +639,13 @@ if (process.argv.includes('--replay')) {
     templateId: 'minimax-h3',
   })
   console.log(`  · runStep3 落库: ${step3.createdStoryboardIds.length} 条 storyboards`)
-  const Database = require('better-sqlite3')
-  const conn = new Database(process.env.DB_PATH)
+  // ★ qa-20261203-001 ①: 脚本在 scripts/assert/ 下 → node 的模块解析从【脚本所在目录】往上找 node_modules
+  //   → 够不到 backend/node_modules → require('better-sqlite3') 抛 MODULE_NOT_FOUND, 落库段断言从来跑不到 (AC1)。
+  //   ★ 修法: createRequire 从 backend/ 的 package.json 起解析 (与本脚本里 undici 同一把尺子)。
+  const dbPath = process.env.DB_PATH
+  if (!dbPath) throw new Error('DB_PATH 没设 (指向带 ep31 的 DB 副本, 例: DB_PATH=/tmp/e2e_ep31/huobao_drama.db)')
+  const Database = loadBetterSqlite3()
+  const conn = new Database(dbPath)
   const rows: any[] = conn.prepare(
     'SELECT storyboard_number, duration, dialogue, is_transition FROM storyboards WHERE episode_id = ? AND deleted_at IS NULL ORDER BY storyboard_number',
   ).all(31)
@@ -477,9 +655,11 @@ if (process.argv.includes('--replay')) {
     starredRows.map((r) => `#${r.storyboard_number} ${String(r.dialogue).slice(0, 40)}`))
   const emptyRows = rows.filter((r) => !String(r.dialogue || '').trim()).map((r) => r.storyboard_number)
   console.log(`  · 落库 dialogue 为空的镜: ${emptyRows.join(',') || '(无)'}`)
-  check('★ AC4/AC15: 落库后剧本「(无台词)」对应的镜 (#12/#16) 仍是空字符串',
-    [12, 16].every((n) => { const r = rows.find((x) => Number(x.storyboard_number) === n); return r && !String(r.dialogue || '').trim() }),
-    [12, 16].map((n) => rows.find((x) => Number(x.storyboard_number) === n)?.dialogue))
+  // ★ qa-20261203-001 AC2: 用【同一份映射口径】(不再写死 [12,16])
+  const noDlgShotsDb = (prodMap?.noDlgShots || []) as number[]
+  check(`★ AC4/AC15: 落库后剧本「(无台词)」对应的镜 (${noDlgShotsDb.join('/')}) 仍是空字符串`,
+    noDlgShotsDb.length > 0 && noDlgShotsDb.every((n) => { const r = rows.find((x) => Number(x.storyboard_number) === n); return r && !String(r.dialogue || '').trim() }),
+    noDlgShotsDb.map((n) => ({ n, dialogue: rows.find((x) => Number(x.storyboard_number) === n)?.dialogue })))
   // ★ AC5 的『时长合计对得上 step1 totalDuration』在【step2 产物】层面验 (上面已验: 156s vs 157s)。
   //   ★ 落库后的 duration 是【applyDurationPolicy 收敛后的值】(Sprint 11 既有机制: 五因子估算 → clamp[4,15] → Σ 收敛),
   //     不是 step2 的原始值 —— 这里只断言收敛后的合法区间 (过渡镜 2s / 普通镜 4~15s), 不碰那套既有策略。
