@@ -1,0 +1,136 @@
+{
+  "_meta": {
+    "source": "Intel 生产库 storyboards 表 (drama 28 / ep31《别数床》), id 1114~1138",
+    "fetched_at": "2026-12-03",
+    "intel_buildId": "833b8fc8c702b03aaa6663c38a797883378a5809",
+    "note": "★ 生产实况: 台词行数 15 vs 剧本台词行数 14 —— 多出来的那行是「阿芬：拿好。别数。」, 同时出现在镜 #18 与镜 #19 (剧本里只有 1 次)。",
+    "legit_repeat": "「医院广播：夜班补贴按四十二张床结算。」在剧本第 10 块与第 13 块各写一遍 (合法重复) → 产物落在镜 #18 与 #25, 不算违规。"
+  },
+  "product": [
+    {
+      "storyboard_id": 1114,
+      "shot_number": 1,
+      "dialogue": "阿芬：又是你值夜班？那本手册你看一眼就行——别数床。"
+    },
+    {
+      "storyboard_id": 1115,
+      "shot_number": 2,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1116,
+      "shot_number": 3,
+      "dialogue": "医院广播：本院不承认 42 号病人，请护士核对人数。"
+    },
+    {
+      "storyboard_id": 1117,
+      "shot_number": 4,
+      "dialogue": "小宁：不承认。"
+    },
+    {
+      "storyboard_id": 1118,
+      "shot_number": 5,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1119,
+      "shot_number": 6,
+      "dialogue": "小宁：四十一。"
+    },
+    {
+      "storyboard_id": 1120,
+      "shot_number": 7,
+      "dialogue": "阿芬：签 42。那一格是咱们的。"
+    },
+    {
+      "storyboard_id": 1121,
+      "shot_number": 8,
+      "dialogue": "医院广播：夜班交接开始。请各位护工在交接表上签字。"
+    },
+    {
+      "storyboard_id": 1122,
+      "shot_number": 9,
+      "dialogue": "小宁：……都签 42 号？"
+    },
+    {
+      "storyboard_id": 1123,
+      "shot_number": 10,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1124,
+      "shot_number": 11,
+      "dialogue": "小宁：他划到四十一就停了。"
+    },
+    {
+      "storyboard_id": 1125,
+      "shot_number": 12,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1126,
+      "shot_number": 13,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1127,
+      "shot_number": 14,
+      "dialogue": "小宁：四十二。"
+    },
+    {
+      "storyboard_id": 1128,
+      "shot_number": 15,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1129,
+      "shot_number": 16,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1130,
+      "shot_number": 17,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1131,
+      "shot_number": 18,
+      "dialogue": "医院广播：夜班补贴按四十二张床结算。\n阿芬：拿好。别数。"
+    },
+    {
+      "storyboard_id": 1132,
+      "shot_number": 19,
+      "dialogue": "阿芬：拿好。别数。"
+    },
+    {
+      "storyboard_id": 1133,
+      "shot_number": 20,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1134,
+      "shot_number": 21,
+      "dialogue": "小宁：空的。"
+    },
+    {
+      "storyboard_id": 1135,
+      "shot_number": 22,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1136,
+      "shot_number": 23,
+      "dialogue": "小宁：……温的。"
+    },
+    {
+      "storyboard_id": 1137,
+      "shot_number": 24,
+      "dialogue": ""
+    },
+    {
+      "storyboard_id": 1138,
+      "shot_number": 25,
+      "dialogue": "医院广播：夜班补贴按四十二张床结算。"
+    }
+  ]
+}

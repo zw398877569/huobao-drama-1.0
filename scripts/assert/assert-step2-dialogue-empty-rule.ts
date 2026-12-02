@@ -9,6 +9,8 @@ import { H3_STEP2_SYSTEM_PROMPT } from '../../backend/src/prompt-templates/minim
 import { GENERAL_STEP2_SYSTEM_PROMPT } from '../../backend/src/prompt-templates/general.ts'
 import { checkDialogueVerbatim, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers, stripMarkdownEmphasis } from '../../backend/src/services/dialogue-preservation.ts'
 import { findDescriptionLeaks, buildScriptProvenance, parseRealScriptDialogue } from '../../backend/src/services/dialogue-provenance.ts'
+// ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 —— 用来把「台词行总数 ≠ 剧本台词行数」判负说具体
+import { detectDuplicateDialogueAssignments } from '../../backend/src/services/dialogue-duplication.ts'
 import { planStep2LocalRetry } from '../../backend/src/services/step2-local-retry.ts'
 
 // ★ 真剧本 fixture (从生产库导出的三集真剧本原文 + 角色表) —— 放在 fixtures/ 里, 断言不连数据库
@@ -449,9 +451,18 @@ group('G qa-20261203-001: 块→镜映射可靠 + 台词行总数口径 (离线 
   const realFix = parseRealScriptDialogue(EP31_SCRIPT, EP31_CHARS)
   const prodLines = countDialogueLines(prodFix)
   const shotsWithDlg = prodFix.filter((s: any) => String(s.dialogue || '').trim()).length
+  // ★ msg-20261203-002 T2 ①: 判负时把【多出来的是哪句】报具体 (哪句 / 多了几次 / 哪几个镜号)
+  const dupClean = detectDuplicateDialogueAssignments({
+    scriptLines: realFix,
+    shots: prodFix.map((s: any, i: number) => ({ index: i, shotNumber: Number(s.shot_number), dialogue: s.dialogue })),
+  })
+  const dupCleanDetail = dupClean.map((d: any) =>
+    `「${d.line}」剧本里 ${d.scriptCount} 次 / 产物里 ${d.productCount} 次 (镜 ${d.shotNumbers.map((n: number) => `#${n}`).join('、')})`)
   check('★ AC3: QA 的合法产物 (13 个有台词的镜 / 14 行台词) 通过台词行总数等式 (不再判负)',
     prodLines === realFix.length && prodLines === 14 && shotsWithDlg === 13,
-    { prodLines, scriptLines: realFix.length, shotsWithDialogue: shotsWithDlg })
+    { prodLines, scriptLines: realFix.length, shotsWithDialogue: shotsWithDlg, 多分配的台词: dupCleanDetail })
+  check('★ msg-20261203-002: 合法产物 (14 行 = 剧本 14 行) 不被「同一句多镜分配」检查误伤 (0 条违规)',
+    dupClean.length === 0, dupCleanDetail)
 
   // ③ AC3 负例: 删掉一句剧本台词 → 行数不等 (判负) + 未分配台词行能被报出来
   const broken = prodFix.map((s: any) => ({ ...s }))
@@ -508,8 +519,20 @@ async function assertProduct(shots: any[], plan: any, totalDuration: number) {
   //   所以拿『有台词的镜数』当等式会把合法产物判负 (QA 实跑: 13 个有台词的镜 / 14 行台词)。
   const withDlg = shots.filter((s: any) => String(s.dialogue || '').trim()).length
   const totalDlgLines = countDialogueLines(shots)
+  // ★ msg-20261203-002 T2 ①: 判负时【必须说清多出来的是哪句】(哪句台词 / 多了几次 / 哪几个镜号) ——
+  //   以前这条等式判负只给一个【整轮无名判负】(总数不等 → 看不出差在哪)。
+  const dupViolations = detectDuplicateDialogueAssignments({
+    scriptLines: realLines,
+    shots: shots.map((s: any, i: number) => ({ index: i, shotNumber: Number(s.shot_number), dialogue: s.dialogue })),
+  })
+  const dupDetail = dupViolations.map((d) =>
+    `「${d.line}」剧本里 ${d.scriptCount} 次 / 产物里 ${d.productCount} 次 (镜 ${d.shotNumbers.map((n: number) => `#${n}`).join('、')})`)
   check(`★ AC4: 台词行总数 (${totalDlgLines}) = 剧本台词行数 (${realLines.length})`,
-    totalDlgLines === realLines.length, { totalDlgLines, scriptLines: realLines.length, shotsWithDialogue: withDlg })
+    totalDlgLines === realLines.length, {
+      totalDlgLines, scriptLines: realLines.length, shotsWithDialogue: withDlg,
+      多分配的台词: dupDetail,
+      未分配的剧本台词行: unassigned,
+    })
 
   // ★ AC13: 新拆解产物里说话人不许带 markdown 星号
   const starred = shots.filter((s: any) => String(s.dialogue || '').includes('*'))
