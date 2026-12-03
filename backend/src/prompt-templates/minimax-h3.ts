@@ -30,6 +30,14 @@ import { z } from 'zod'
 import { logTaskWarn } from '../utils/task-logger.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
+import {
+  H3_CONSTRAINTS_NO_DIALOGUE,
+  H3_CONSTRAINTS_WITH_DIALOGUE,
+  dialogueBodiesFromText,
+  ensureSpokenSubjectDefinitions,
+  stripNarrativeRestatement,
+  type SpokenSubject,
+} from '../services/h3-voice-guard.js'
 import type {
   AssembleInput,
   AssembleOutput,
@@ -236,6 +244,14 @@ H3 官方四段 (这四个字段是本模板的核心输出):
       <Audio 1> 提供 [声音 / 声线 / 音乐] 参考。
       ★ <Subject N> 的编号按 ctx.characters 数组顺序 (ctx.characters[0] 是 <Subject 1>, 依次类推)。
         每个角色的定义里【必须写清外貌关键短语】(脸型/发型/服装), 从 ctx.characters 的 appearancePermanent 提取。
+      ★ ★ msg-20261203-004 (用户已拍板): 【凡是本镜台词里会出现的角色, 都必须有一行 <Subject N> 定义】——
+        包括旁白 / 播报 / 没有形象图的角色 (它们照样占一个 <Subject N> 编号, 台词里也会写 <Subject N> (Sx) says)。
+        ★ 【不许】拿 <Audio N> 顶替 <Subject N> —— <Audio N> 是【声音参考】, 不是【说话人定义】。
+          台词里出现 <Subject N> 而 subject_definitions 里没有这一行 → 模型不知道这个编号是谁 →
+          它会自己编一个声音出来 (实测 2026-12-03 ep31 第 25 镜: <Subject 5> (医院广播, 旁白) 没有定义行 →
+          成片里多出一段英文人声, ASR 转写为 'is calculated to 42 beds')。
+        ★ 没有形象图的角色 (旁白/播报/画外音) 的定义写法:
+          "<Subject N> is a voice-only subject with no physical presence in this shot, heard over a fixed off-screen source, matching the provided audio reference."
       ★ 【不要写 (S1) (S2) 这样的 Speaker ID】—— Speaker ID 由代码层统一分配, 你写了会跟它冲突。
   detailed_description    (string) 主体。按官方写法:
       - 英文正文, 先用 1-2 句英文交代整体风格 (光线/色调/质感), 然后 [Shot 1] 开头 (无时间戳),
@@ -247,6 +263,18 @@ H3 官方四段 (这四个字段是本模板的核心输出):
         + 色调(主+辅色) + 时间/天气 + 风格统一
       - ★ 【不要在 detailed_description 里写对白原文】—— 对白由代码层注入, 保证一字不差、保持原语言
         (官方 #6 规则: 对白保持原始语言, 不要翻译成英文)。你只在需要发声的位置描述人物的动作/朝向。
+      - ★ ★ msg-20261203-004 (用户已拍板 A): 【画面描述只写画面上发生什么, 不许复述台词内容】——
+        【话语内容由台词行承载】(台词行是 "<Subject N> (Sx) says, <d>[Chinese]…</d>", 由代码层注入)。
+        ★ 绝对不许把台词的内容改写成一句【英文陈述句】塞进画面描述 (哪怕是同义改写/直译)。
+          ✗ 反例 (2026-12-03 ep31 第 25 镜实测踩过):
+            "An overhead hospital broadcast repeats the routine statement that night-shift allowance is calculated
+             according to forty-two beds, delivered with the same faint electrical noise, constant volume and flat emotional register."
+            ← 'night-shift allowance is calculated according to forty-two beds' 是台词内容的英文复述 →
+            音驱动工作流 (803) 把它当台词念了出来, 成片里多出一段英文人声 (ASR 转写 'is calculated to 42 beds')。
+          ✓ 正确写法: 只写【发声这件事本身】(谁/什么在发声、发声的动作与质感), 不写它说了什么:
+            "An overhead hospital broadcast continues over the corridor, with the same faint electrical noise,
+             constant volume and flat emotional register."
+        ★ 判定口径: 画面描述里【不许出现台词正文的内容】—— 出现就是错, 哪怕换一种说法。
       - ★ 【说话动作必须与 dialogue 逐句对应】—— 你在正文里写某人说话/开口/回答/回应时,
         必须在本镜 dialogue 里找到对应的那句台词 (谁说哪句就写哪句的动作, 顺序一致)。
         【禁止】写没有对应台词的说话动作 (例如台词里没有回答, 就不要写 "moves his lips to answer")。
@@ -269,6 +297,9 @@ H3 官方四段 (这四个字段是本模板的核心输出):
       - 长度 350-500 英文词左右 (对白密集时优先保证完整对白时间线, 不要机械凑词数)
   overall_soundscape (string) 全片的环境音与物理声 (雨声/脚步/门响/器物碰撞), 不写音乐。
       跟具体某一镜同步的对白/音效仍写在 detailed_description 里。无则写 "N/A"。
+      ★ msg-20261203-004: 环境音必须【贯穿整个镜头持续存在】—— 写清它【一直都在响】
+        (英文写 "... continues throughout the shot"; 中文写 "……贯穿全镜持续存在"),
+        不要只写一个瞬间的声音事件 (实测 2026-12-03 ep31 第 25 镜: 后半镜环境音整段消失, 成片尾部 5 秒完全静音)。
       ★ 【只写环境音/物理声】—— 不要写配乐; 【严禁】把镜头指令/动作描述/构图说明写进这一段
         (camera / shot / framing / take / cut 这些属于 detailed_description)。
   non_diegetic_music (string) 观众才听得到、角色听不到的配乐 (配器 + 速度 + 动态发展)。无则写 "N/A"。
@@ -281,6 +312,10 @@ H3 官方四段 (这四个字段是本模板的核心输出):
   detailed_description_zh  (string) 上面 detailed_description 的中文版 —— 语义一致、详细程度相当,
       用中文写清画面内容 + 人物动作 + 相机运动 + 说话动作 (谁在说、什么表情)。
       ★ 【不要写对白原文】(英文版也不写, 对白由代码层注入, 保证一字不差);
+      ★ ★ msg-20261203-004: 中文版也不许把台词内容复述成一句陈述 ——
+        ✗ "医院广播再次以恒定音量、平直语调宣布夜班补贴按四十二张床结算, 伴轻微电流底噪与空旷混响。"
+        ✓ "医院广播再次以恒定音量、平直语调播报, 伴轻微电流底噪与空旷混响。"
+        ★ 中文版与英文版必须【语义一致】—— 英文版不许复述而中文版复述 (或反过来) 都不行;
       ★ 【不要写 <Subject N> / <Picture N> 这类编号】—— 中文版是给人看的, 编号由系统生成。
   overall_soundscape_zh   (string) 上面 overall_soundscape 的中文版; 本镜没有环境音就写 "无"。
   non_diegetic_music_zh   (string) 上面 non_diegetic_music 的中文版; 本镜没有配乐就写 "无"。
@@ -368,9 +403,20 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   const subjectDefinitions = subjectDefinitionsRaw
     || ((shot.character_ids || []).length === 0 ? EMPTY_SHOT_SUBJECT_DEFINITION_FALLBACK : '')
 
+  // ★ msg-20261203-004: 画面描述里【不许复述台词内容】—— 组装期就把复述摘掉。
+  //   背景: ep31 第 25 镜 (id=1163) 的英文画面描述写着
+  //     "An overhead hospital broadcast repeats the routine statement that night-shift allowance
+  //      is calculated according to forty-two beds" → 音驱动工作流 (803) 把这半句当台词念了出来,
+  //      成片里多出一段英文人声 (ASR 转写 'is calculated to 42 beds')。
+  //   ★ 只摘【复述了台词正文的那一段】, 画面描述本体 (门牌/便签/手/门缝/走近的人/广播发生) 一律保留 (AC1)。
+  //   ★ 存量产物不回溯 (AC5) → 这里只影响之后新拆解的产物; 存量镜在生成期还会再洗一次 (injectH3)。
+  const dialogueBodies = dialogueBodiesFromText(input.dialogue || shot.dialogue || '')
+  const detailedDescription = stripNarrativeRestatement(shot.detailed_description || '', dialogueBodies).text.trim()
+  const detailedDescriptionZh = stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text.trim()
+
   const videoPrompt = [
     `subject_definitions:\n${subjectDefinitions}`,
-    `detailed_description:\n${(shot.detailed_description || '').trim()}`,
+    `detailed_description:\n${detailedDescription}`,
     `overall_soundscape:\n${(shot.overall_soundscape || 'N/A').trim()}`,
     `non_diegetic_music:\n${(shot.non_diegetic_music || 'N/A').trim()}`,
   ].join('\n\n')
@@ -382,7 +428,7 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   //     翻回英文会被翻掉 → 人物身份漂移) —— 用户也看不到它, 它由系统按角色档案生成。
   //   · 三段都拿不到 → 留空 (老剧集 / LLM 没给) —— 绝不允许产出半截中文。
   const zhParts: string[] = []
-  const zhDetailed = String(shot.detailed_description_zh || '').trim()
+  const zhDetailed = detailedDescriptionZh
   const zhSoundscape = String(shot.overall_soundscape_zh || '').trim()
   const zhMusic = String(shot.non_diegetic_music_zh || '').trim()
   if (zhDetailed) zhParts.push(`detailed_description:\n${zhDetailed}`)
@@ -426,24 +472,11 @@ function validateH3Assembled(input: AssembleInput, output: AssembleOutput): stri
 // ─── H3 的生成期注入: Subject 绑定 / Speaker ID / 对白 / 限制项 ───────────────
 
 /**
- * 官方限制项 —— 【有台词的镜】用这套 (Ref2VA 官方原版写法)。
- * 出处: 来源说明.txt:41-42 "官方原版提示词的限制项标准写法: No text, subtitles, logos or watermarks of any kind"
+ * ★ msg-20261203-004: 两套限制项常量搬到 backend/src/services/h3-voice-guard.ts。
+ *   · H3_CONSTRAINTS_WITH_DIALOGUE —— 【有台词的镜】= 官方原版 + 音频侧禁止项 (音乐/歌唱/额外人声)
+ *   · H3_CONSTRAINTS_NO_DIALOGUE  —— 【无台词的镜】= 官方原版, 【逐字不变】
+ *   (搬到独立模块是为了让离线断言脚本能直接引它, 不必把整个模板连 zod 一起拖进来)
  */
-const H3_CONSTRAINTS =
-  'No text, subtitles, logos or watermarks of any kind, single continuous shot without cuts, ' +
-  'maintain spatial continuity, avoid character deformation and identity drift.'
-
-/**
- * 官方限制项 —— 【无台词的镜】用这套 (T2V 官方原版写法, 多一句 'no dialogue')。
- * 出处: 04-API版-文生视频T2V-极地飞行.txt:8 结尾 "No text, no logos, no dialogue."
- *
- * ★ Sprint 24 fix_2 (PM msg-20261026-109): 官方要靠【一整句 'no dialogue'】才压得住自发声
- *   (说明问题在"有没有明确禁止发声", 不在引号)。
- *   无台词的镜 H3 没有 <d> 块可依据, 最容易自己补话 (107 里 'moves his lips to answer' 就是这种症状)。
- */
-const H3_CONSTRAINTS_NO_DIALOGUE =
-  'No text, subtitles, logos or watermarks of any kind, no dialogue, single continuous shot without cuts, ' +
-  'maintain spatial continuity, avoid character deformation and identity drift.'
 
 /** 首帧锚点 —— 沿用 Sprint 17 的同一句, 但放进 detailed_description 内部 */
 const H3_OPENING_ANCHOR =
@@ -500,6 +533,30 @@ function prependToSection(prompt: string, section: string, block: string): strin
   return `${prompt.slice(0, at)}\n${block}${prompt.slice(at)}`
 }
 
+/** 取某个段的正文 (不含段标题, 不含段间空行) */
+function getSectionBody(prompt: string, section: string): string {
+  const re = new RegExp(`(^|\\n)(${section}\\s*:)`, 'i')
+  const m = re.exec(prompt)
+  if (!m) return ''
+  const bodyStart = m.index + m[0].length
+  const rest = prompt.slice(bodyStart)
+  const nextSec = H3_NEXT_SECTION_RE.exec(rest)
+  const bodyEnd = nextSec ? bodyStart + nextSec.index : prompt.length
+  return prompt.slice(bodyStart, bodyEnd).replace(/^\s*\n/, '').trimEnd()
+}
+
+/** 替换某个段的正文 —— 段标题与四段结构保持不变 (AC3: 四段一段不缺) */
+function replaceSectionBody(prompt: string, section: string, body: string): string {
+  const re = new RegExp(`(^|\\n)(${section}\\s*:)`, 'i')
+  const m = re.exec(prompt)
+  if (!m) return prompt
+  const bodyStart = m.index + m[0].length
+  const rest = prompt.slice(bodyStart)
+  const nextSec = H3_NEXT_SECTION_RE.exec(rest)
+  const bodyEnd = nextSec ? bodyStart + nextSec.index : prompt.length
+  return `${prompt.slice(0, bodyStart)}\n${body.trim()}${prompt.slice(bodyEnd)}`
+}
+
 /** 在某个段的【末尾】插一段文本 */
 function appendToSection(prompt: string, section: string, block: string): string {
   const re = new RegExp(`(^|\\n)(${section}\\s*:)`, 'i')
@@ -538,7 +595,7 @@ function appendToSection(prompt: string, section: string, block: string): string
  * ⚠️ 对白是【代码层】注入的 (官方要求 preserve the exact source words) —— LLM 写的话会被改写。
  * ⚠️ 这个 hook 在【翻译之后】跑 (video-generation.ts), 所以中文台词肯定不会被翻。
  */
-function injectH3(input: GenerationInjectInput): string | null {
+export function injectH3(input: GenerationInjectInput): string | null {
   const { prompt, referenceImageMode, ttsSegments, characters } = input
   if (!prompt) return null
   let out = prompt
@@ -546,6 +603,28 @@ function injectH3(input: GenerationInjectInput): string | null {
   // ① 首帧锚点 (官方 §5.3: the shot begins from <Picture 1> —— 这里用 Sprint 17 的同一句)
   if (referenceImageMode === 'ref2v-picture-1' || referenceImageMode === 'fl2v-first-frame') {
     out = prependToSection(out, 'detailed_description', H3_OPENING_ANCHOR)
+  }
+
+  // ★ msg-20261203-004: 生成期把画面描述里【复述台词内容】的那一段摘掉。
+  //   ★ 必须在【注入对白块之前】做 —— 对白块里的 <d>[Chinese]…</d> 是本镜该有的台词, 一个字都不许动。
+  //   ★ 这一步让【存量产物】也能修掉 (ep31 第 25 镜的 video_prompt 是老拆解写下的, 回溯不改它,
+  //     但每次生成视频前都会再洗一次 → 用户重跑这一镜, 提示词里那半句英文复述已经不在了)。
+  const ttsDialogueBodies = (ttsSegments || [])
+    .map(seg => String(seg.text || '').trim())
+    .filter(Boolean)
+  if (ttsDialogueBodies.length) {
+    const body = getSectionBody(out, 'detailed_description')
+    if (body) {
+      const scrubbed = stripNarrativeRestatement(body, ttsDialogueBodies)
+      if (scrubbed.removed.length) {
+        logTaskWarn('PromptTemplate', 'h3-narrative-restatement-removed', {
+          storyboardId: input.storyboardId,
+          removed: scrubbed.removed.map(r => r.slice(0, 160)),
+          hint: '画面描述里复述了台词内容 → 已摘掉 (否则音驱动工作流会把这段当台词念出来)',
+        })
+        out = replaceSectionBody(out, 'detailed_description', scrubbed.text)
+      }
+    }
   }
 
   // ② 对白块 (从 tts_segments; 台词原文一字不改)
@@ -566,6 +645,8 @@ function injectH3(input: GenerationInjectInput): string | null {
     return loose >= 0 ? loose + 1 : 0
   }
   const dialogueLines: string[] = []
+  // ★ msg-20261203-004: 记下【本镜台词里出现过的 <Subject N>】(编号规则一个字不动, 只是记账)
+  const spokenSubjects: SpokenSubject[] = []
   for (const seg of ttsSegments || []) {
     const text = normalizeDialogueForH3(seg.text || '')
     if (!text) continue
@@ -575,9 +656,36 @@ function injectH3(input: GenerationInjectInput): string | null {
     //   (这里直接用角色名当 voice 描述; 没有可分配的编号就不硬造一个, 免得跨镜编号乱)
     const who = idx > 0 ? `<Subject ${idx}> (S${idx})` : `(${seg.speaker || 'the speaker'})`
     dialogueLines.push(`${who} says, <d>[Chinese]${text}</d>`)
+    if (idx > 0) {
+      const meta = charList[idx - 1]
+      spokenSubjects.push({
+        index: idx,
+        role: meta?.role,
+        appearance: meta?.appearancePermanent,
+      })
+    }
   }
   if (dialogueLines.length) {
     out = appendToSection(out, 'detailed_description', dialogueLines.join(' '))
+  }
+
+  // ★ msg-20261203-004: 台词里出现的每个 <Subject N> 在 subject_definitions 里都必须有一行定义。
+  //   背景: ep31 第 25 镜的 <Subject 5> (医院广播, role=旁白, 没有形象图) 没有定义行 →
+  //     模型不知道 <Subject 5> 是谁 → 自发了一段另一个人声。
+  //   ★ 编号规则不动 (do_not_touch): 这里只【补定义行】, 一个已有定义行都不改。
+  if (spokenSubjects.length) {
+    const defsBody = getSectionBody(out, 'subject_definitions')
+    if (defsBody) {
+      const ensured = ensureSpokenSubjectDefinitions(defsBody, spokenSubjects)
+      if (ensured.added.length) {
+        logTaskWarn('PromptTemplate', 'h3-subject-definition-added', {
+          storyboardId: input.storyboardId,
+          added: ensured.added.map(l => l.slice(0, 160)),
+          hint: '台词里的 <Subject N> 在 subject_definitions 里没有定义行 → 已补 (否则模型不知道这个编号是谁)',
+        })
+        out = replaceSectionBody(out, 'subject_definitions', ensured.text)
+      }
+    }
   }
 
   // ③ 承接上一镜 result (放进 detailed_description)
@@ -617,7 +725,7 @@ function injectH3(input: GenerationInjectInput): string | null {
   // ④ 限制项 (独立末段)
   //   ★ Sprint 24 fix_2 (PM msg-20261026-109): 按【本镜有没有台词】动态选官方两套写法。
   //   ⚠️ 有台词的镜【绝对不能】加 'no dialogue' —— 会把真台词也压掉, 比现在更糟。
-  const constraints = dialogueLines.length ? H3_CONSTRAINTS : H3_CONSTRAINTS_NO_DIALOGUE
+  const constraints = dialogueLines.length ? H3_CONSTRAINTS_WITH_DIALOGUE : H3_CONSTRAINTS_NO_DIALOGUE
   out = `${out.trimEnd()}\n\n${constraints}`
   return out
 }
