@@ -1,5 +1,5 @@
 {
-  "_说明": "★ msg-20261203-004 离线断言用的真实产物 (Intel 生产库 ep31 = drama 28 第 1 集, 2026-12-03 导出)",
+  "_说明": "★ msg-20261203-004 / msg-20261203-005 离线断言用的真实产物 (Intel 生产库 ep31 = drama 28 第 1 集, 2026-12-03 导出)",
   "_来源": "huobao_drama.db storyboards (episode_id=31) + characters",
   "shot25": {
     "id": 1163,
@@ -61,5 +61,146 @@
       "role": "旁白",
       "appearancePermanent": "gender: 无实体,仅录音广播声 | age: 不适用 | face: 无 | hair: 无 | body: 无 | outfit: 不适用 / 无实体,只有天花喇叭发出的声音 | 带轻微电流底噪与空旷混响 | 播报人声不带情绪,音量恒定 | 每次播报措辞几乎完全一致"
     }
-  ]
+  ],
+  "shot03_doorplate": {
+    "id": 1141,
+    "storyboard_number": 3,
+    "scene_id": 81,
+    "dialogue": "医院广播：本院不承认 42 号病人，请护士核对人数。",
+    "tts_segments": [
+      {
+        "speaker": "医院广播",
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "isNarrator": false,
+        "segmentPath": "static/audio/cc1d5b36-51fc-4ea6-b198-1199777dbe81.mp3",
+        "f0Hz": 159.6,
+        "text": "本院不承认 42 号病人，",
+        "durationMs": 2644,
+        "chunkIndex": 0,
+        "chunkCount": 2
+      },
+      {
+        "speaker": "医院广播",
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "isNarrator": false,
+        "segmentPath": "static/audio/cc1d5b36-51fc-4ea6-b198-1199777dbe81.mp3",
+        "f0Hz": 159.6,
+        "text": "请护士核对人数。",
+        "durationMs": 1496,
+        "chunkIndex": 1,
+        "chunkCount": 2
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Audio 1> provides a hospital broadcast voice with a faint electrical noise floor, a flat emotional register, constant volume and an empty reverberant room tone.\n\ndetailed_description:\nThe shot holds on the end of the hospital corridor in a low-angle medium view, the closed wooden door dominating the vertical composition beneath a weak fluorescent strip. Cold overhead light grazes the dusty grey-green wall and reveals the door's tired surface, while a chalky ring of worn paint runs along the lower edge. The small metal plate marked 42 sits at the upper right, catching a narrow highlight against the surrounding darkness. At the threshold, the corridor illumination is cut off with unusual sharpness, leaving a completely black band beneath the door with no light escaping from the room beyond. The camera does not move and no person enters; the setting is completely still, with only faint tube flicker and dust texture keeping the surface from feeling frozen. An unseen hospital broadcast system activates from above, its recorded voice carrying a slight electrical noise floor, an uninflected delivery, constant volume and a hollow reverberant tail. The announcement continues over the motionless door, emphasizing the absence of light at its base, and ends without any visual response from the corridor.\n\noverall_soundscape:\nFaint fluorescent hum, sparse air movement in the empty passage, and the low electrical buzz of the overhead speaker.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n固定仰拍中景，镜头始终对准护士站走廊尽头的42号旧门。冷白荧光灯擦过灰绿色墙面和斑驳门漆，下沿留着一圈磨白痕迹；右上角的小金属门牌被窄光照亮。门槛前的冷光被整齐截断，门缝下是一条完全漆黑的窄带，门内没有漏光。画面无人进入，走廊静止不动。医院广播从头顶喇叭中响起，带轻微电流底噪、恒定音量和空旷混响，语调毫无情绪，播报结束后门缝仍然没有变化。\n\noverall_soundscape:\n荧光灯轻微嗡鸣、空通道里的稀疏气流声，以及头顶广播喇叭持续的低沉电流底噪。\n\nnon_diegetic_music:\n无"
+  },
+  "shot07_infinitive": {
+    "id": 1145,
+    "storyboard_number": 7,
+    "scene_id": 82,
+    "dialogue": "阿芬：签 42。那一格是咱们的。",
+    "tts_segments": [
+      {
+        "speaker": "阿芬",
+        "voice": "Chinese (Mandarin)_Mature_Woman",
+        "isNarrator": false,
+        "segmentPath": "static/audio/b3fcc431-05e1-4eaa-a7f9-048e210da7b8.mp3",
+        "f0Hz": 247.4,
+        "intensityUsed": -20,
+        "intensityBase": -20,
+        "text": "签 42。",
+        "durationMs": 1957,
+        "chunkIndex": 0,
+        "chunkCount": 2
+      },
+      {
+        "speaker": "阿芬",
+        "voice": "Chinese (Mandarin)_Mature_Woman",
+        "isNarrator": false,
+        "segmentPath": "static/audio/b3fcc431-05e1-4eaa-a7f9-048e210da7b8.mp3",
+        "f0Hz": 247.4,
+        "intensityUsed": -20,
+        "intensityBase": -20,
+        "text": "那一格是咱们的。",
+        "durationMs": 1427,
+        "chunkIndex": 1,
+        "chunkCount": 2
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform under a worn open white coat, derived from the opening frame, preserving her short nails and light movements.\n<Subject 2> is a sturdy middle-aged woman with a square face, high cheekbones, deep nasolabial folds, a dry grey-black ear-length bob and a faded blue-grey work jacket, derived from the opening frame, preserving her broad hands and habit of aligning paper corners.\n<Audio 1> provides the older woman's firm off-screen voice.\n\ndetailed_description:\nA fixed overhead close-up presents the handover counter as two competing fields of information. On the left, a small whiteboard stands within the cold fluorescent pool; one narrow column contains a single handwritten digit and the space beneath it remains empty. On the right, a ruled handover sheet lies open with printed grid lines and another different digit placed near its upper row. The contrast between the two numbers is clean and unsettling. A hand enters from the lower-right corner, holding a black pen between the fingers, and swings it downward onto one line of the right-hand form. The tip lands with a sharp, dry contact; the barrel rebounds and bounces once against the white melamine surface before settling at a slight diagonal. The movement is firm and deliberate rather than hesitant, and the surrounding counter remains empty with no faces entering the shot. From off-screen, the older nurse speaks in a matter-of-fact but directive voice, instructing the younger nurse to use the number 42 and asserting that the marked space belongs to them. Her words close over the pen's small vibration as it comes to rest on the ruled line.\n\noverall_soundscape:\nFluorescent room hum, faint paper settling, and the crisp slap and brief bounce of a pen striking the counter.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n固定俯拍特写交接台，冷白荧光灯将台面划成左右两个信息区域。左侧白板只有一栏写着一个数字，下面留空；右侧摊开的分栏表格上，上方横栏也有一个不同的数字。一只手从右下伸入，将黑色签字笔向下拍在右侧表格的一行上，笔尖落下发出干脆接触声，笔杆在白色台面上弹动一次后略微倾斜停住。画面没有清晰面孔。阿芬在画外以直接而不容置疑的语气让小宁签42，并强调那一格属于她们，话音落下时笔仍抵在横线上。\n\noverall_soundscape:\n荧光灯室内嗡鸣、纸张轻微落定声，以及签字笔拍上台面的清脆声和短促弹跳声。\n\nnon_diegetic_music:\n无"
+  },
+  "shot09_whether": {
+    "id": 1147,
+    "storyboard_number": 9,
+    "scene_id": 82,
+    "dialogue": "小宁：……都签 42 号？",
+    "tts_segments": [
+      {
+        "speaker": "小宁",
+        "voice": "Chinese (Mandarin)_Wise_Women",
+        "isNarrator": false,
+        "segmentPath": "static/audio/b20b21ea-04a7-4792-a211-e073b650acb8.mp3",
+        "f0Hz": 455.2,
+        "pitchAnomaly": true,
+        "text": "……都签 42 号？"
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped uniform beneath an open white nurse coat, derived from the opening frame, preserving her short nails and attentive stillness.\n<Subject 4> is a mixed group of night-shift caregivers aged thirty to sixty, derived from the opening frame, preserving their mismatched sleeves, repeated pen grip and blurred upper-body outlines with no identifiable faces.\n<Audio 1> provides the young woman's hesitant off-screen voice.\n\ndetailed_description:\nThe overhead camera glides laterally along the handover line, keeping the repeated sequence of hands in the narrow band of focus. One caregiver finishes a signature, lifts the pen and withdraws it toward the upper edge. Almost before that hand has fully cleared, another hand with a different sleeve settles over a fresh ruled form and begins to write. The camera's measured tracking follows the exchange rather than any single face. More mismatched cuffs pass through the composition, yet every wrist bends and every pen moves with the same restrained, practiced rhythm. The upper bodies remain soft, indistinct silhouettes beyond the sharp hands and printed grids, making the group feel like a single procedural organism. A stack of forms shifts slightly at the edge as working hands reach past it. The young nurse observes from off-screen and speaks with an audible hesitation, first pausing before the question and then asking whether everyone is signing number 42. Her voice carries a restrained uncertainty while the hands continue their orderly work, and the next pen finishes another short marking as the line remains unchanged.\n\noverall_soundscape:\nFluorescent hum, successive pen strokes on paper, soft pen drops, slight sleeve rustling, and the low murmur of a hospital station at night.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n镜头以俯拍角度沿交接队列平稳横移，始终把双手和表格栏线压在清晰焦平面。一只手签完抬起，笔刚离开，另一只穿不同袖口的手已经落到下一张表格上继续书写。动作衔接几乎无缝，所有手腕弯曲和运笔幅度都整齐一致；上方只有被景深压虚的肩线轮廓，没有清晰面孔。桌面侧边的一摞表格被经过的手轻轻碰动。小宁在画外先迟疑停顿，再压低声音问是否所有人都签42号。问话结束时，下一支笔仍在完成另一个短促签名。\n\noverall_soundscape:\n荧光灯嗡鸣、连续落笔声、轻放签字笔的声音、袖口摩擦声，以及夜间护士站低沉的室内底噪。\n\nnon_diegetic_music:\n无"
+  },
+  "shot11_what_that": {
+    "id": 1149,
+    "storyboard_number": 11,
+    "scene_id": 80,
+    "dialogue": "小宁：他划到四十一就停了。",
+    "tts_segments": [
+      {
+        "speaker": "小宁",
+        "voice": "Chinese (Mandarin)_Wise_Women",
+        "isNarrator": false,
+        "segmentPath": "static/audio/4f258d6a-245c-457f-89c6-3b148956cac8.mp3",
+        "f0Hz": 217.5,
+        "text": "他划到四十一就停了。"
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform under an open white coat, derived from the opening frame, preserving her short nails and observant restraint.\n<Subject 3> is a tall man around thirty-five with dark short hair, broad straight shoulders and a pale knee-length short coat over dark trousers, derived from the opening frame, preserving his rear-only presentation, slow stride and flat folding record case.\n<Audio 1> provides the young woman's off-screen observation.\n\ndetailed_description:\nThe camera tracks beside and slightly behind the tall man as he crosses the dim nurse-station corridor from left to right. The framing stays at shoulder height, showing only the back of his head, the pronounced crown whorl, his broad shoulder line, the swaying hem of the pale short coat and his flat black shoes stepping across the worn floor. He never turns, so no profile or face becomes visible. His right hand holds a dark, flat folding record case level against his hip. As he passes closest to the lens, he raises it a few centimeters and draws the leading edge of the lid across one horizontal division on the case's face. The motion is slow and precise: the edge touches the grid line, stops there, and remains aligned rather than continuing to the next row. He then lowers the case only slightly and continues his measured walk toward the corridor's right side. Cold fluorescent light silhouettes the pale coat against the receding darkness. The young nurse watches from off-screen and calmly reports what she has noticed, that the case edge stopped at forty-one, while the man's body continues forward without reacting.\n\noverall_soundscape:\nMeasured shoe steps, soft coat hem movement, a faint scrape of the case lid against its face, and the continuous low hum of the corridor.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n平视中景跟拍浅色短褂男人横穿昏暗走廊。构图只保留深色短发后脑、清晰发旋、宽直肩线、浅色短褂摆动的下摆、深灰裤与黑色平底鞋，全程不出现正脸或侧脸。右手平端翻盖记录夹，经过镜头附近时，他把手腕抬高数厘米，让夹盖前缘在夹面的一道横向分隔线上缓慢划过。夹口接触横格后准确停住，没有划到下一行。他随后略微放低记录夹，继续向右慢行。冷荧光灯把浅色背影从深黑走廊中勾勒出来。小宁在画外以克制语气说出她观察到的结果。\n\noverall_soundscape:\n缓慢脚步声、衣摆轻响、夹盖划过表面的细微摩擦声，以及持续的走廊荧光灯低鸣。"
+  },
+  "shot14_relative_clause": {
+    "id": 1152,
+    "storyboard_number": 14,
+    "scene_id": 82,
+    "dialogue": "小宁：四十二。",
+    "tts_segments": [
+      {
+        "speaker": "小宁",
+        "voice": "Chinese (Mandarin)_Wise_Women",
+        "isNarrator": false,
+        "segmentPath": "static/audio/8ea5d11e-f83b-41f1-a031-74b1e15334f7.mp3",
+        "f0Hz": 361,
+        "text": "四十二。"
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform beneath an open white coat, derived from the opening frame, preserving her short nails and controlled, minimal movements.\n<Audio 1> provides the young woman's quiet off-screen voice.\n\ndetailed_description:\nThe shot holds in a tight overhead close-up of a black pen tip touching a single ruled line on a handover form. Cold overhead light reveals the paper fibers, the printed grid and several already completed signatures near the lower edge, though their contents remain indistinct. The pen presses down and pauses. A small pool of dark ink blooms gradually at the point, its edge softening into the paper as if the ink is too slow or too heavy. Without any hesitation, the hand draws the characters in one continuous, deliberate stroke. The writing motion is economical and controlled, matching the nurse's quiet, emotionally flattened manner. The young nurse then speaks off-screen, repeating the number forty-two in a calm voice that contrasts with the disturbing action. Once the last stroke is complete, the pen lifts cleanly, leaving a wet shine at the tip. A hand slides the signed sheet forward and squares it toward the center of the counter. The camera does not move or cut; the final hold centers the completed form, the fading ink bloom and the recently raised pen above the cold white surface.\n\noverall_soundscape:\nFine pen friction on paper, the soft spreading silence of ink, a brief pen lift, and paper sliding across the melamine counter.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n固定俯拍笔尖特写，黑色签字笔压在交接表格的一道横线上。冷白顶灯照出纸张纤维、印刷网格，以及画面边缘几处已完成的签名墨迹。笔尖停顿片刻，一个墨点缓慢洇开，边缘向纸纤维里扩散。手腕随即稳定运笔，一笔连续完成书写。小宁在画外用异常平静的语气重复四十二。写完最后一笔，笔尖干净抬起，湿润的墨迹留有微光；手随即把签好的表格向前滑动并推正到画面中央。全程镜头固定，没有切镜。\n\noverall_soundscape:\n笔尖在纸上的细微摩擦声、墨水洇开时近乎无声的停顿、抬笔的轻响，以及纸张滑过台面的沙沙声。"
+  },
+  "shot18_about_clause": {
+    "id": 1156,
+    "storyboard_number": 18,
+    "scene_id": 82,
+    "dialogue": "医院广播：夜班补贴按四十二张床结算。",
+    "tts_segments": [
+      {
+        "speaker": "医院广播",
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "isNarrator": false,
+        "segmentPath": "static/audio/5bd5dba4-b890-463f-bccb-4872cc69a0bc.mp3",
+        "f0Hz": 219,
+        "text": "夜班补贴按四十二张床结算。"
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform beneath an open white coat, derived from the opening frame, preserving her short nails and careful two-handed grip.\n<Subject 2> is a sturdy middle-aged woman with a square face, high cheekbones, deep nasolabial folds, a dry grey-black ear-length bob and a faded blue-grey work jacket, derived from the opening frame, preserving her broad hands and square electronic watch.\n<Audio 1> provides a hospital broadcast voice with faint electrical noise, a flat delivery, constant volume and empty reverberant space.\n\ndetailed_description:\nA steady counter-level medium shot frames the handover surface under a hard pool of cold fluorescent light. The composition deliberately excludes faces, showing only the young nurse's forearms and open white coat cuff entering from the left, and the older nurse's faded blue-grey sleeve and broad hands entering from the right. Between them, the young nurse holds a signed handover form with both hands and pushes it across the white melamine counter. The sheet travels smoothly over the printed grid and stops when the older nurse takes hold of its outer edge. The transfer is shown as one continuous action, with the paper remaining the center of attention and no faces entering the frame. An overhead hospital broadcast system delivers a routine-sounding statement about the night-shift allowance being calculated according to forty-two beds. The voice is emotionally flat, its volume constant, and a faint electrical floor and hollow room reverb make it sound detached from the transaction taking place below. The line finishes as the older nurse keeps the form in her hands at the far edge of the counter.\n\noverall_soundscape:\nFluorescent hum, paper sliding over the counter, a soft hand contact, and the low overhead speaker buzz.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n固定平视中景，冷白荧光灯在交接台面形成硬质光池。构图刻意不拍面孔，只拍小宁从左侧伸入的前臂与白色短褂袖口，以及阿芬从右侧伸入的灰蓝色工装袖和宽厚双手。小宁用双手握住签好的表格，将其平稳推过白色台面，纸张越过印刷网格后，阿芬从另一侧抓住外缘接住。交接在一次连续动作中完成。头顶医院广播用毫无情绪、音量恒定的语调宣布夜班补贴按四十二张床结算，伴轻微电流底噪和空旷混响。话音结束时，表格已由阿芬持在台面另一侧。\n\noverall_soundscape:\n荧光灯嗡鸣、纸张滑过台面的沙沙声、双手接触时的轻响，以及头顶广播喇叭的低沉电流声。"
+  }
 }

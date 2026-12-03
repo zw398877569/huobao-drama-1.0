@@ -14,6 +14,7 @@ import {
   H3_CONSTRAINTS_NO_DIALOGUE,
   H3_CONSTRAINTS_WITH_DIALOGUE,
   dialogueBodiesFromText,
+  detectRestatements,
   ensureSpokenSubjectDefinitions,
   stripNarrativeRestatement,
 } from '../../backend/src/services/h3-voice-guard.ts'
@@ -73,8 +74,10 @@ group('A T1 (A): 画面描述不再有复述台词内容的英文叙述从句 (A
 check('台词正文提取 = 只取台词, 不含角色前缀', BODIES.length === 1 && BODIES[0] === '夜班补贴按四十二张床结算。', BODIES)
 check('★ 英文: 复述句被摘掉 (那半句英文陈述不再出现)',
   !SCRUB_EN.text.includes('night-shift allowance is calculated according to forty-two beds'))
+// ★ msg-20261203-005: 摘句改成连引导词 "that" 一起摘 (否则留下 "..., that," 这种断口)
+//   → 这里用后缀匹配, 断言的语义没变 (摘掉的就只是那半句英文陈述)
 check('★ 英文: 只摘了那半句 (其余逐字保留)',
-  SCRUB_EN.removed.length === 1 && SCRUB_EN.removed[0] === 'night-shift allowance is calculated according to forty-two beds',
+  SCRUB_EN.removed.length === 1 && /night-shift allowance is calculated according to forty-two beds$/.test(SCRUB_EN.removed[0]),
   SCRUB_EN.removed)
 check('英文: 『广播发生』留着 (An overhead hospital broadcast ...)',
   SCRUB_EN.text.includes('An overhead hospital broadcast'))
@@ -196,5 +199,183 @@ const videoGeneration = read('backend/src/services/video-generation.ts')
 check('TTS 合成与 decideSourceVoice 一个字没改 (本单只改提示词)',
   !videoGeneration.includes('h3-voice-guard') && !videoGeneration.includes('stripNarrativeRestatement'))
 
-console.log(`\n断言组 (msg-20261203-004 H3 声音侧防护): ${pass} 通过 / ${fail} 失败`)
+
+// ─── msg-20261203-005 (T1 扩句型 / T2 误伤防护) ─────────────────────────────
+const FIX2 = readJson('scripts/assert/fixtures/h3-voice-guard-ep31.json')
+const S03 = FIX2.shot03_doorplate
+const S07 = FIX2.shot07_infinitive
+const S09 = FIX2.shot09_whether
+const S11 = FIX2.shot11_what_that
+const S14 = FIX2.shot14_relative_clause
+const S18 = FIX2.shot18_about_clause
+
+function ddOf(shot: any): string { return sectionOf(shot.video_prompt, 'detailed_description') }
+function scrubOf(shot: any) {
+  return stripNarrativeRestatement(ddOf(shot), dialogueBodiesFromText(shot.dialogue || ''))
+}
+/** 断口体检: ",." / ",," / ".." / 句尾悬空连词 */
+function brokenPieces(text: string): string[] {
+  // ★ "a while." / "for a moment." 里的 while/moment 不是断口 → 只查真正会悬空的连词
+  const bad = /\.\.|\.,|,,|,\s*,|\s,|\s\.|\b(?:and|or|but|so|then|because|that)\s*\.\s*$/i
+  return text.split(/(?<=[.!?])\s+/).filter(s => bad.test(s))
+}
+
+group('I T1 (AC1): #7 不定式句型 —— 台词内容摘掉, 谁在说/什么语气保留')
+{
+  const r = scrubOf(S07)
+  check('★ #7: 台词内容不在了 (42 / 那一格是咱们的)',
+    !r.text.includes('use the number 42') && !r.text.includes('the marked space belongs to them'))
+  check('★ #7: 发声主体与语气保留 (谁在说 / 什么语气)',
+    r.text.includes('the older nurse speaks in a matter-of-fact but directive voice'))
+  check('★ #7: 没有断口 (不留 "and asserting" / ", that")',
+    !/\band asserting\b/.test(r.text) && !/,\s*that\b/.test(r.text) && brokenPieces(r.text).length === 0)
+  check('★ #7: 画面信息没删薄 (白板 / 表格 / 笔)',
+    r.text.includes('whiteboard') && r.text.includes('ruled handover sheet') && r.text.includes('black pen'))
+  check('★ #7: 摘掉的两块 = 不定式宾语 + that 从句',
+    r.removed.length === 2
+    && r.removed[0].includes('instructing the younger nurse to use the number 42')
+    && r.removed[1].includes('asserting that the marked space belongs to them'), r.removed)
+}
+
+group('J T1 (AC2): #9 whether 名词性从句 —— 犹豫/停顿这类表演信息保留')
+{
+  const r = scrubOf(S09)
+  check('★ #9: 台词内容不在了 (都签 42 号？)',
+    !r.text.includes('whether everyone is signing number 42') && !r.text.includes('number 42'))
+  check('★ #9: 表演信息保留 (audible hesitation / first pausing before the question)',
+    r.text.includes('audible hesitation') && r.text.includes('first pausing before the question'))
+  check('★ #9: 没有断口', !/\band asking\b/.test(r.text) && brokenPieces(r.text).length === 0)
+  check('★ #9: 画面信息没删薄 (手 / 笔 / 表格 / 人群)',
+    r.text.includes('ruled form') && r.text.includes('pen') && r.text.includes('caregiver'))
+  check('★ #9: 摘掉的是 that/whether 从句本身',
+    r.removed.length === 1 && r.removed[0].includes('asking whether everyone is signing number 42'), r.removed)
+}
+
+group('K T1 (AC3): #3 门牌那一句逐字不动 (画面上本来就有的数字不许摘)')
+{
+  const before = ddOf(S03)
+  const r = scrubOf(S03)
+  check('★ #3: 整段逐字不变', r.text === before)
+  check('★ #3: 门牌句逐字保留', r.text.includes('The small metal plate marked 42 sits at the upper right'))
+  check('★ #3: 什么都没被摘', r.removed.length === 0, r.removed)
+}
+
+group('L T1 (AC9): #14 —— 台词内容摘掉, 关系从句保留 (维持现状)')
+{
+  const r = scrubOf(S14)
+  check('★ #14: 台词内容不在了 (四十二 → forty-two)',
+    !r.text.includes('repeating the number forty-two'))
+  check('★ #14: 关系从句逐字保留 (that contrasts with the disturbing action)',
+    r.text.includes('in a calm voice that contrasts with the disturbing action'))
+  check('★ #14: 摘完的句子通顺', brokenPieces(r.text).length === 0
+    && r.text.includes('The young nurse then speaks off-screen in a calm voice'), r.text)
+}
+
+group('M T1 (AC1 附加): #11 what 从句 + #18 介词短语 —— 台词内容也摘干净')
+{
+  const r11 = scrubOf(S11)
+  check('★ #11: 台词内容不在了 (划到四十一 → stopped at forty-one)',
+    !r11.text.includes('the case edge stopped at forty-one'))
+  check('★ #11: 没断口', brokenPieces(r11.text).length === 0 && !r11.text.includes(', that'), r11.text)
+  const r18 = scrubOf(S18)
+  check('★ #18: 台词内容不在了 (夜班补贴按四十二张床结算)',
+    !r18.text.includes('about the night-shift allowance being calculated according to forty-two beds')
+    && !r18.text.includes('forty-two beds'))
+  check('★ #18: 『广播发生』留着 (不是把画面删薄)',
+    r18.text.includes('An overhead hospital broadcast system delivers'))
+  check('★ #18: 没断口', brokenPieces(r18.text).length === 0, r18.text)
+}
+
+group('N T2 (AC4): 四个既有行为一个都不许回退')
+{
+  check('① 关系从句不动 (that contrasts with the disturbing action)',
+    stripNarrativeRestatement('The nurse speaks off-screen in a calm voice that contrasts with the disturbing action.', dialogueBodiesFromText('小宁：四十二。')).text
+      === 'The nurse speaks off-screen in a calm voice that contrasts with the disturbing action.')
+  check('② that 引导的名词短语不动 (reads that page again and turns it over)',
+    stripNarrativeRestatement('She reads that page again and turns it over.', dialogueBodiesFromText('小宁：四十二。')).text
+      === 'She reads that page again and turns it over.')
+  check('③ 画面上本来就有的数字不动 (门牌 marked 42)',
+    stripNarrativeRestatement('The small metal plate marked 42 sits at the upper right.', dialogueBodiesFromText('医院广播：本院不承认 42 号病人。')).text
+      === 'The small metal plate marked 42 sits at the upper right.')
+  check('④ 无台词的镜: 画面描述一字不动 (真实产物 shot24)',
+    stripNarrativeRestatement(ddOf(FIX2.shot24_no_dialogue), []).text === ddOf(FIX2.shot24_no_dialogue))
+  check('④ 无台词的镜: 有台词也不动那一句 (poster states ...)',
+    stripNarrativeRestatement('A poster states that the clinic is closed.', []).text
+      === 'A poster states that the clinic is closed.')
+}
+
+group('O T1 (AC5): 生产库 156 个带台词镜全量复扫 —— 台词内容残留 = 0')
+const CORPUS = (() => {
+  const raw = read('scripts/assert/fixtures/h3-voice-guard-corpus-156.jsonl')
+  return raw.split('\n').filter(l => l.trim() && !l.trim().startsWith('#')).map(l => JSON.parse(l))
+})()
+{
+  const CN_DIGITS: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+  const CN_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
+  const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+    'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+  const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+  /** 台词里出现的【数】(中文数字 + 阿拉伯数字) */
+  function numbersInDialogue(dialogue: string): number[] {
+    const out = new Set<number>()
+    for (const m of dialogue.match(/\d+/g) || []) out.add(Number(m))
+    for (const m of dialogue.match(/[零一二两三四五六七八九十百千]+/g) || []) {
+      if (!/[零一二两三四五六七八九十百千]/.test(m)) continue
+      let section = 0, num = 0
+      for (const ch of m) {
+        if (CN_UNITS[ch]) { section += (num || 1) * CN_UNITS[ch]; num = 0 }
+        else num = CN_DIGITS[ch] ?? 0
+      }
+      if (section + num > 0) out.add(section + num)
+    }
+    return [...out]
+  }
+  /** 这个数在英文描述里可能出现的形式 */
+  function englishForms(n: number): string[] {
+    const forms = [String(n)]
+    if (n < 20) { if (ONES[n]) forms.push(ONES[n]) }
+    else if (n < 100) {
+      const t = TENS[Math.floor(n / 10)], o = ONES[n % 10]
+      if (t) { forms.push(o ? `${t}-${o}` : t); if (o) forms.push(`${t} ${o}`) }
+    }
+    return forms
+  }
+  let scanned = 0, changed = 0, residual = 0, nonIdem = 0, broken = 0
+  const residualHits: string[] = []
+  const brokenHits: string[] = []
+  for (const shot of CORPUS) {
+    if (!shot.desc) continue
+    scanned++
+    const bodies = dialogueBodiesFromText(shot.dialogue || '')
+    const r = stripNarrativeRestatement(shot.desc, bodies)
+    if (r.text !== shot.desc) changed++
+    // 幂等: 再洗一次不再变
+    if (stripNarrativeRestatement(r.text, bodies).text !== r.text) nonIdem++
+    // 断口体检
+    const brokenHere = brokenPieces(r.text)
+    if (brokenHere.length) { broken++; brokenHits.push(`[${shot.drama}/${shot.ep}#${shot.n}] ${brokenHere[0]}`) }
+    // 残留体检: 台词里的【数】还落在言语从句里 → 那就是台词内容没摘干净
+    const cands = detectRestatements(r.text)
+    for (const n of numbersInDialogue(shot.dialogue || '')) {
+      for (const f of englishForms(n)) {
+        const re = new RegExp(`\\b${f.replace(/-/g, '[- ]?')}\\b`, 'gi')
+        let m: RegExpExecArray | null
+        while ((m = re.exec(r.text))) {
+          if (cands.some(c => m!.index >= c.s && m!.index + f.length <= c.e)) {
+            residual++
+            residualHits.push(`[${shot.drama}/${shot.ep}#${shot.n}] ${f}`)
+          }
+        }
+      }
+    }
+  }
+  check('语料齐了 (生产库 156 个带台词镜)', CORPUS.length === 156, CORPUS.length)
+  check(`★ AC5: 全量复扫后【台词内容残留】= 0 (扫了 ${scanned} 镜有英文描述的)`,
+    residual === 0, residualHits)
+  check('全量复扫确实动了镜 (规则没被写死成只认那一句)', changed >= 20, { changed })
+  check('全量: 摘两次 = 摘一次 (幂等)', nonIdem === 0, nonIdem)
+  check('全量: 摘完没有断口 (",." / ",," / 悬空连词)', broken === 0, brokenHits)
+}
+
+console.log(`\n断言组 (msg-20261203-004 + msg-20261203-005 H3 声音侧防护): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
