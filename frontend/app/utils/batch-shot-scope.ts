@@ -15,6 +15,9 @@
  *   · 过渡镜只生成首帧 (尾帧 = 后一镜首帧, 视频层复用) —— 与现状一致
  */
 
+// ★ msg-20261203-003: 依赖判定的原因文案 —— 写清是【同场景上一镜 (已跳过过渡镜)】的尾帧
+import { relayTailDependencyReason } from './transition-tail-frame'
+
 /** 帧类型 */
 export type BatchShotFrameType = 'first_frame' | 'last_frame'
 
@@ -242,7 +245,7 @@ export function checkBatchShotDependency(args: {
     return { ok: false, reason: '本镜首帧未就绪' }
   }
   if (prevShotNumber !== null && !hasPrevLastFrame) {
-    return { ok: false, reason: `上一镜 #${prevShotNumber} 的尾帧不存在` }
+    return { ok: false, reason: relayTailDependencyReason(prevShotNumber) }
   }
   return { ok: true }
 }

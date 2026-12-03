@@ -642,7 +642,8 @@
                       <span class="tag">{{ selectedSb.angle || '未设角度' }}</span>
                       <span class="tag">{{ selectedSb.movement || '未设运镜' }}</span>
                       <span class="tag" :class="getFirstFrame(selectedSb) ? 'tag-success' : ''">首帧 {{ getFirstFrame(selectedSb) ? '已生成' : '待生成' }}</span>
-                      <span class="tag" :class="getLastFrame(selectedSb) ? 'tag-success' : ''">尾帧 {{ getLastFrame(selectedSb) ? '已生成' : '待生成' }}</span>
+                      <!-- ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜首帧 (自动桥接) → 不写『待生成』 -->
+                      <span class="tag" :class="getLastFrame(selectedSb) ? 'tag-success' : ''">{{ transitionTailDetailLabel(selectedSb) || `尾帧 ${getLastFrame(selectedSb) ? '已生成' : '待生成'}` }}</span>
                       <span class="tag" :class="hasVid(selectedSb) ? 'tag-success' : ''">视频 {{ hasVid(selectedSb) ? '已生成' : '待生成' }}</span>
                       <!-- ★ Sprint 48 T5: 配音状态 (拆镜后异步生成 → 进行中/完成/失败都看得见) -->
                       <span class="tag" :class="ttsTagClass(selectedSb)" :title="ttsTagTitle(selectedSb)">{{ ttsTagText(selectedSb) }}</span>
@@ -670,6 +671,8 @@
                           class="previewable-image"
                           @click.stop="openImageViewer('/' + getLastFrame(selectedSb), `镜头 #${sbs.indexOf(selectedSb) + 1} 尾帧`)"
                         />
+                        <!-- ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜首帧 (自动桥接) —— 不是『待生成』, 也没有生成入口 -->
+                        <div v-else-if="transitionTailDetailLabel(selectedSb)" class="detail-preview-empty">{{ transitionTailDetailLabel(selectedSb) }}</div>
                         <div v-else class="detail-preview-empty">待生成</div>
                       </div>
                     </div>
@@ -1332,7 +1335,7 @@
               <div class="ml-auto flex gap-1">
                 <BaseSelect v-model="frameMode" :options="frameModeOptions" placeholder="帧模式" searchable style="width:100px" />
                 <!-- ★ Sprint 38 (PM msg-20261110-164): 批量生成首尾帧 ——
-                     按 scene 分链调度: 同 scene 内严格串行 (每镜都拿得到上一镜的尾帧), scene 间并行;
+                     按 scene 分链调度: 同 scene 内严格串行 (每镜都拿得到同场景上一镜 (已跳过过渡镜) 的尾帧), scene 间并行;
                      实际并发 = min(scene 数, 上限) -->
                 <BaseSelect v-model="batchConcurrencyModel" :options="batchShotConcurrencyOptions" placeholder="并发" searchable style="width:78px" />
                 <button
@@ -1548,7 +1551,8 @@
                       >过渡镜{{ transitionKindOf(sb) === 'space' ? '·空间' : (transitionKindOf(sb) === 'character_entry' ? '·入场' : '') }}</span>
                       <span :class="['dot', getFirstFrame(sb) && 'ok', isPendingShotFrame(sb.id, 'first_frame') && 'pending']" />
                       <span class="dim" style="font-size:11px">首帧</span>
-                      <span v-if="frameMode === 'first_last'" style="display:flex;align-items:center;gap:4px">
+                      <!-- ★ msg-20261203-003: 过渡镜只展示首帧一张 (它的尾帧 = 后一镜首帧, 自动桥接) -->
+                      <span v-if="frameMode === 'first_last' && showShotTailCell(sb)" style="display:flex;align-items:center;gap:4px">
                         <span :class="['dot', getLastFrame(sb) && 'ok', isPendingShotFrame(sb.id, 'last_frame') && 'pending']" />
                         <span class="dim" style="font-size:11px">尾帧</span>
                       </span>
@@ -1593,7 +1597,7 @@
                       </div>
                       <span class="frame-thumb-label">{{ isPendingShotFrame(sb.id, 'first_frame') ? '首帧生成中' : '首帧' }}</span>
                     </div>
-                    <div v-if="frameMode === 'first_last'" class="frame-thumb-wrap">
+                    <div v-if="frameMode === 'first_last' && showShotTailCell(sb)" class="frame-thumb-wrap">
                       <div class="frame-thumb" :style="{ aspectRatio: previewAspectCss }" :class="{ 'frame-thumb-pending': isPendingShotFrame(sb.id, 'last_frame'), 'is-portrait': isPortraitPreview }" @click.stop="!isPendingShotFrame(sb.id, 'last_frame') && genShotFrame(sb, 'last_frame')">
                         <img
                           v-if="getLastFrame(sb)"
@@ -1788,7 +1792,7 @@
                           />
                           <BaseSelect
                             :model-value="item.assignment.frame_type"
-                            :options="gridFrameTypeOptions"
+                            :options="gridFrameTypeOptionsFor(item.assignment)"
                             placeholder="帧类型"
                             style="width:100%"
                             @update:model-value="updateGridAssignment(item.index, 'frame_type', $event)"
@@ -2901,6 +2905,8 @@ import { useGridTool } from '~/composables/useGridTool'
 import { useStoryboardEdit } from '~/composables/useStoryboardEdit'
 // ★ Sprint 33 T7 (PM msg-20261103-140): 过渡镜标记 (is_transition / transition_kind 两种字段名都兼容)
 import { isTransitionShot, transitionKindOf } from '~/utils/transition'
+// ★ msg-20261203-003: 过渡镜尾帧的展示口径 (只展示首帧 + 详情面板写明『尾帧＝后一镜首帧』)
+import { showShotTailCell, transitionTailDetailLabel } from '~/utils/transition-tail-frame'
 import { useEpisodePipeline } from '~/composables/useEpisodePipeline'
 import { useStoryboardPlanner } from '~/composables/useStoryboardPlanner'
 import { useConfigLoading } from '~/composables/useConfigLoading'
@@ -3346,7 +3352,7 @@ const {
   gridLayoutOptions, gridModes,
   // computed
   gridStorageKey, gridLayoutShape, gridTotalCells, gridCanStart, gridSummary,
-  gridAssignments, gridAssignableShotIds, gridAssignmentShotOptions, gridFrameTypeOptions,
+  gridAssignments, gridAssignableShotIds, gridAssignmentShotOptions, gridFrameTypeOptions, gridFrameTypeOptionsFor,
   gridAssignedCount, gridAssignmentPageSize, gridAssignmentTotalPages,
   gridAssignmentPageStart, gridAssignmentPageEnd, pagedGridAssignments,
   gridOverlayStyle, gridAutoLayout, gridBlankStyle,

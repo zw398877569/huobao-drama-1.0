@@ -1,6 +1,8 @@
 import { toast } from 'vue-sonner'
 import { gridAPI, imageAPI } from '~/composables/useApi'
 import type { Ref, ComputedRef } from 'vue'
+// ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜首帧 (自动桥接) → 不提供为过渡镜单独生成尾帧的入口
+import { isTransitionShot } from '~/utils/transition'
 
 type Deps = {
   ctx: {
@@ -160,6 +162,19 @@ export function useGridTool(deps: Deps) {
     { label: '参考图', value: 'reference' },
   ])
 
+  /**
+   * ★ msg-20261203-003: 这一格绑的镜是【过渡镜】时 → 帧类型里不给『尾帧』。
+   *   (过渡镜的尾帧 = 后一镜的首帧, 自动桥接 —— 全站不提供为过渡镜单独生成尾帧的入口)
+   */
+  function gridFrameTypeOptionsFor(assignment: any) {
+    const sbId = assignment?.storyboard_id
+    const sb = sbId ? ctx.sbs.value.find((s: any) => s.id === sbId) : null
+    if (sb && isTransitionShot(sb)) {
+      return gridFrameTypeOptions.value.filter(o => o.value !== 'last_frame')
+    }
+    return gridFrameTypeOptions.value
+  }
+
   const gridAssignedCount = computed(() => gridAssignments.value.filter(item => !!item.storyboard_id).length)
 
   const gridAssignmentPageSize = computed(() => {
@@ -225,6 +240,15 @@ export function useGridTool(deps: Deps) {
   function updateGridAssignment(index: number, field: string, value: any) {
     const next = [...gridAssignmentsState.value]
     next[index] = { ...next[index], [field]: value }
+    // ★ msg-20261203-003: 把这一格改成【过渡镜】而帧类型还停在『尾帧』→ 自动纠正成『首帧』
+    //   (过渡镜的尾帧 = 后一镜首帧, 不单独生成 → 不让用户提交一个必然错的尾帧任务)
+    if (field === 'storyboard_id' && next[index]?.frame_type === 'last_frame') {
+      const sb = ctx.sbs.value.find((s: any) => s.id === value)
+      if (sb && isTransitionShot(sb)) {
+        next[index] = { ...next[index], frame_type: 'first_frame' }
+        toast.info('过渡镜的尾帧＝后一镜首帧 (自动桥接), 帧类型已改成『首帧』')
+      }
+    }
     gridAssignmentsState.value = next
     activeGridCell.value = index
     if (gridImagePath.value) persistGridImagePath(gridImagePath.value)
@@ -542,7 +566,7 @@ export function useGridTool(deps: Deps) {
     gridLayoutOptions, gridModes,
     // computed
     gridStorageKey, gridLayoutShape, gridTotalCells, gridCanStart, gridSummary,
-    gridAssignments, gridAssignableShotIds, gridAssignmentShotOptions, gridFrameTypeOptions,
+    gridAssignments, gridAssignableShotIds, gridAssignmentShotOptions, gridFrameTypeOptions, gridFrameTypeOptionsFor,
     gridAssignedCount, gridAssignmentPageSize, gridAssignmentTotalPages,
     gridAssignmentPageStart, gridAssignmentPageEnd, pagedGridAssignments,
     gridOverlayStyle, gridAutoLayout, gridBlankStyle,

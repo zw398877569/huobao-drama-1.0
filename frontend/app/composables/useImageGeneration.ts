@@ -1,6 +1,13 @@
 import { toast } from 'vue-sonner'
 // ★ Sprint 33 T5 (PM msg-20261103-140): 过渡镜工具 (接力跳过 / 首帧参考图规则)
 import { isTransitionShot, isCharacterEntryTransition } from '~/utils/transition'
+// ★ msg-20261203-003: 『上一镜尾帧』的指代口径 —— 同场景上一镜 (已跳过过渡镜), 镜号可能不是数字相邻那镜
+import {
+  relayTailBatchDependencyHint,
+  relayTailMissingCopy,
+  relayTailNotReadyCopy,
+  relayTailWaitingCopy,
+} from '~/utils/transition-tail-frame'
 // ★ msg-20261130-004: 批量生成首尾帧的【勾选范围】纯函数 (范围过滤/依赖判定/增量-覆盖口径)
 import {
   prevInChain as prevShotInChain,
@@ -328,7 +335,8 @@ export function useImageGeneration(deps: Deps) {
       pushAsset({
         path: prevLastFrame,
         kind: 'prev_shot',
-        label: `上一镜#${prevShotNumber}末帧`,
+        // ★ msg-20261203-003: 接力图来源的口径 —— 同场景上一镜 (已跳过过渡镜), 镜号可能不是数字相邻那镜
+        label: `同场景上一镜#${prevShotNumber}(已跳过过渡镜)的末帧`,
         prevShotNumber,
       }, 0)
     }
@@ -828,18 +836,18 @@ export function useImageGeneration(deps: Deps) {
     const prevNum = Number(prev.storyboard_number ?? prev.storyboardNumber ?? 0)
     // ② 上一镜的末帧正在生成 → 等它 (最多 100 次 × 3s = 5 分钟, 与生图轮询同量级)
     if (isPendingShotFrame(prev.id, 'last_frame')) {
-      toast.info(`正在等待上一镜#${prevNum}的尾帧, 以保证镜头衔接...`)
+      toast.info(relayTailWaitingCopy(prevNum))
       await watchAsyncResult(() => {
         const cur = ctx.sbs.value.find(s => s.id === prev.id)
         return !!(cur?.last_frame_image || cur?.lastFrameImage)
       }, 100, 3000)
       const cur = ctx.sbs.value.find(s => s.id === prev.id)
       if (cur?.last_frame_image || cur?.lastFrameImage) return true
-      toast.warning(`上一镜#${prevNum}的尾帧还没生成好, 本镜无法接力`)
+      toast.warning(relayTailNotReadyCopy(prevNum))
       return false
     }
     // ③ 根本没生成 → 立即降级 + 提示 (等下去没意义)
-    toast.warning(`上一镜#${prevNum}还没有尾帧, 本镜无法接力 —— 建议先生成它的尾帧, 再生成本镜首帧`)
+    toast.warning(relayTailMissingCopy(prevNum))
     return false
   }
 
@@ -1083,7 +1091,7 @@ export function useImageGeneration(deps: Deps) {
     const res = outcome.result
     // ★ T4: 失败明细区分两类原因 —— 用户该做的动作不同
     const reason = res.reason === 'dependency'
-      ? '依赖没就绪 (上一镜的帧没生成, 要先补上一张)'
+      ? `依赖没就绪 (${relayTailBatchDependencyHint()})`
       : (res.retryable
         ? `provider 临时错误 (已自动重试 ${outcome.attempts} 次仍失败, 等一会儿再点重试)`
         : 'provider 报错 (重试也没用, 看原始错误)')
