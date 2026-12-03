@@ -513,6 +513,11 @@ function clauseSpan(toks: EnTok[], i: number): { text: string; end: number } | n
         if (tk.w === ',') {
           const n1 = nextWord(toks, k + 1)
           const n2 = nextWord(toks, k + 2)
+          // ★ ", while ..." / ", whereas ..." 是【并行发生的画面动作】, 不是被说出来的那句话
+          //   → 到此收尾, 别把画面信息一起摘掉
+          //   (ep31 #11: 台词内容只是前面的 that 从句; ", while the man's body continues forward
+          //    without reacting" 是画面 → 摘完要留着)
+          if (n1 === 'while' || n1 === 'whereas') break
           if (n1 === 'and' && (n2 === 'that' || n2 === 'whether')) continue
           // 逗号后面若还有一段【主语+谓语】, 也是同一个补语的第二段 → 从句继续
           const rest = clauseTextUntilTerminator(toks, k + 1)

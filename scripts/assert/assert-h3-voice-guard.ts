@@ -377,5 +377,24 @@ const CORPUS = (() => {
   check('全量: 摘完没有断口 (",." / ",," / 悬空连词)', broken === 0, brokenHits)
 }
 
+group('P T1 (AC1 附加): 摘台词不许把【并行的画面动作】一起摘掉')
+{
+  const r11 = scrubOf(S11)
+  check('★ #11: 画面从句 ", while the man\'s body continues forward without reacting" 逐字保留',
+    r11.text.includes("while the man's body continues forward without reacting"), r11.text)
+  check('★ #11: 摘完只剩台词内容被摘 (that 从句), 画面从句不进 removed',
+    r11.removed.length === 1 && r11.removed[0].includes('the case edge stopped at forty-one')
+    && !r11.removed[0].includes('while'), r11.removed)
+  check('★ #11: 摘完的句子通顺 (没有断口 / 不悬空)',
+    brokenPieces(r11.text).length === 0
+    && r11.text.includes('calmly reports what she has noticed, while'), r11.text)
+  check('通用: 从句后面接 ", while" → 只摘从句, 画面从句留着',
+    stripNarrativeRestatement('She reports what she saw, that the plate read 42, while the nurse walks away.', dialogueBodiesFromText('小宁：四十二。')).text
+      === 'She reports what she saw, while the nurse walks away.')
+  check('通用: ", whereas" 同样留着',
+    stripNarrativeRestatement('He says that the form read 42, whereas the plate shows 43.', dialogueBodiesFromText('小宁：四十二。')).text
+      === 'He says, whereas the plate shows 43.')
+}
+
 console.log(`\n断言组 (msg-20261203-004 + msg-20261203-005 H3 声音侧防护): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
