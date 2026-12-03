@@ -26,6 +26,8 @@ import { generateVideo } from './video-generation.js'
 // Sprint 045 QA msg-20261016-068 Bug-A: 显式 dramaId: undefined 导致 video_generations.dramaId 全 null
 import { lookupDramaIdByEpisode } from '../utils/drama-lookup.js'
 import { getConfigById, getConfigModelList } from './ai.js'
+// ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜的首帧 → 定时/批量视频路径与前端单镜路径一致 (双图模式)
+import { decideShotVideoFrames } from './transition-tail-frame.js'
 
 // Sprint 10 v2 Task E (PM msg-20261014-002): 多 plan 防并发 — singleton Semaphore(1)
 //   防止多个 plan 同时 triggerPlan 时视频生成 API 撞 rate limit.
@@ -57,6 +59,8 @@ export interface ShotStatus {
   status: 'completed' | 'failed'
   video_generation_id?: number
   error?: string
+  /** ★ msg-20261203-003: 过渡镜没桥接上的说明 (缺哪一镜的首帧) —— 存进 per_shot_status JSON, 不用改 schema */
+  note?: string
 }
 
 /**
@@ -292,6 +296,21 @@ export async function triggerPlan(planId: number): Promise<void> {
 }
 
 // triggerPlan 实际实现 (Task E 拆分: 外面套 Semaphore, 内部纯业务逻辑)
+/**
+ * ★ msg-20261203-003: 同一 episode 内的【后一镜】(镜号 + 1) —— 过渡镜的尾帧 = 它的首帧。
+ *   与前端 findNextShot 同口径 (数字相邻那一镜) → 两条路径算出来的尾帧 URL 必然一致 (AC6)。
+ */
+function loadNextShotInEpisode(sb: any): any | undefined {
+  const num = Number(sb?.storyboardNumber ?? 0)
+  if (!num) return undefined
+  return db.select().from(schema.storyboards)
+    .where(and(
+      eq(schema.storyboards.episodeId, sb.episodeId),
+      eq(schema.storyboards.storyboardNumber, num + 1),
+    ))
+    .all()[0]
+}
+
 async function triggerPlanImpl(planId: number): Promise<void> {
   const [plan] = db.select().from(schema.batchVideoSchedules)
     .where(eq(schema.batchVideoSchedules.id, planId))
@@ -438,27 +457,37 @@ async function triggerPlanImpl(planId: number): Promise<void> {
     //   - 只有 first frame + duration < 8s → single + model=undefined (autodl 默认 v5, 1-10s)
     //   - 都没 frame → none (T2V, 'minimax_h3_lightx2v_no_pic')
     //   duration 阈值 8s 是 user 拍板 (autodl 默认是 10s)
-    let referenceMode: 'first_last' | 'single' | 'none'
     let modelOverride: string | undefined
-    let imageUrlArg: string | undefined
-    let firstFrameUrlArg: string | undefined
-    let lastFrameUrlArg: string | undefined
+    // ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜的首帧 (同一 episode 内下一镜) → 走双图模式,
+    //   与【前端单镜生成视频】算出来的完全一致 (AC6 的对拍要求)。
+    //   没桥接上 (后一镜首帧还不存在) → 保持单图模式 (不许硬造一张尾帧) + 记下缺哪一镜 (AC7)。
+    const nextSb = loadNextShotInEpisode(sb)
+    const frameDecision = decideShotVideoFrames(sb, nextSb ? [sb, nextSb] : [sb])
+    const referenceMode: 'first_last' | 'single' | 'none' = frameDecision.referenceMode
+    const imageUrlArg: string | undefined = frameDecision.imageUrl
+    const firstFrameUrlArg: string | undefined = frameDecision.firstFrameUrl
+    const lastFrameUrlArg: string | undefined = frameDecision.lastFrameUrl
+    if (frameDecision.bridged) {
+      logTaskProgress('BatchVideoScheduler', 'transition-tail-bridged', {
+        planId, shotId, referenceMode,
+        firstFrameUrl: firstFrameUrlArg, lastFrameUrl: lastFrameUrlArg,
+        nextShotNumber: nextSb?.storyboardNumber ?? null,
+        hint: '过渡镜的尾帧 = 后一镜的首帧 (自动桥接) → 本镜走双图模式, 接缝连续',
+      })
+    } else if (frameDecision.bridgeNote) {
+      logTaskWarn('BatchVideoScheduler', 'transition-tail-not-bridged', {
+        planId, shotId, referenceMode,
+        missingShotNumber: nextSb?.storyboardNumber ?? null,
+        hint: frameDecision.bridgeNote,
+      })
+    }
 
-    if (sb.firstFrameImage && sb.lastFrameImage) {
-      referenceMode = 'first_last'
-      firstFrameUrlArg = sb.firstFrameImage
-      lastFrameUrlArg = sb.lastFrameImage
-    } else if (sb.firstFrameImage) {
+    if (referenceMode === 'single') {
       // 只有 first frame: 走 single mode (autodl 单图参考), 8s 分界
-      referenceMode = 'single'
-      imageUrlArg = sb.firstFrameImage
       if ((sb.duration ?? 10) >= 8) {
         modelOverride = 'minimax_h3_lightx2v_v5_15s'  // Ref2V-15s, 1-15s
       }
       // < 8s: model=undefined → autodl 内部 pickRef2VWorkflowId → v5 (1-10s)
-    } else {
-      // 都没 frame: T2V 文生视频
-      referenceMode = 'none'
     }
     // ★ Sprint 49: 计划指定的工作流优先 (显式选的工作流不被自动路由换掉)
     if (planVideoModel) modelOverride = planVideoModel
@@ -520,7 +549,10 @@ async function triggerPlanImpl(planId: number): Promise<void> {
         traceId: undefined,
       })
       successCount++
-      perShotStatus.push({ shot_id: shotId, status: 'completed', video_generation_id: videoGenerationId })
+      perShotStatus.push({
+        shot_id: shotId, status: 'completed', video_generation_id: videoGenerationId,
+        ...(frameDecision.bridgeNote ? { note: frameDecision.bridgeNote } : {}),
+      })
       logTaskProgress('BatchVideoScheduler', 'shot-generated', {
         planId, shotId, successCount, failedCount,
       })

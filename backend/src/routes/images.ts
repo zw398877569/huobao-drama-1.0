@@ -10,6 +10,8 @@ import { wrapQuotedAsScreenText, maskScreenText, restoreScreenText } from '../ut
 // ★ Sprint 36 追加 (T3/T4, PM msg-20261107-159): 本镜【显式关联道具】的表面文字 → 注进帧 prompt
 import { buildPropScreenTextInjection, SCREEN_TEXT_VERBATIM_SUFFIX } from '../utils/screen-text.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+// ★ msg-20261203-003 (AC4): 过渡镜的尾帧 = 后一镜首帧 (自动桥接) → 不为过渡镜单独生成尾帧
+import { isTransitionTailShot } from '../services/transition-tail-frame.js'
 
 const app = new Hono()
 
@@ -19,6 +21,22 @@ app.post('/', async (c) => {
   if (!body.prompt) return badRequest(c, 'prompt is required')
 
   try {
+    // ★ msg-20261203-003 (AC4): 【为过渡镜生成尾帧】直接拒绝 ——
+    //   过渡镜的尾帧 = 后一镜的首帧 (自动桥接), 它从不被单独生成/存储 (ep31 生产库实测) →
+    //   这里必须【不调 provider、不扣费、不落库】→ 所以放在 sanitize / generateImage 之前直接返回。
+    if (body.frame_type === 'last_frame' && body.storyboard_id) {
+      const [sb] = db.select().from(schema.storyboards)
+        .where(eq(schema.storyboards.id, Number(body.storyboard_id))).all()
+      if (isTransitionTailShot(sb)) {
+        logTaskWarn('ImageAPI', 'transition-tail-frame-rejected', {
+          storyboardId: body.storyboard_id,
+          dramaId: body.drama_id,
+          hint: '过渡镜的尾帧 = 后一镜的首帧 (自动桥接) → 不单独生成尾帧 (未调 provider / 未落库)',
+        })
+        return badRequest(c, '过渡镜的尾帧＝后一镜首帧 (自动桥接), 不单独生成 —— 请先生成后一镜的首帧')
+      }
+    }
+
     // 防御性：兼容 "<configId>:<modelName>" 复合格式（多模型选择器）
     const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body.config_id)
     // 优先级: 用户弹窗显式选的 > episode 锁定的 image_config_id > getActiveConfig fallback
