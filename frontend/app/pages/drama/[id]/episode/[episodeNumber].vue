@@ -324,6 +324,17 @@
                 <span class="step-num">04</span>
                 <span class="step-name">分配音色</span>
               </div>
+              <!-- ★ Claude: 音频配置切换 (已建集也能切 provider, 切了音色库自动重载) -->
+              <div class="audio-cfg-switcher" title="本集锁定用于配音的音频服务 (provider)。切换后「选择音色」下拉与试听/生成会跟着换音色库。">
+                <span class="audio-cfg-label">音频配置</span>
+                <BaseSelect
+                  v-model="audioCfgSelect"
+                  :options="audioConfigOptions"
+                  placeholder="音频配置"
+                  style="width: 180px"
+                  @update:model-value="switchAudioConfig()"
+                />
+              </div>
             </div>
             <div class="toolbar-right">
               <span v-if="charsVoiced" class="char-count">{{  charsVoiced  }}/{{  chars?.length ?? 0  }} 已分配</span>
@@ -3123,6 +3134,36 @@ const imageDefaultTag = computed(() =>
 const videoDefaultTag = computed(() =>
   globalDefaults.value.video?.model ? `默认: ${globalDefaults.value.video.model}` : '默认')
 
+// ★ Claude: 分配音色面板里的「音频配置」切换器 — 已建集也能切音频 provider (audio_config_id 原来只在
+//   建集时定死, 没入口)。选了即改本集锁定 → loadVoices 自动重载该 provider 的音色库。
+const audioConfigOptions = computed(() => {
+  const items = audioConfigs.value
+    .filter(c => c.is_active !== false && c.is_active !== 'false')
+    .map(c => ({ label: configLabel(c), value: c.id }))
+  // 当前锁定值若不在选项里 (被删/被禁用), 补一条显示, 避免下拉空白
+  if (lockedAudioConfigId.value && !items.some(i => i.value === lockedAudioConfigId.value)) {
+    items.unshift({ label: lockedAudioConfigLabel.value || `配置 #${lockedAudioConfigId.value}`, value: lockedAudioConfigId.value })
+  }
+  return items
+})
+// 本地可写代理 — lockedAudioConfigId 是只读 computed (v-model 直绑会警告), 这里同步一份
+const audioCfgSelect = ref<number | null>(null)
+watch(lockedAudioConfigId, v => { audioCfgSelect.value = v }, { immediate: true })
+async function switchAudioConfig() {
+  if (!epId.value || !audioCfgSelect.value) return
+  const next = audioCfgSelect.value
+  if (next === lockedAudioConfigId.value) return   // 没变, 不动
+  try {
+    await episodeAPI.update(epId.value, { audio_config_id: next })
+    episode.value.audio_config_id = next
+    episode.value.audioConfigId = next
+    await loadVoices()   // 重载新 provider 的音色库
+    toast.success('已切换本集音频配置, 音色库已重载')
+  } catch (e: any) {
+    toast.error(`切换失败: ${e?.message || e}`)
+  }
+}
+
 onMounted(() => { loadStylesForShot(); checkBuildVersion(); loadGlobalDefaults() })
 
 // 视频/图片 config 显式 override 的 computed — 顶层 const, 模板 click handler 可访问
@@ -4969,6 +5010,9 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 }
 .prod-toolbar { padding-top: 8px; padding-bottom: 8px; background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.42)); }
 .toolbar-left { display: flex; align-items: center; gap: 8px; flex: 1; }
+/* ★ Claude: 分配音色面板的音频配置切换器 */
+.audio-cfg-switcher { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+.audio-cfg-label { font-size: 11px; color: var(--text-3, #888); white-space: nowrap; }
 .toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .step-indicator { display: flex; align-items: center; gap: 8px; }
 .step-num {

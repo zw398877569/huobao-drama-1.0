@@ -106,7 +106,9 @@ app.put('/:id', async (c) => {
   const body = await c.req.json()
 
   // Step 4.E: target_duration 加入允许字段 (UI 编辑 episode 也可改)
-  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id']
+  // ★ Claude: audio_config_id 加入允许字段 — 工作台"分配音色"面板加音频配置切换后,
+  //   已建集也能切音频 provider (原来 audio_config_id 只在 POST /episodes 建集时定死, 没有入口改)。
+  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id', 'audio_config_id']
   const updates: Record<string, any> = {}
   for (const key of allowed) {
     if (key in body) updates[key] = body[key]
@@ -138,6 +140,21 @@ app.put('/:id', async (c) => {
   if ('text_config_id' in updates) {
     const v = updates.text_config_id
     drizzleUpdates.textConfigId = (typeof v === 'number' && v > 0) ? v : null
+  }
+  // ★ Claude: 音频配置切换 — 校验 config 存在且是 audio 服务类型 (防锁到 image/video 配置 → 配音全炸)
+  if ('audio_config_id' in updates) {
+    const v = updates.audio_config_id
+    if (v === null || (typeof v === 'number' && v > 0)) {
+      if (v !== null) {
+        const cfg = db.select().from(schema.aiServiceConfigs)
+          .where(eq(schema.aiServiceConfigs.id, v)).all()[0]
+        if (!cfg) return badRequest(c, `音频配置 #${v} 不存在, 请先在设置里创建`)
+        if (cfg.serviceType !== 'audio') return badRequest(c, `配置 #${v} 是 ${cfg.serviceType} 服务, 不是音频配置`)
+      }
+      drizzleUpdates.audioConfigId = v
+    } else {
+      return badRequest(c, 'audio_config_id 必须是正整数或 null')
+    }
   }
 
   await db.update(schema.episodes).set(drizzleUpdates).where(eq(schema.episodes.id, id))
