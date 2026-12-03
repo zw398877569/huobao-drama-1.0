@@ -11,9 +11,41 @@ import { joinProviderUrl } from '../services/adapters/url.js'
 
 const app = new Hono()
 
+// ★ Claude: 百炼 Token Plan 实测可用音色 (qwen-audio-3.0-tts-plus, 2026-12-03 实测)
+//   token plan 下官方文档列的 14 个系统音色里只有这 4 个能跑, 其余 10 个全部 411 (已逐一实测)。
+//   注意: longanhuan 必须带 _v3.6 后缀才生效; 其余 3 个不带后缀。
+//   百炼没有 get_voice 接口 (不像 minimax), 所以这 4 个是写死的固定集合, 不做"同步"。
+const BAILIAN_AUDIO_VOICES = [
+  { voiceId: 'longanlingxin', voiceName: '龙安灵心', description: ['知心温暖音', '女', '中文普通话'], language: '中文' },
+  { voiceId: 'longanlufeng', voiceName: '龙安鲁风', description: ['明亮开朗音', '男', '中文普通话'], language: '中文' },
+  { voiceId: 'longanlingxi', voiceName: '龙安灵希', description: ['可爱甜美音', '女', '中文普通话'], language: '中文' },
+  { voiceId: 'longanhuan_v3.6', voiceName: '龙安欢', description: ['温暖音', '女', '中文普通话'], language: '中文' },
+]
+
+/**
+ * ★ Claude: 百炼音色固定 4 个 (无 get_voice 接口), 库里没有就幂等补种。
+ * 幂等: 只要已有任意 provider=bailian 行就跳过, 不会重复插入。
+ */
+function ensureBailianVoices() {
+  const existing = db.select({ id: schema.aiVoices.id }).from(schema.aiVoices)
+    .where(eq(schema.aiVoices.provider, 'bailian')).all()
+  if (existing.length > 0) return
+  const ts = now()
+  db.insert(schema.aiVoices).values(BAILIAN_AUDIO_VOICES.map(v => ({
+    voiceId: v.voiceId,
+    voiceName: v.voiceName,
+    description: JSON.stringify(v.description),
+    language: v.language,
+    provider: 'bailian',
+    createdAt: ts,
+  }))).run()
+}
+
 // GET /ai-voices?provider=minimax
 app.get('/', async (c) => {
   const provider = c.req.query('provider') || 'minimax'
+  // ★ Claude: 百炼音色惰性入库 — 库里没有就补种这 4 个, 保证前端/agent 能列出来
+  if (provider === 'bailian') ensureBailianVoices()
   const rows = db.select().from(schema.aiVoices)
     .where(eq(schema.aiVoices.provider, provider))
     .all()

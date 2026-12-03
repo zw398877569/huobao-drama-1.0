@@ -191,6 +191,20 @@ function buildProbe(serviceType: string, provider: string, baseUrl: string, mode
     }
   }
 
+  if (p === 'bailian') {
+    // ★ Claude: 百炼 Token Plan TTS 探测 — 必须 POST 到专属 SpeechSynthesizer 端点,
+    //   default 分支的 GET 探不通 (会 405)。body 给一句短文本, 200 = 连通且 key 有效。
+    //   bailian 在系统里只注册为 audio provider (registry.ts), 非 audio serviceType 也打 TTS 端点,
+    //   至少能验证 key + 网络。voice 用 longanhuan_v3.6 (实测 411-safe 写法, 见 aiVoices.ts)。
+    const base = baseUrl.replace(/\/+$/, '')
+    return {
+      method: 'POST',
+      url: `${base}/api/v1/services/audio/tts/SpeechSynthesizer`,
+      headers: bearerHeaders(apiKey, true),
+      body: { model: m || 'qwen-audio-3.0-tts-plus', input: { text: '你好。', voice: 'longanhuan_v3.6' } },
+    }
+  }
+
   if (p === 'vidu') {
     return {
       method: 'POST',
