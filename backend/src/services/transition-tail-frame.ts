@@ -17,9 +17,9 @@
 export interface TransitionTailShot {
   id: number
   storyboardNumber?: number | null
-  /** drizzle 行上是 isTransition; step1 plan 上是 is_transition → 两种都认 */
-  isTransition?: boolean | null
-  is_transition?: boolean | null
+  /** drizzle 行上是 isTransition; step1 plan 上是 is_transition; 直接读 sqlite 时是 integer 0/1 → 都认 */
+  isTransition?: boolean | number | null
+  is_transition?: boolean | number | null
   firstFrameImage?: string | null
   lastFrameImage?: string | null
   duration?: number | null
@@ -46,10 +46,17 @@ export interface TransitionTailResolution {
   missingShotNumber: number | null
 }
 
-/** 该镜是不是过渡镜 (DB 行 isTransition / plan is_transition 都认) */
+/**
+ * 该镜是不是过渡镜。
+ *   · DB 行 (drizzle) → isTransition 是 boolean
+ *   · step1 plan      → is_transition 是 boolean
+ *   · ★ 直接读 sqlite → is_transition 是 integer 0/1 (drizzle 的 mode:'boolean' 才会转)
+ *     → 所以这里三种形态都认 (1 = true), 免得绕过 drizzle 读库时把过渡镜当成普通镜。
+ */
 export function isTransitionTailShot(shot: TransitionTailShot | null | undefined): boolean {
   if (!shot) return false
   return shot.isTransition === true || shot.is_transition === true
+    || shot.isTransition === 1 || shot.is_transition === 1
 }
 
 function numberOf(shot: TransitionTailShot | null | undefined): number {

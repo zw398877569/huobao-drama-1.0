@@ -126,6 +126,10 @@ check('只有首帧 → single', onlyFirst.referenceMode === 'single' && onlyFir
 const noFrame = decideShotVideoFrames({ id: 8, storyboardNumber: 8 }, [])
 check('都没有 → none', noFrame.referenceMode === 'none', noFrame)
 check('非过渡镜永远不会被判成 bridged', d1.bridged === false && onlyFirst.bridged === false && noFrame.bridged === false)
+check('直接读 sqlite 时 is_transition=1 (integer) 也认得出是过渡镜',
+  decideShotVideoFrames({ id: 2, storyboardNumber: 2, is_transition: 1 as any, firstFrameImage: 'f2.jpg' },
+    [{ id: 2, storyboardNumber: 2, is_transition: 1 as any, firstFrameImage: 'f2.jpg' },
+     { id: 3, storyboardNumber: 3, firstFrameImage: 'f3.jpg' }]).lastFrameUrl === 'f3.jpg')
 
 // ─────────────────────────────────────────────────────────────────────────────
 group('E 源码断言 (AC3 全站入口 / AC4 后端兜底 / AC11 实机可验)')
