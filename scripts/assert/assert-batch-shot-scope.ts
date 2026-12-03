@@ -73,7 +73,9 @@ group('B 依赖跳过 (不提交 + 写清镜号与原因)')
     frameType: 'first_frame', hasOwnFirstFrame: false, prevShotNumber: 5, hasPrevLastFrame: false,
   })
   check('上一镜尾帧不存在 → 不提交', d2.ok === false)
-  check('上一镜尾帧不存在 → 原因带上一镜镜号', d2.reason === '上一镜 #5 的尾帧不存在', { reason: d2.reason })
+  // ★ msg-20261203-003: 原因文案改成写清口径 —— 『同场景上一镜 #N (已跳过过渡镜)』 (镜号可能不是数字相邻那镜)
+  check('上一镜尾帧不存在 → 原因写清是【同场景上一镜 (已跳过过渡镜)】并带镜号',
+    d2.reason === '同场景上一镜 #5 (已跳过过渡镜) 的尾帧不存在', { reason: d2.reason })
 
   // ③ scene 边界 (prev = null) → 不等上一镜
   const d3 = checkBatchShotDependency({
