@@ -1,0 +1,65 @@
+{
+  "_说明": "★ msg-20261203-004 离线断言用的真实产物 (Intel 生产库 ep31 = drama 28 第 1 集, 2026-12-03 导出)",
+  "_来源": "huobao_drama.db storyboards (episode_id=31) + characters",
+  "shot25": {
+    "id": 1163,
+    "storyboard_number": 25,
+    "scene_id": 84,
+    "dialogue": "医院广播：夜班补贴按四十二张床结算。",
+    "tts_segments": [
+      {
+        "speaker": "医院广播",
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "isNarrator": false,
+        "segmentPath": "static/audio/1ae62b8a-1209-4d92-866f-48edfb99240b.mp3",
+        "f0Hz": 216.7,
+        "text": "夜班补贴按四十二张床结算。",
+        "durationMs": 3348,
+        "chunkIndex": 0,
+        "chunkCount": 1
+      }
+    ],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform beneath an open white coat, derived from the opening frame, preserving her short nails and unwavering grip on the form.\n<Subject 3> is a tall man around thirty-five with dark short hair, broad straight shoulders and a pale knee-length short coat over dark trousers, derived from the opening frame, preserving his rear-only silhouette, slow stride and black pen held in one hand.\n<Audio 1> provides a hospital broadcast voice with faint electrical noise, a flat delivery, constant volume and empty reverberant space.\n\ndetailed_description:\nThe shot begins at the corridor-facing side of patient room 42 and slowly pushes forward, tightening the spatial relationship between the doorway and the approaching corridor. In the sharp foreground, a small metal door plate marked 42 sits near the top of the worn grey-green wall. A handwritten paper slip is tucked beneath its corner, its raised edge and slight curl clearly defined. Along the lower edge of the shot, the young nurse's hand grips one corner of a handover form; the lowest printed columns and several ink marks are visible, but her fingers never loosen and the page never falls. Beside the frame, the door remains open about two finger-widths, creating a narrow vertical void of absolute black without a trace of room light. Far down the corridor, a tall man in a pale short coat advances toward the doorway. He stays completely out of focus, with no face or profile, but a black pen is clearly distinguishable in his right hand. His slow steps steadily enlarge the blurred silhouette. An overhead hospital broadcast repeats the routine statement that night-shift allowance is calculated according to forty-two beds, delivered with the same faint electrical noise, constant volume and flat emotional register. The camera continues its measured push as the line ends, ending with the sharp door plate and held form in front of the still-blurred approaching figure and the unbroken black gap.\n\noverall_soundscape:\nCold fluorescent hum, distant measured footsteps, a faint paper tension at the held form, and the low electrical buzz of the overhead broadcast speaker.\n\nnon_diegetic_music:\nN/A",
+    "video_prompt_zh": "detailed_description:\n平视中景缓慢推近42号房门口。前景锐利地呈现磨损灰绿色墙面上的金属门牌、牌角压着的手写便签，以及画面下缘小宁捏住交接表格一角的手；纸面只露出最下方栏框和几处墨迹，手指始终没有松开。门保持约两指宽的开启状态，门内是一条绝对漆黑、不透任何光的竖缝。走廊深处，一名穿浅色短褂的高个男人沿纵深缓慢走近，始终虚化且看不到面孔，但右手的黑色签字笔清楚可辨。随着镜头平稳推进，模糊身影逐渐变大。医院广播再次以恒定音量、平直语调宣布夜班补贴按四十二张床结算，伴轻微电流底噪与空旷混响。\n\noverall_soundscape:\n冷色荧光灯嗡鸣、远处沉稳脚步声、被捏紧表格的轻微纸响，以及头顶广播喇叭持续的低沉电流声。\n\nnon_diegetic_music:\n无"
+  },
+  "shot24_no_dialogue": {
+    "id": 1162,
+    "storyboard_number": 24,
+    "scene_id": 84,
+    "dialogue": "",
+    "tts_segments": [],
+    "video_prompt": "subject_definitions:\n<Subject 1> is a slim woman in her late twenties with an oval face, fine elongated features, faint under-eye shadows, black medium-length hair tucked behind her ears and a blue-and-white striped nurse uniform beneath an open white coat, derived from the opening frame, preserving her short nails and her firm hold on the form.\n<Subject 3> is a tall man around thirty-five with dark short hair, broad straight shoulders and a pale knee-length short coat over dark trousers, derived from the opening frame, preserving his rear-only silhouette, slow stride and black pen held in one hand.\n\ndetailed_description:\nA single continuous backward-and-upward move rises from the blanket contact and withdraws through the narrow doorway into the corridor. The old fabric and the nurse's hand drop out of the darkness as the doorframe returns around the composition. In the foreground, the metal room plate marked 42 and the small handwritten slip tucked beneath its corner come back into sharp focus, the paper's raised edge clearly bent. At the lower edge, the young nurse's hand still grips one corner of a handover form and never lets it fall. The door remains open only about two finger-widths, forming a vertical band of complete blackness with no light leaking from inside. Far down the corridor, a tall human silhouette in a pale short coat approaches from the darkness. The figure is deliberately out of focus, with no identifiable face, but a black pen is distinct in the right hand. As the camera completes its retreat to the doorway, the blurred figure grows larger while remaining unidentifiable, creating a closing spatial convergence around the lit door plate and the black room.\n\noverall_soundscape:\nFaint fluorescent hum, paper gripped at the lower edge, distant slow footsteps approaching, and hollow corridor ambience.\n\nnon_diegetic_music:\nN/A"
+  },
+  "characters": [
+    {
+      "id": 73,
+      "name": "小宁",
+      "role": "主角",
+      "appearancePermanent": "gender: 女 | age: 二十七八岁 | face: 鹅蛋脸,眉眼细长,眼下有淡青影 | hair: 黑色中长短发别在耳后,额前有碎发 | body: 身量偏瘦,肩背微收,动作轻 | outfit: 浅蓝白条纹护士服内搭白色短褂 / 浅蓝白条纹护士服上衣 | 白色短褂,袖口与下摆磨白 | 敞开的白大褂,未系扣 | 黑色平底护士鞋 | 胸前塑封工牌,卡面朝内别着 | 银色细表,表面有划痕 | 双手指节分明,指甲修剪极短"
+    },
+    {
+      "id": 74,
+      "name": "阿芬",
+      "role": "配角",
+      "appearancePermanent": "gender: 女 | age: 四十岁上下 | face: 方脸,颧骨高,法令纹深 | hair: 灰黑相间的齐耳短发,发梢干枯 | body: 骨架壮实,手掌宽厚有茧 | outfit: 洗得发白的灰蓝色工装外套 / 洗得发白的灰蓝色工装外套,袖口起球 | 袖口卷起两折露出手腕 | 藏青色长裤,膝部有褶 | 黑色布面平底鞋 | 左手腕一只旧式方形电子表 | 常年把表格边角对齐码齐的习惯动作"
+    },
+    {
+      "id": 75,
+      "name": "白大褂背影",
+      "role": "路人",
+      "appearancePermanent": "gender: 男 | age: 三十五岁上下 | face: 全程不出现,只有后脑与肩线 | hair: 深色短发,后脑发旋明显 | body: 身高约一米八,肩宽背直,步幅大而慢 | outfit: 浅色短褂,下摆及膝 / 浅米色短褂,下摆过膝 | 白色大褂下摆随步伐轻晃 | 深灰色直筒长裤 | 黑色平底皮鞋 | 右手平端一只翻盖记录夹 | 右手另持一支黑色签字笔"
+    },
+    {
+      "id": 76,
+      "name": "夜班护工群",
+      "role": "路人",
+      "appearancePermanent": "gender: 男女混合 | age: 三十至六十岁 | face: 全部虚化,没有清晰面孔 | hair: 不入画,仅见发色深浅 | body: 只出现手臂与肩线轮廓 | outfit: 袖口款式各不相同 / 深蓝色工装袖口 | 洗得发白的灰色袖口 | 起球的针织袖口 | 袖口磨破的冲锋衣袖 | 各人握笔姿势雷同 | 上半身轮廓被景深压成虚影"
+    },
+    {
+      "id": 77,
+      "name": "医院广播",
+      "role": "旁白",
+      "appearancePermanent": "gender: 无实体,仅录音广播声 | age: 不适用 | face: 无 | hair: 无 | body: 无 | outfit: 不适用 / 无实体,只有天花喇叭发出的声音 | 带轻微电流底噪与空旷混响 | 播报人声不带情绪,音量恒定 | 每次播报措辞几乎完全一致"
+    }
+  ]
+}
