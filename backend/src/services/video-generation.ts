@@ -8,6 +8,22 @@ import { getActiveConfig, getConfigById, getConfigModelList, getGlobalDefaultMod
 import { decideVideoModel, VideoModelRequiredError } from './video-model-policy.js'
 // ★ Sprint 52 (PM msg-20261117-207): 803 专属 —— 本镜出场角色的形象图 (用 adapter 的常量, 不写死字面量)
 import { AutoDLComfyUIWorkflowAdapter } from './adapters/autodl-comfyui-workflow.js'
+// ★ msg-20261204-002: 分角色参考音频 (一个镜头里多个角色各走一路 ref_audio, 最多 3 路)
+import {
+  planRefAudioSlots,
+  readSentRefAudioSlots,
+  decideRefAudioDegrade,
+  applyRefAudioDeclarations,
+  REF_AUDIO_MAX_SLOTS,
+  type RefAudioIntent,
+  type RefAudioSlot,
+  type RefAudioSegmentInput,
+} from './ref-audio-speaker-plan.js'
+import { buildSpeakerTracks, resolveStaticAudioAbsPath } from './ref-audio-speaker-tracks.js'
+// ★ msg-20261204-002: 拼「某角色在本镜的全部台词音频段」复用 TTS 侧同一套 ffmpeg 拼接 + 兜底 (只 import, 不改它)
+import { ffmpegConcat } from './tts-concat.js'
+// ★ msg-20261204-002: <Audio k> 声明里的 <Subject N> / (S{N}) 编号必须跟对白块用同一套匹配 → 复用模板层纯函数
+import { normalizeH3SpeakerName, resolveH3SubjectIndex } from '../prompt-templates/minimax-h3.js'
 // Sprint 15 (PM msg-20261020-075): 台词时间轴 —— 拼进 video_prompt 的描述段, 让 H3 知道谁在什么时候说什么
 import { buildDialogueTimeline, formatDialogueTimeline, injectDialogueTimeline, countDialogueMarkers, stripLegacyUntimedDialogueBlock, H3_PROMPT_MAX_CHARS } from '../utils/dialogue-timeline.js'
 // Sprint 17 (PM msg-20261021-076) Task B/E: 首帧锚点 (英文固定句, 翻译后注入) + 代码层清洗
@@ -244,16 +260,23 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
         const resolvedFirstFrameUrl = await normalizeVideoReferenceUrl(vRecord.id, vRecord.firstFrameUrl)
         const resolvedLastFrameUrl = await normalizeVideoReferenceUrl(vRecord.id, vRecord.lastFrameUrl)
         const resolvedReferenceImageUrls = await normalizeVideoReferenceUrls(vRecord.referenceImageUrls)
-        // Sprint 14: 配音音频 (口型同步)。自由创作 (source='free') 没 storyboard, 天然拿不到。
-        const resolvedAudioUrls = await resolveStoryboardAudioUrls(vRecord.id, vRecord.storyboardId)
-        // ★ Sprint 31 (PM msg-20261102-136): 本镜显式关联的道具图 → 并进 Ref2V 的 ref_image_N
-        const resolvedPropReferenceImages = await resolveStoryboardPropReferenceImages(vRecord.id, vRecord.storyboardId)
-        // Sprint 19: 本镜用哪个 prompt 模板 (按 episodes.prompt_template)
+        // Sprint 19: 本镜用哪个 prompt 模板 (按 episodes.prompt_template) —— ★ msg-20261204-002 把它提到
+        //   音频解析【之前】: 分角色 ref_audio 只对 H3 官方格式有意义 (靠 <Audio k> ↔ <Subject N> (S{N}) 绑定),
+        //   其它模板没有这套编号体系 → 拆了平台也绑不上 → 仍走今天的单路整镜混音。
         const storyboardEpisodeId = vRecord.storyboardId
           ? (db.select({ episodeId: schema.storyboards.episodeId })
             .from(schema.storyboards).where(eq(schema.storyboards.id, vRecord.storyboardId)).all()[0]?.episodeId ?? null)
           : null
         const tpl = getEpisodeTemplate(storyboardEpisodeId)
+        // Sprint 14: 配音音频 (口型同步)。自由创作 (source='free') 没 storyboard, 天然拿不到。
+        // ★ msg-20261204-002: 本镜 ≥2 个说话角色 → 每个角色一路 ref_audio (最多 3 路);
+        //   单角色 / 没台词 / 拼轨失败 / 非 H3 模板 → 仍是今天的单路整镜混音 (零回归)。
+        const refAudio = await resolveStoryboardRefAudio(vRecord.id, vRecord.storyboardId, {
+          allowPerSpeaker: tpl.id === 'minimax-h3',
+        })
+        let resolvedAudioUrls = refAudio.urls
+        // ★ Sprint 31 (PM msg-20261102-136): 本镜显式关联的道具图 → 并进 Ref2V 的 ref_image_N
+        const resolvedPropReferenceImages = await resolveStoryboardPropReferenceImages(vRecord.id, vRecord.storyboardId)
         // ★ Sprint 52 (PM msg-20261117-207) + 单 208 B1/B2:
         //   这里【不】用 record.model === 803 预判 —— 工作流是 adapter 按实际路由定的 (可能与提交的 model 不同)
         //   → 只按【开关】+【参考模式】决定要不要查, 最终要不要注入由 adapter 按它最终用的工作流判断 (B2)。
@@ -436,7 +459,8 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
         }
         finalPrompt = cleanup.prompt
 
-        const buildArgs = {
+        // ★ msg-20261204-002: 改成 let —— 平台吃不下分角色多路时要降级回单路 (要换 audioUrls 重建)
+        let buildArgs = {
           id: vRecord.id,
           // ★ Sprint 31: 传给 adapter → flow-log 的参考图清单能定位到是哪个镜头
           storyboardId: vRecord.storyboardId,
@@ -462,6 +486,32 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
           resolution: vRecord.resolution,
         }
         let built = adapter.buildGenerateRequest(config, buildArgs)
+        // ★ msg-20261204-002 (T1.3 / AC4): 平台实际收下几路 ref_audio? 收不下就降级回今天的单路。
+        //   判定看【请求体】(不看计划) —— 工作流不收音频 / 槽位不够 / flac 被过滤 都落在这里。
+        //   降级 = 换回整镜混音重建一次 + 记一条 warn; 不报错、不静默发错。
+        if (refAudio.intent === 'per-speaker') {
+          const sentProbe = readSentRefAudioSlots(built.body)
+          const degradeDecision = decideRefAudioDegrade({
+            intent: refAudio.intent,
+            plannedSlotCount: refAudio.slots.length,
+            sentSlotIndexes: sentProbe,
+          })
+          if (degradeDecision.degrade) {
+            resolvedAudioUrls = refAudio.mixUrl ? [refAudio.mixUrl] : []
+            buildArgs = { ...buildArgs, audioUrls: resolvedAudioUrls }
+            built = adapter.buildGenerateRequest(config, buildArgs)
+            logTaskWarn('VideoTask', 'ref-audio-degraded', {
+              id,
+              storyboardId: vRecord.storyboardId,
+              reason: degradeDecision.reason,
+              plannedSlots: refAudio.slots.length,
+              sentBeforeDegrade: sentProbe,
+              sentAfterDegrade: readSentRefAudioSlots(built.body),
+              speakers: refAudio.speakers,
+              hint: '平台吃不下分角色多路 ref_audio → 已降级回单路整镜混音 (行为与改动前逐字一致)',
+            })
+          }
+        }
         // ── Sprint 17 Task B: 首帧延续锚点 (老路径 四.2) ──
         //   "opening frame matches [Picture 1]; continues from previous shot's tail composition"
         //   ⚠️ 必须在【翻译之后】注入 —— 这句是英文固定句, 翻译器会把它改写掉 (Sprint 15 同类坑)。
@@ -506,6 +556,37 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
               templateId: tpl.id,
               mode: referenceImageMode,
               hint: '模板生成期注入 (general=首帧锚点; H3=首帧锚点+对白块+承接上一镜+限制项); 已重建 request, 注入内容进了实际请求',
+            })
+          }
+
+          // ★ msg-20261204-002: 分角色路径 → prompt 里的 <Audio k> 声明必须跟【实际发出去的槽位】对齐。
+          //   官方格式: <Audio 1> is the voice-timbre reference for <Subject 1> (S1).
+          //   ★ LLM 自己写的 <Audio …> 行一律摘掉 (编号/内容都不可信; 且平台对「prompt 引用了 <Audio k>
+          //     但没发 ref_audio_{k-1}」会直接报参数错)。一个槽位都没发出去 → 只摘不加。
+          //   ★ 只在分角色路径动 prompt —— 单角色镜 / 没台词的镜一个字节都不改 (AC2 零回归)。
+          if (refAudio.intent === 'per-speaker') {
+            const sentSlots = readSentRefAudioSlots(built.body)
+            const applied = applyRefAudioDeclarations({
+              prompt: finalPrompt,
+              slots: refAudio.slots,
+              sentSlotIndexes: sentSlots,
+              subjectIndexOf: (name: string) => resolveH3SubjectIndex(injectCtx.characters, name),
+            })
+            if (applied.changed) {
+              finalPrompt = applied.prompt
+              built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+            }
+            logTaskProgress('VideoTask', 'ref-audio-declarations', {
+              id,
+              storyboardId: vRecord.storyboardId,
+              sentSlots,
+              declarations: applied.declarations,
+              removedAudioLines: applied.removedAudioLines,
+              strippedInlineTokens: applied.strippedInlineTokens,
+              unmappedSpeakers: applied.unmappedSpeakers,
+              unknownSlots: applied.unknownSlots,
+              insertedInto: applied.insertedInto,
+              hint: 'prompt 的 <Audio k> 声明已与实际发出的 ref_audio 槽位逐一对齐 (官方: <Audio k> is the voice-timbre reference for <Subject N> (S{N}))',
             })
           }
         }
@@ -786,26 +867,160 @@ const AUDIO_MIME_BY_EXT: Record<string, string> = {
 }
 
 /**
- * Sprint 14: 取本镜配音音频, 归一化成 adapter 能直接用的 URL。
+ * Sprint 14 + ★ msg-20261204-002: 取本镜的参考音频 (ref_audio_0~2), 归一化成 adapter 能直接用的 URL。
  *
- * 真源是 storyboards.tts_audio_url (配好音后 storyboards.ts 写入, 格式 static/audio/tts_<sbId>_<ts>.mp3),
+ * 真源: storyboards.tts_audio_url (整镜混音) + storyboards.tts_segments (分角色的音频段),
  * 不接受前端传参 —— 前端说什么不算数, 避免刷脏数据。
  *
- * 一次只取整段合并音频 (tts_concat 产物), 不拆 tts_segments 分段:
- *   H3 一次最多吃 3 段 ref_audio, 而本项目一镜的配音本来就是「一镜一段」,
- *   拆开反而会让平台按多说话人对齐, 跟 ffmpeg-compose 阶段的混音逻辑对不上。
+ * ★ msg-20261204-002 改了什么 (之前一律只发整镜混音一条):
+ *   · 本镜有【≥2 个说话角色】(按 tts_segments.speaker 分组, 不靠出现顺序猜)
+ *     → 每个角色一路: 该角色在本镜的全部台词音频段拼成一条 (见 ref-audio-speaker-tracks.ts)
+ *   · 单角色 / 没台词 / 音频段缺文件 / 超过平台 3 路 / 拼轨失败
+ *     → 仍是今天的单路整镜混音 (逐字零回归)
+ *   · prompt 里对应的 <Audio k> 声明【不在这里写】—— 要等平台实际收下哪几路确认之后,
+ *     由调用方用 applyRefAudioDeclarations 对齐 (见 processVideoGeneration)
  * 配套注意: zm_u08/u24 生成的视频可能自带口型音轨, 合成阶段要防重复混音 (见 handoff)。
  */
-async function resolveStoryboardAudioUrls(
+async function resolveStoryboardRefAudio(
   vRecordId: number,
   storyboardId: number | null | undefined,
-): Promise<string[]> {
-  if (!storyboardId) return []
+  opts: { allowPerSpeaker?: boolean } = {},
+): Promise<{
+  urls: string[]
+  mixUrl: string | null
+  intent: RefAudioIntent
+  slots: RefAudioSlot[]
+  speakers: string[]
+  droppedSpeakers: string[]
+  reason: string
+  trackFailures: Array<{ slot: number; speaker: string; error: string }>
+}> {
+  const singleMix = (
+    mixUrl: string | null,
+    intent: RefAudioIntent,
+    reason: string,
+    speakers: string[] = [],
+    droppedSpeakers: string[] = [],
+    trackFailures: Array<{ slot: number; speaker: string; error: string }> = [],
+  ) => ({
+    urls: mixUrl ? [mixUrl] : [],
+    mixUrl,
+    intent,
+    slots: [] as RefAudioSlot[],
+    speakers,
+    droppedSpeakers,
+    reason,
+    trackFailures,
+  })
+
+  if (!storyboardId) return singleMix(null, 'none', 'no-storyboard')
+
   const [sb] = db.select().from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
-  const raw = sb?.ttsAudioUrl
-  if (!raw) return []
-  const normalized = await normalizeVideoReferenceUrl(vRecordId, raw, 'audio')
-  return normalized ? [normalized] : []
+  const rawMix = sb?.ttsAudioUrl
+  const mixUrl = rawMix ? await normalizeVideoReferenceUrl(vRecordId, rawMix, 'audio') : null
+
+  let segments: RefAudioSegmentInput[] = []
+  if (sb?.ttsSegments) {
+    try {
+      const arr = typeof sb.ttsSegments === 'string' ? JSON.parse(sb.ttsSegments) : sb.ttsSegments
+      if (Array.isArray(arr)) segments = arr
+    } catch { /* 坏 JSON → 当没有分段, 走单路 (不阻断生成) */ }
+  }
+
+  const plan = planRefAudioSlots({
+    segments,
+    maxSlots: REF_AUDIO_MAX_SLOTS,
+    speakerKeyOf: normalizeH3SpeakerName,
+    segmentFileExists: (rel) => {
+      const abs = resolveStaticAudioAbsPath(STORAGE_ROOT, rel)
+      return !!abs && fs.existsSync(abs)
+    },
+  })
+
+  // ★ 非 H3 模板 (general 等) 没有 <Subject N> / (Sx) 编号体系 → 拆了平台也绑不上 → 不拆
+  const templateBlocks = plan.intent === 'per-speaker' && opts.allowPerSpeaker === false
+  if (plan.intent !== 'per-speaker' || templateBlocks) {
+    logTaskProgress('VideoTask', 'ref-audio-plan', {
+      videoGenId: vRecordId,
+      storyboardId,
+      intent: templateBlocks ? 'single-mix' : plan.intent,
+      reason: templateBlocks ? 'template-not-h3' : plan.reason,
+      speakers: plan.speakers,
+      droppedSpeakers: plan.droppedSpeakers,
+      diagnostics: plan.diagnostics,
+      hint: '不拆: 仍走今天的单路整镜混音 (单角色 / 没台词 / 超过 3 路 / 有分段没 speaker / 非 H3 模板)',
+    })
+    return singleMix(
+      mixUrl,
+      templateBlocks ? 'single-mix' : plan.intent,
+      templateBlocks ? 'template-not-h3' : plan.reason,
+      plan.speakers,
+      plan.droppedSpeakers,
+    )
+  }
+
+  const built = buildSpeakerTracks({
+    storyboardId,
+    slots: plan.slots,
+    storageRoot: STORAGE_ROOT,
+    concat: ffmpegConcat,
+  })
+
+  // 有槽位没拼出来 → 整镜降级回单路 (不发一半, 免得某个角色整个没声音)
+  if (built.failed.length > 0 || built.tracks.length !== plan.slots.length) {
+    logTaskWarn('VideoTask', 'ref-audio-track-build-failed', {
+      videoGenId: vRecordId,
+      storyboardId,
+      failed: built.failed,
+      hint: '某个角色的参考音频没拼出来 → 整镜降级回单路整镜混音 (不发一半, 免得某个角色没声音)',
+    })
+    return singleMix(mixUrl, 'single-mix', 'speaker-track-build-failed', plan.speakers, plan.speakers, built.failed)
+  }
+
+  const urls: string[] = []
+  for (const t of built.tracks) {
+    const u = await normalizeVideoReferenceUrl(vRecordId, t.relPath, 'audio')
+    if (!u) {
+      logTaskWarn('VideoTask', 'ref-audio-track-normalize-failed', {
+        videoGenId: vRecordId,
+        storyboardId,
+        slot: t.slot,
+        speaker: t.speaker,
+        relPath: t.relPath,
+        hint: '分角色音频归一化失败 → 整镜降级回单路整镜混音',
+      })
+      return singleMix(mixUrl, 'single-mix', 'speaker-track-normalize-failed', plan.speakers, plan.speakers)
+    }
+    urls.push(u)
+  }
+
+  logTaskProgress('VideoTask', 'ref-audio-plan', {
+    videoGenId: vRecordId,
+    storyboardId,
+    intent: plan.intent,
+    reason: plan.reason,
+    speakers: plan.speakers,
+    slots: built.tracks.map((t) => ({
+      slot: t.slot,
+      speaker: t.speaker,
+      segmentCount: t.segmentCount,
+      relPath: t.relPath,
+      reused: t.reused,
+    })),
+    diagnostics: plan.diagnostics,
+    hint: '分角色参考音频: ref_audio_{slot} = 该角色在本镜的全部台词音频段 (按 speaker 分组, 不靠出现顺序)',
+  })
+
+  return {
+    urls,
+    mixUrl,
+    intent: 'per-speaker',
+    slots: plan.slots,
+    speakers: plan.speakers,
+    droppedSpeakers: [],
+    reason: plan.reason,
+    trackFailures: [],
+  }
 }
 
 /**
@@ -981,7 +1196,7 @@ function countChineseChars(text: string): number {
 /**
  * Sprint 15: 取本镜台词时间轴, 并格式化成能直接注入 prompt 的字符串。
  *
- * 跟 resolveStoryboardAudioUrls 分开而不是合并 —— 两者读的是同一行 storyboards,
+ * 跟 resolveStoryboardRefAudio 分开而不是合并 —— 两者读的是同一行 storyboards,
  * 但一个产出 URL (Sprint 14 给 ref_audio_0) 一个产出文本 (Sprint 15 拼 prompt),
  * 拆开各自好测也好改。视频生成本身要跑几分钟, 多一次主键查询无所谓。
  *

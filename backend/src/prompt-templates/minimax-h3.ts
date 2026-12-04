@@ -500,6 +500,34 @@ export function normalizeDialogueForH3(text: string): string {
 }
 
 /**
+ * ★ msg-20261204-002: 角色名 → 规范化 (去掉括号备注 / 空白 / 间隔号)。
+ * 从 injectH3 里【原样抽出来】—— 行为逐字不变, 只是让「分角色 ref_audio 声明」那一层
+ * (services/ref-audio-speaker-plan.ts) 能复用同一套匹配, 不出现两处编号逻辑分叉。
+ */
+export function normalizeH3SpeakerName(s: string): string {
+  return String(s || '').replace(/[（(].*?[)）]/g, '').replace(/[\s·・]/g, '').trim()
+}
+
+/**
+ * ★ msg-20261204-002: 角色名 → <Subject N> / (S{N}) 编号 (1-based; 0 = 匹配不上)。
+ * 精确匹配优先, 失败再按规范化名匹配一次 (Sprint 23 追加 P2 的口径, 一个字没改)。
+ */
+export function resolveH3SubjectIndex(
+  charList: Array<{ name?: string | null }> | null | undefined,
+  name: string,
+): number {
+  const list = charList || []
+  const n = (name || '').trim()
+  if (!n) return 0
+  const exact = list.findIndex((c) => c.name === n)
+  if (exact >= 0) return exact + 1
+  const nn = normalizeH3SpeakerName(n)
+  if (!nn) return 0
+  const loose = list.findIndex((c) => normalizeH3SpeakerName(String(c.name || '')) === nn)
+  return loose >= 0 ? loose + 1 : 0
+}
+
+/**
  * H3 的四个段名 —— 段边界【只认这四个】。
  *
  * ★ Sprint 23 追加 P2 (PM msg-20261026-099): 原来用通用的 "英文词+冒号" 模式找下一段,
@@ -632,18 +660,9 @@ export function injectH3(input: GenerationInjectInput): string | null {
   // ★ Sprint 23 追加 P2 (PM msg-20261026-099): 精确匹配失败时按"去掉括号/空格后的规范化名"再匹配一次。
   //   关键是不管怎么匹配, 同一角色名必须映射到【同一个编号】—— 否则跨镜 Speaker ID 会乱
   //   (官方 #7: 同一人物在整个视频中必须始终使用同一个 Speaker ID)。
-  const normalizeName = (s: string): string =>
-    String(s || '').replace(/[（(].*?[)）]/g, '').replace(/[\s·・]/g, '').trim()
-  const subjectIndexOf = (name: string): number => {
-    const n = (name || '').trim()
-    if (!n) return 0
-    const exact = charList.findIndex((c) => c.name === n)
-    if (exact >= 0) return exact + 1
-    const nn = normalizeName(n)
-    if (!nn) return 0
-    const loose = charList.findIndex((c) => normalizeName(c.name) === nn)
-    return loose >= 0 ? loose + 1 : 0
-  }
+  //   ★ msg-20261204-002: 匹配逻辑抽成了模块级纯函数 resolveH3SubjectIndex (行为逐字不变),
+  //     让「分角色 ref_audio 声明」那一层复用同一套编号 —— 不允许两处各写一份。
+  const subjectIndexOf = (name: string): number => resolveH3SubjectIndex(charList, name)
   const dialogueLines: string[] = []
   // ★ msg-20261203-004: 记下【本镜台词里出现过的 <Subject N>】(编号规则一个字不动, 只是记账)
   const spokenSubjects: SpokenSubject[] = []

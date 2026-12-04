@@ -477,7 +477,9 @@ function getEpisodeConfigId(episodeId: number): number | null | undefined {
  * 用 ffmpeg concat demuxer 拼接多段 mp3(不 re-encode,速度极快)。
  * 失败时 fallback 到 sequential concat 协议(老协议,兼容更多编解码器)。
  */
-function ffmpegConcat(segmentPaths: string[], outputPath: string): void {
+// ★ msg-20261204-002: 只加 export (函数体一个字没改) —— 让「分角色参考音频」那一层复用同一套拼接 + 兜底,
+//   不在视频侧另写一份 ffmpeg 拼接逻辑。
+export function ffmpegConcat(segmentPaths: string[], outputPath: string): void {
   // 重要:concat demuxer 里的相对路径会被解析为相对 list file 所在目录,
   //      不是 segment 所在目录。这里统一用绝对路径,list file 仍放 /tmp。
   const listFile = path.join(os.tmpdir(), `tts-concat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`)
