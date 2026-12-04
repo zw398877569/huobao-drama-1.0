@@ -6,6 +6,7 @@ import { toSnakeCase } from '../utils/transform.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
 import { redactUrl, logTaskError, logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { getGlobalDefaultModel, setGlobalDefaultModel } from '../services/ai.js'
+import { decidePresetStartupAction } from '../services/preset-startup-policy.js'
 
 const app = new Hono()
 
@@ -334,52 +335,76 @@ export function applyHuobaoPreset(apiKey?: string, opts: { overwriteExisting?: b
       updatedAt: ts,
     }
 
-    if (existing) {
+    // ★ msg-20261204-001: 这条 preset 该怎么做 → 纯函数判定 (services/preset-startup-policy.ts)
+    //   原实现在「预设行已存在」时无条件 set isActive=true → 用户在设置页手动停用的配置撑不过一次重启
+    //   (2026-12-03 实测: 火宝默认音频服务 id=4 被复活)。判定表见那个文件。
+    const existingRow = existing
+      ? { id: existing.id, isActive: existing.isActive, apiKey: existing.apiKey }
+      : null
+    // 2026-10-13 sprint 43 FIX-052-INSERT-PATH (QA msg-20261013-052 P0):
+    //   existing 找不到 (filter provider 没匹配), 但同 serviceType 可能还有 user 手动配的不同 provider 行
+    //   (例: user 配 nano-banana image, 删 chatfire image 后 startup 跑 → existing=undefined 走这里会插回 chatfire)
+    //   同 serviceType 已有任何 active 行 → skip insert, 避免 dev seed 默认值跟 user 手动配的共存 (priority 高被选 → 401)
+    const anyActive = existingRow ? [] : db.select({
+      id: schema.aiServiceConfigs.id,
+      provider: schema.aiServiceConfigs.provider,
+      isActive: schema.aiServiceConfigs.isActive,
+    }).from(schema.aiServiceConfigs)
+      .where(eq(schema.aiServiceConfigs.serviceType, preset.serviceType))
+      .all()
+      .filter(row => row.isActive)
+
+    const decision = decidePresetStartupAction({
+      overwriteExisting: opts.overwriteExisting,
+      existing: existingRow,
+      hasActiveRowOfSameServiceType: anyActive.length > 0,
+      effectiveKey,
+    })
+
+    if (decision.kind === 'overwrite-all') {
+      // 用户显式 reset (POST /ai-configs/huobao-preset): 全字段覆盖, 含 is_active=true —— 既有语义不变
+      db.update(schema.aiServiceConfigs).set(values).where(eq(schema.aiServiceConfigs.id, decision.configId)).run()
+    } else if (decision.kind === 'skip-user-disabled') {
+      // ★ 用户手动停用 → 一个字节都不写 (is_active / apiKey / updated_at 全不动)
+      logTaskProgress('AIConfig', 'huobao-preset-skip-user-disabled', {
+        serviceType: preset.serviceType,
+        provider: existing!.provider,
+        configId: decision.configId,
+        wrote: false,
+        hint: '用户手动停用 → 启动保持停用 (不写库); 想恢复: 设置页启用, 或删除该行让下次启动重新 seed',
+      })
+    } else if (decision.kind === 'refresh-apikey') {
       // 2026-10-13 sprint 43 FIX-PRESET-OVERWRITE (QA msg-20261013-049 P0):
-      //   修 TTS 404 regression — applyHuobaoPreset update 路径默认只 update apiKey + isActive + updatedAt,
-      //   保留 user 手动配的 baseUrl/model/provider/name/priority/settings (防覆盖 user 主动配的非默认值)
-      //   overwriteExisting=true 时才全 set (user 显式 reset, POST /ai-configs/huobao-preset 走这条)
-      if (opts.overwriteExisting) {
-        db.update(schema.aiServiceConfigs).set(values).where(eq(schema.aiServiceConfigs.id, existing.id)).run()
-      } else {
-        logTaskProgress('AIConfig', 'huobao-preset-preserve-user-config', {
-          serviceType: preset.serviceType,
-          provider: existing.provider,
-          preserved_baseUrl: existing.baseUrl,
-          preserved_model: existing.model,
-          updated_apiKey: effectiveKey !== existing.apiKey,
-        })
+      //   修 TTS 404 regression — update 路径只 update apiKey, 保留 user 手动配的
+      //   baseUrl/model/provider/name/priority/settings (防覆盖 user 主动配的非默认值)
+      logTaskProgress('AIConfig', 'huobao-preset-preserve-user-config', {
+        serviceType: preset.serviceType,
+        provider: existing!.provider,
+        preserved_baseUrl: existing!.baseUrl,
+        preserved_model: existing!.model,
+        updated_apiKey: decision.keyChanged,
+        wrote: decision.keyChanged,
+      })
+      // ★ 不再写 isActive 列 (启动路径不改用户的启停意图); key 没变就不写库 → 幂等,
+      //   updated_at 保持用户最后一次操作的时刻 (排查时能看出"这一行启动时没被动过")
+      if (decision.keyChanged) {
         db.update(schema.aiServiceConfigs)
-          .set({ apiKey: effectiveKey, isActive: true, updatedAt: ts })
-          .where(eq(schema.aiServiceConfigs.id, existing.id))
+          .set({ apiKey: effectiveKey, updatedAt: ts })
+          .where(eq(schema.aiServiceConfigs.id, decision.configId))
           .run()
       }
+    } else if (decision.kind === 'skip-insert-active-exists') {
+      logTaskProgress('AIConfig', 'huobao-preset-skip-insert-active-exists', {
+        serviceType: preset.serviceType,
+        existing_provider: anyActive[0].provider,
+        skipped_preset_provider: preset.provider,
+      })
     } else {
-      // 2026-10-13 sprint 43 FIX-052-INSERT-PATH (QA msg-20261013-052 P0):
-      //   existing 找不到 (filter provider 没匹配), 但同 serviceType 可能还有 user 手动配的不同 provider 行
-      //   (例: user 配 nano-banana image, 删 chatfire image 后 startup 跑 → existing=undefined 走这里会插回 chatfire)
-      //   同 serviceType 已有任何 active 行 → skip insert, 避免 dev seed 默认值跟 user 手动配的共存 (priority 高被选 → 401)
-      const anyActive = db.select({
-        id: schema.aiServiceConfigs.id,
-        provider: schema.aiServiceConfigs.provider,
-        isActive: schema.aiServiceConfigs.isActive,
-      }).from(schema.aiServiceConfigs)
-        .where(eq(schema.aiServiceConfigs.serviceType, preset.serviceType))
-        .all()
-        .filter(row => row.isActive)
-      if (anyActive.length > 0) {
-        logTaskProgress('AIConfig', 'huobao-preset-skip-insert-active-exists', {
-          serviceType: preset.serviceType,
-          existing_provider: anyActive[0].provider,
-          skipped_preset_provider: preset.provider,
-        })
-      } else {
-        db.insert(schema.aiServiceConfigs).values({
-          ...values,
-          createdAt: ts,
-        }).run()
-        applied++
-      }
+      db.insert(schema.aiServiceConfigs).values({
+        ...values,
+        createdAt: ts,
+      }).run()
+      applied++
     }
   }
 
