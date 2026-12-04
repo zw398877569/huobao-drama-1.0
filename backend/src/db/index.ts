@@ -153,6 +153,7 @@ sqlite.exec(`
     character_id INTEGER NOT NULL,
     PRIMARY KEY (storyboard_id, character_id)
   );
+  -- ★ msg-20261204-011 T2: dialogue_owner 列 (台词归属者标记) —— 存量库由下面的 ensureColumn 补
   CREATE INDEX IF NOT EXISTS idx_storyboard_characters_storyboard_id
     ON storyboard_characters (storyboard_id);
   CREATE INDEX IF NOT EXISTS idx_storyboard_characters_character_id
@@ -629,6 +630,10 @@ ensureColumn('cron_runs', 'output_full', 'TEXT')
 ensureColumn('episodes', 'planning_data', 'TEXT')
 // ★ Sprint 26 Task B (PM msg-20261027-121): 剧集软删标记列 (加列时已有行填 NULL = 未删除)
 ensureColumn('episodes', 'deleted_at', 'TEXT')
+
+// ★ msg-20261204-011 T2 (spec §7b): storyboard_characters 加 dialogue_owner 列 (台词归属者标记)
+//   ★ 只增不改: 存量 532 镜的关联行这一列一律 NULL (= 未标记), 行内容与语义都不变 → 可回滚。
+ensureColumn('storyboard_characters', 'dialogue_owner', 'INTEGER')
 export const db = drizzle(sqlite, { schema })
 export { schema }
 export type DB = typeof db

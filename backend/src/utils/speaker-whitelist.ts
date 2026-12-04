@@ -77,6 +77,22 @@ const whitelistCache = new Map<number, { script: string; speakers: Set<string> }
 const WHITELIST_CACHE_MAX = 64
 
 /**
+ * ★ msg-20261204-011 T2 (spec §7b): 取某个 episode 的剧本原文 (script_content || content)。
+ *   dialogue_id 在【剧本层】按行生成 —— 剧本原文是它的唯一来源, 各阶段读同一份 → id 一致。
+ */
+export function getEpisodeScriptText(episodeId: number | null | undefined): string {
+  if (!episodeId) return ''
+  const [ep] = db.select({
+    scriptContent: schema.episodes.scriptContent,
+    content: schema.episodes.content,
+  })
+    .from(schema.episodes)
+    .where(eq(schema.episodes.id, episodeId))
+    .all()
+  return ep?.scriptContent || ep?.content || ''
+}
+
+/**
  * 取某个 episode 的真实说话人白名单 (从 episodes.script_content 解析)。
  *
  * 拿不到剧本 / episodeId 为空 → 返回空集合 (调用方要按"没有白名单"处理, 别硬拆)。

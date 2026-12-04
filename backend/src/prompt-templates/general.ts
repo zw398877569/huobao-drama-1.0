@@ -41,43 +41,27 @@ export const GENERAL_STEP1_SYSTEM_PROMPT = `你是资深影视分镜师 + 短剧
   - ★ Sprint 48 T1/T2 (PM msg-20261116-194): Σ duration 【至少装得下全部台词】, targetDuration 只是参考。
     每镜 duration ≥ ceil(该镜台词字数/4.5)+1 (单镜 ≤15s); 台词装不下时【以台词为准】——
     整集目标时长允许跟着台词涨 (宁可集长一点, 也别丢台词)。禁止为了凑 targetDuration 砍台词。
-  - shot_plan 数组长度【按台词句数定, 别拍脑袋】: 一句台词至少 1 镜; 同一镜装不下的台词按语义边界拆开;
-    剧本有 N 句台词 → 约 N ~ N×1.2 镜 (硬上限 120, 严禁超过)。★ 严禁为了"看起来细"加镜。
-    ★ 台词量少的集 15-30 镜正常; 台词多的集 60-100 镜也正常 (68 句的剧本就该拆到 ~68 镜) ——
-      镜数由【台词量】决定, 不是由"看起来细"决定。
+  - ★ msg-20261204-011 (spec §1~§2) 【切镜铁律】: 镜头边界【只】由叙事事件决定 ——
+    ★★ 不许按台词字数/句数决定镜数 (切镜阶段当台词字数不存在)。满足下面任一信号【即切】, 否则【不切】:
+      S1 场景/空间变化 (换地点必切) / S2 视角或POV变化 (A说完切到B的脸) / S3 说话人切换 /
+      S4 新动作 beat 开始 ("推门"与"看见桌上咖啡"是两个 beat) / S5 情绪转折点 (语气/立场突变, 需要反应镜承接) /
+      S6 同一说话人长独白超 1 镜可容纳 (拆镜, 不压词)。
+    · 【台词量不决定镜数】: 一句台词可以独占一镜, 也可以与前后同 beat 的内容并进一镜; 台词少不代表镜少。
+    · 【台词量少时允许加无台词镜】(反应镜/空镜/动作镜) 补节奏 —— 优先补在【S5 情绪转折点之后】。
+    · duration 按语义节奏给 (4~12s); 台词装不下的时长下界由【代码层】按 ceil(字数/4.5)+1 结算, 你不用自己算字数。
+  - shot_plan 数组长度【按叙事节拍定, 别拍脑袋】(硬上限 120, 严禁超过)。
     ★ 剧情复杂/场景多时, 优先【合并同类镜头】(同场景同功能的连续动作合并成一镜);
       但【台词不许合并】: 一句话装不下就把它拆到下一镜 (按说话人/句子边界), 台词原文一字不改。
 
 轴 T · 过渡镜 (在特定边界上【必须】加 —— 【不是可选】):
-  规划方法 (严格两步):
-    ① 先只规划【主体镜头】(不含过渡镜), 按上面的常规规则拆分;
-    ② 再回头逐个检查相邻两镜的边界 —— 命中下面任一条件, 就必须在那两镜之间【插入一个过渡镜】。
-
-  必须插过渡镜的两类边界:
-    ① space —— 相邻两镜的 scene_id 不同 (跨 scene 空间切换)。
-       过渡镜完成『从旧空间到新空间』这件事 (例: 楼道 → 501 室内, 过渡镜拍推门进屋)。
-       ★ 过渡镜自己的 scene_id = 【后一镜的 scene_id】(新空间) —— 不要填旧空间的 id。
-    ② character_entry —— 同一 scene 内, 前一镜 character_ids 为空 (纯环境空镜) 而后一镜 character_ids 非空。
-       过渡镜完成『人物入画』(例: 空楼道全景 → 林达在楼梯上, 过渡镜拍林达走进画面)。
-       ★ 过渡镜自己的 scene_id = 【前后两镜同一个 scene_id】(这类本来就在同一 scene 内)。
-
-  ★★ 别怕"加过渡镜会让计划变复杂 / 会超预算": 过渡镜【不计入】总镜数与总时长预算
-    (targetDuration 对齐的是主体镜头), 所以插入过渡镜【不会挤占任何主体镜头, 也不改总时长口径】。
-    ★★ 只要边界命中, 就必须加 —— 不要为了"少一点复杂度"而跳过。
-
-  唯一免加的情况: 整集【主体镜头数 ≤ 8】(剧本本身很简单) → 这时一个过渡镜都不用加。
-
-  过渡镜怎么写:
-    · 一个镜头内【完整完成】整个状态切换 —— 不要把切换拆成两镜, 也不要用跳切/叠化代替。
-    · duration = 2 (短镜头, 只承担过渡这件事)。
-      (★ 景别约束在【step2】写 —— step1 没有 shot_type 字段, 这里无从遵守, 写了反而误导)
-    · 每个边界【最多插 1 个】过渡镜, 不要连续插多个。
-  输出字段 (只有过渡镜才带这两个字段, 主体镜【不要】带):
-    is_transition: true
-    transition_kind: "space" | "character_entry"
-输出: 严格 JSON { shot_plan: [{shot_number, scene_id, duration, intent_function, action, character_ids, is_transition?, transition_kind?}], total_duration: number, scene_distribution: {scene_id_str: count} }
-  total_duration = 成片真实总长 (主体镜头 Σ duration + 过渡镜 Σ duration);
-  对齐 targetDuration ±10% 的是【主体镜头】的 Σ duration (过渡镜不计入)。`
+轴 T · 过渡镜 —— ★【由后端代码层插入, 你不要产出】(msg-20261204-011 / spec §9)
+  · 你只规划【主体镜头】。过渡镜由后端按规则确定性插入 (规则: 相邻主体镜 scene_id 不同 → 插一个 space 过渡镜;
+    同一 scene 内前镜无人后镜有人 → 插一个 character_entry 过渡镜), 每个边界最多 1 个。
+  · 所以【不要】输出 is_transition / transition_kind, 【不要】自己加桥镜, 【不要】为过渡镜预留镜号。
+  · 过渡镜 duration 恒 2s, 不计入 targetDuration 口径 —— 你不用管它。
+输出: 严格 JSON { shot_plan: [{shot_number, scene_id, duration, intent_function, action, character_ids}], total_duration: number, scene_distribution: {scene_id_str: count} }
+  total_duration = 成片真实总长 (主体镜头 Σ duration);
+  对齐 targetDuration ±10% 的是【主体镜头】的 Σ duration。`
 
 // ─── Step2 prompt (原 storyboard-planner-service.ts runStep2, 逐字符搬过来) ────
 export const GENERAL_STEP2_SYSTEM_PROMPT = `你是资深影视分镜师。
@@ -110,6 +94,12 @@ export const GENERAL_STEP2_SYSTEM_PROMPT = `你是资深影视分镜师。
     dialogue 只允许两种值: ① 空字符串 "" ② ctx.script_dialogue 里某一行台词的逐字复制
     (整行搬走; 一行太长装不下时按 msg-20261130-003 允许拆到相邻两镜 —— 两镜都写完整的「角色：台词」前缀)。
   · 留空 ≠ 漏写: 每一句剧本台词行仍然必须被分配到某一镜 (见上面 Sprint 48 单 197 那条)。
+  · ★ msg-20261204-011 (spec §3) 【画面描述禁区】—— description (画面描述) 里【不许】出现台词内容:
+    ① 不许复述台词 (例: 台词是"我要签字", 描述不许写"他开口说要签字")
+    ② 不许含台词里的任何从句 / 引语 / 英文插入语
+    ③ 判定标准: 【读出来像一句可以被说出口的话】→ 就是违规, 删掉。
+    description 只允许写: 可见的动作、表情、机位、光影、空间关系; 台词里的人物指称用角色名/代词代替,
+    不许展开台词原文。★ 冲突时【以 dialogue 为准】(仲裁: 删改 description, 不许改台词)。
 V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 enum 结构化对象, 严禁塞 plot_state:
   {
     "character_traits": [
@@ -205,20 +195,17 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
   ★ 节奏控制 (轴3): 动静结合, 关键处制造停顿 —— 不要"全程加速", 用停顿/慢推替代连切
 plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动作/表情/物件状态。
   ★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜 —— 一个镜头内完成状态切换的桥镜):
-    step1_plan 里带 is_transition / transition_kind 两个字段, 按 transition_kind 区分写法:
-    · character_entry (同 scene 人物入场): 本镜画面里【没有人】。
-        description 只写【空间与光线】(机位/光线/色调/空景), 并明确写"人物尚未入画 / 本镜无人物 / 空无一人";
-        ★ 人物外貌由【代码层】在生图时从 permanent 里剔除 —— 你照常填 image_prompt_permanent 即可,
-          但【不要】在 description 里写任何人的长相/服装/动作。
-    · space (跨 scene 空间切换): 人物【完整可见】, 他就在前一镜那个空间里 (例: 站在门前准备推门)。
-        description 写他在画面边缘/门前、姿态是"即将推门"; 动作是物理动作 (推门/迈步), 不是情绪。
-    通用:
+    step1_plan 里带 is_transition / transition_kind 两个字段 (★ 由代码层按规则插入, 不是你标的)。
+    ★ 本镜画面里【没有人】(两种 kind 都是) —— 过渡镜只承担状态切换这件事, 不承担人物表演:
+      · character_entry (同 scene 人物入场): description 只写【空间与光线】(机位/光线/色调/空景),
+        并明确写"人物尚未入画 / 本镜无人物 / 空无一人"。
+      · space (跨 scene 空间切换): 本镜是【新空间】的空景 (人还没进来), 靠镜头运动与光影完成
+        『从旧空间到新空间』的过渡; description 只写空间与光线, 不许写任何人的长相/服装/动作。
+      · ★ 人物外貌由【代码层】在生图时从 permanent 里剔除 —— 你照常填 image_prompt_permanent 即可。
       · ★ 景别: 过渡镜的 shot_type 必须与【后一镜】(step1_plan 里 shot_number 比本镜大 1 的那一镜)
-        取【同一个值】(例: 后一镜是"中景" → 本镜也写"中景")。理由: 它的首帧与尾帧(=后一镜首帧)
-        要同景别, 视频模型才只需做一件事(人物走入), 运动最干净。★ 过渡镜【不要】自己另选一个景别。
-      · action 写【物理说得通的桥】(推门 / 走入 / 转身离开), 【不要】写成剧情转折。
+        取【同一个值】(例: 后一镜是"中景" → 本镜也写"中景")。★ 过渡镜【不要】自己另选一个景别。
+      · action 写【物理说得通的桥】(推门 / 迈步 / 转身离开 / 光影转换), 【不要】写成剧情转折。
       · 本镜是【一个不间断的单镜头】—— 画面描述里不许切镜、不许换机位。
-      · 动作过程要写完整 (人物从画面边缘走入 → 走到目标位置 → 停下), 供视频模型做这一段运动。
       · ★ 过渡镜【不要输出】is_transition / transition_kind (那是 step1 的字段, 由代码层回填)。
 输出: 严格 JSON { shot_details: [{shot_number, scene_id, character_ids, shot_type, angle, movement, location, time, duration, action, dialogue, description, result, atmosphere, intent_function, image_prompt_permanent, image_prompt_plot_state, video_prompt_permanent, video_prompt_plot_state, sound_effect, bgm_prompt}] }`
 

@@ -26,7 +26,8 @@ export interface TransitionPlanItem {
   duration: number
   is_transition?: boolean | null
   transition_kind?: 'space' | 'character_entry' | null
-  [k: string]: unknown
+  // ★ 不带索引签名 —— 否则 interface 类型 (例 ShotPlanItem) 无法满足 extends 约束
+  //   (interface 没有隐式索引签名), 泛型 applyRuleTransitions<T> 就推不出 T。
 }
 
 /**
@@ -164,4 +165,90 @@ export function normalizeTransitionPlan<T extends { shot_plan: TransitionPlanIte
   const total_duration = shot_plan.reduce((a, s) => a + (Number(s.duration) || 0), 0)
 
   return { ...result, shot_plan, total_duration }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// ★ msg-20261204-011 T5: 过渡镜改成【代码层确定性插入】 (spec §9)
+// ══════════════════════════════════════════════════════════════════════════
+
+/**
+* ★ spec §9.1/§9.2: 按规则把过渡镜插进 step1 的 shot_plan。
+*
+* 【为什么改这里】(PM msg-20261204-011 T5)
+*   现状是「LLM 在 step1 标 is_transition → 代码层回填」, 规则算的那条路径 (findMissingTransitions)
+*   只 warn 不拦截 —— LLM 漏标就没有过渡镜, LLM 多标就多一个, 两头都不确定。
+*   spec §9 定的是【方案 ②】: 过渡镜独立于切镜, 由代码层在 [2.5] 阶段按规则确定性插入,
+*   LLM 标的 is_transition 【降级为参考, 不作准】。
+*
+* 【怎么插】
+*   ① 主体镜序列 = plan 里 is_transition !== true 的那些镜 (LLM 标的过渡镜不参与规则计算)
+*   ② 规则跑在主体镜序列上 (spec §9.1): 相邻主体镜 scene_id 不同 → space;
+*      同 scene 内前镜无人后镜有人 → character_entry; 每个边界最多 1 个, 不连锁
+*   ③ 插进去的过渡镜: duration 恒 2s / character_ids = [] (画面无人物) /
+*      scene_id: space 取后一镜的, character_entry 取前后同一个 (§9.2)
+*   ④ shot_number 重排 1..N
+*
+* 【LLM 标的过渡镜怎么处理】
+*   ★ 降级为参考 → 【不保留】: 最终 plan 里的过渡镜集合【完全等于】规则算出来的集合 (AC10)。
+*     LLM 多标的那些镜会被移除 (它们是桥镜, 内容由 step2 按规则镜的 action 重新生成);
+*     LLM 少标的边界由规则补上。
+*/
+export interface RuleTransitionResult<T = TransitionPlanItem> {
+  /** 插完之后的 shot_plan (过渡镜已按规则写好 is_transition / transition_kind) */
+  shot_plan: T[]
+  /** 规则算出来的过渡镜 (与落库的过渡镜集合一一对应) */
+  inserted: Array<{ kind: 'space' | 'character_entry'; afterShotNumber: number; sceneId: number | null }>
+  /** 被降级丢弃的 LLM 过渡镜数 (LLM 标的 is_transition 不作准) */
+  droppedLlmMarks: number
+}
+
+/**
+* ★ spec §9: 把过渡镜按规则插进 step1 plan (纯函数 → 可离线断言 A11)。
+* @param plan step1 的 shot_plan (LLM 产物, 可能带 LLM 自己标的 is_transition)
+*/
+export function applyRuleTransitions<T extends TransitionPlanItem>(
+  plan: T[] | null | undefined,
+): RuleTransitionResult<T> {
+  const list = (plan || []).filter(p => p && typeof p.shot_number === 'number')
+  const droppedLlmMarks = list.filter(isTransitionShot).length
+
+  // ① 主体镜序列 (LLM 标的过渡镜不参与规则计算)
+  const main = list.filter(p => !isTransitionShot(p))
+
+  // ② 规则算边界 (spec §9.1) —— 复用 findMissingTransitions 的那两条规则
+  const boundaries = findMissingTransitions(main as any)
+
+  // ③ 组装: 主体镜 + 规则算出来的过渡镜
+  const out: T[] = []
+  const inserted: RuleTransitionResult['inserted'] = []
+  for (let i = 0; i < main.length; i++) {
+    const shot = main[i]!
+    out.push(shot)
+    // 边界在【这一镜之后】(between main[i] 和 main[i+1])
+    const boundary = boundaries.find(b => b.prevShotNumber === shot.shot_number)
+    if (!boundary) continue
+    const kind = boundary.kind
+    // §9.2: space 取后一镜的 scene_id; character_entry 取前后同一个
+    const sceneId = kind === 'space'
+      ? boundary.curSceneId
+      : (boundary.curSceneId ?? boundary.prevSceneId)
+    out.push({
+      shot_number: 0,   // 下面统一重排
+      scene_id: sceneId ?? 0,
+      duration: TRANSITION_DURATION,
+      is_transition: true,
+      transition_kind: kind,
+      // ★ 画面里没有人 (AC11) —— 过渡镜不吃角色
+      character_ids: [],
+      intent_function: '铺垫',
+      action: kind === 'space'
+        ? '过渡镜：完成空间切换的桥镜，一个镜头内走完，不切机位。'
+        : '过渡镜：完成人物入画的桥镜，一个镜头内走完，画面里先没有人。',
+    } as unknown as T)
+    inserted.push({ kind, afterShotNumber: shot.shot_number!, sceneId: sceneId ?? null })
+  }
+
+  // ④ shot_number 重排 1..N
+  const shot_plan = out.map((s, i) => ({ ...s, shot_number: i + 1 })) as T[]
+  return { shot_plan, inserted, droppedLlmMarks }
 }

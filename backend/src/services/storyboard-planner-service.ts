@@ -43,7 +43,7 @@ import { normalizeDialogueForStorage } from '../utils/dialogue-parser.js'
 // ★ Sprint 47 T9 (PM msg-20261115-188): 拆解阶段的台词 floor 校验 (与 T5 收敛下界同一个常量)
 import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDurations, VIDEO_MAX_DURATION, CHINESE_SPEECH_RATE } from '../constants/shot-type-baseline.js'
 // ★ Sprint 48 T2 (PM msg-20261116-194): 拆解产出的台词必须原样引用剧本 (逐句比对)
-import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers } from './dialogue-preservation.js'
+import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers, splitSpeakerLine } from './dialogue-preservation.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -66,12 +66,38 @@ import {
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
-import { applyDurationPolicy } from './shot-duration.js'
+import {
+  applyDurationPolicy,
+  getEpisodeTargetSeconds,
+  alignEpisodeTargetDuration,
+  isCliffhangerScene,
+} from './shot-duration.js'
 import { salvageImagePromptPermanent, salvageShotPlanArray } from './llm-schema-validator.js'
 // ★ 单 qa-20261127-004: H3 non_diegetic_music 按镜头兜底
 import { defaultMissingNonDiegeticMusic } from '../prompt-templates/minimax-h3.js'
 // ★ Sprint 33 T2 (PM msg-20261103-140): 过渡镜的校验层后处理 (纯函数)
-import { normalizeTransitionPlan, buildTransitionMap, findMissingTransitions, applyTransitionDurationOverride } from '../utils/transition-shot.js'
+import { normalizeTransitionPlan, buildTransitionMap, applyTransitionDurationOverride } from '../utils/transition-shot.js'
+// ★ msg-20261204-011 (spec §0~§9): 分镜拆解规则的纯函数层
+//   T2 dialogue_id / T3 画面描述禁区 / T4 时长结算新口径 —— 全部规则都在这一个模块里定义。
+import {
+  buildScriptDialogueIndexFromScriptLines,
+  mapShotDialogueToScript,
+  detectSpecDuplicateDialogueById,
+  detectSpecCrossShotSplitsById,
+  formatSpecR1Error,
+  formatSpecR2Error,
+  sanitizeVisualDesc,
+  settleSpecDurations,
+  computeSpecBudgetSum,
+  computeSpecDialogueFloor,
+  buildSpecFillerShotDetail,
+  countSpecChars,
+  SPEC_MAX_DURATION,
+  SPEC_S5_INTENT_FUNCTIONS,
+  type SpecShot,
+} from './storyboard-split-spec.js'
+// ★ msg-20261204-011 T5: 过渡镜按规则插入 (§9) —— applyRuleTransitions 与 findMissingTransitions 同源
+import { applyRuleTransitions } from '../utils/transition-shot.js'
 import { stripReasoningBlocks } from './ai.js'
 
 // Sprint 11 QA msg-20261016-067 Bug-D: 默认 max_tokens 32768 → 49152
@@ -505,19 +531,23 @@ export async function runStep1(opts: {
   // ★ Sprint 33 T2 (PM msg-20261103-140): 校验层后处理 ——
   //   过渡镜 duration 强制 2s (不靠 LLM) + shot_number 连续 1..N + total_duration 重算成片真实总长。
   //   ★ 没有过渡镜时原样返回 → 老剧集拆解产出与改动前逐字一致 (零回归)。
-  const normalized = normalizeTransitionPlan(result)
-
   // ★ Sprint 33 T6 (PM msg-20261103-140): 该有却没有过渡镜的边界 → 只告警不拦截
   //   (与 checkSceneOpensWithWideShot 同口径: LLM 漏加过渡镜时拆解仍然成功)
-  const missingTransitions = findMissingTransitions(normalized.shot_plan as any)
-  if (missingTransitions.length) {
-    logTaskWarn('StoryboardPlanner', 'missing-transition-shot', {
-      episodeId,
-      count: missingTransitions.length,
-      boundaries: missingTransitions,
-      hint: '这些边界该有过渡镜但没有 (跨 scene / 人物入场) —— 接缝处会突兀; 不影响本次拆解成功',
-    })
-  }
+
+  // ★ msg-20261204-011 T5 (spec §9): 过渡镜改成【代码层确定性插入】 —— LLM 标的降级为参考, 不作准。
+  //   规则算出来的过渡镜集合【完全等于】最终落库的集合 (AC10): 相邻主体镜 scene_id 不同 → space;
+  //   同 scene 内前镜无人后镜有人 → character_entry; 每个边界最多 1 个, 不连锁。
+  //   ★ 插在 step1 plan 里 → step2 照常给这镜写画面/提示词 (不需要额外的 LLM 调用)。
+  const ruleTransitions = applyRuleTransitions(result.shot_plan)
+  const withRuleTransitions = { ...result, shot_plan: ruleTransitions.shot_plan }
+  const normalized = normalizeTransitionPlan(withRuleTransitions)
+  logTaskProgress('StoryboardPlanner', 'transition-shots-inserted-by-rule', {
+    episodeId,
+    inserted: ruleTransitions.inserted.length,
+    droppedLlmMarks: ruleTransitions.droppedLlmMarks,
+    boundaries: ruleTransitions.inserted,
+    hint: '过渡镜由代码层按 §9.1 规则插入 (duration 恒 2s / 无人物 / scene_id 按 §9.2); LLM 自己标的 is_transition 只作参考',
+  })
 
   await savePlanningData(episodeId, {
     step1_done_at: now(),
@@ -817,7 +847,10 @@ export async function runStep2(opts: {
     const durationOverflows = findStep2DurationOverflows({
       shots: result.shot_details as any[],
       indices: (result.shot_details as any[]).map((_, i) => i),
-      maxDuration: VIDEO_MAX_DURATION,
+      // ★ msg-20261204-011 T4 (spec §5/§8): 拆解层的单镜上限收到 12s (剧本层口径)。
+      //   代码常量 VIDEO_MAX_DURATION=15 仍是 H3 平台硬上限 (两层关系见 spec §8)。
+      //   台词 floor > 12s 的镜 → 进局部阶梯让 LLM 把这句拆到相邻两镜 (spec §4 长独白规则), 不压词。
+      maxDuration: SPEC_MAX_DURATION,
     })
     // ★ msg-20261130-003: 模型【新增了一镜】也不算修好 (多出来那镜不合并 → 那半句会丢) → 继续阶梯
     const ladderExtraShots = (localScope && isStep2DurationScope(localScope))
@@ -1083,6 +1116,38 @@ export async function runStep2(opts: {
       throw new Error(formatDuplicateDialogueError(duplicates))
     }
 
+    // ── ④ ★ msg-20261204-011 T2 (spec §4 R1 / R2 / §7 A7'): 【id 级】归属检查 ──────────
+    //   ★ 为什么要再加一道: 上面那道 (detectDuplicateDialogueAssignments) 是【字符串级】口径 ——
+    //     角色重复念同一句 (slogan / 口头禅) 会假阳性, 标点/空格抖动会假阴性。
+    //   ★ 这一道用【剧本行的 dialogue_id】(剧本层按行生成, 跨阶段稳定) —— 无假阳假阴。
+    //   R1: 同一个 id 完整落在 2 镜 → 违规; 唯一合法例外是 R2 (在自然停顿点拆开) → 由 R2 检查判。
+    const scriptDialogueIndex = buildScriptDialogueIndexFromScriptLines(realScriptLines)
+    const dialogueRefs = mapShotDialogueToScript(shotDialogues, scriptDialogueIndex)
+    const r1Violations = detectSpecDuplicateDialogueById(dialogueRefs, scriptDialogueIndex)
+    if (r1Violations.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'step2-dialogue-duplicate-by-id', {
+        episodeId,
+        count: r1Violations.length,
+        detail: r1Violations.map(v => ({
+          dialogueId: v.dialogueId, scriptLine: v.scriptLine, shotNumbers: v.shotNumbers,
+        })),
+        hint: '同一个剧本行 id 落在多个镜 → R1 违规, 一次终止 (不删改任何台词内容)',
+      })
+      throw new Error(formatSpecR1Error(r1Violations))
+    }
+    const r2Result = detectSpecCrossShotSplitsById(dialogueRefs, scriptDialogueIndex)
+    if (r2Result.violations.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'step2-dialogue-cross-shot-split-invalid', {
+        episodeId,
+        count: r2Result.violations.length,
+        detail: r2Result.violations.map(v => ({
+          dialogueId: v.dialogueId, scriptLine: v.scriptLine, shotNumbers: v.shotNumbers, reason: v.reason,
+        })),
+        hint: '跨镜拆分必须在自然停顿点 (spec §4 R2) —— 一次终止, 不自动删改台词内容',
+      })
+      throw new Error(formatSpecR2Error(r2Result.violations))
+    }
+
     break
   }
 
@@ -1110,6 +1175,34 @@ export async function runStep2(opts: {
 }
 
 // ─── Step 3: persist (V4 治本: V3 zod 再校验 + DB 事务, 防 step2→step3 数据漂移) ─────────
+
+/**
+ * ★ msg-20261204-011 T2 (spec §7b): 本镜台词的【归属角色】(dialogue_owner)。
+ *
+ *   · 取台词【第一行】的说话人 → 在本镜 character_ids 里找对应角色。
+ *   · ★ 找不到就返回 null (不猜) —— 归属者标错比不标更坏 (下游会照着它配音/对轴)。
+ *   · 角色名比对走"去括号备注 + 去空白"的口径 (跟 H3 侧 normalizeH3SpeakerName 同思路)。
+ */
+function resolveSpecDialogueOwnerCharacterId(
+  dialogue: string,
+  characterIds: number[],
+  characters: Array<{ id: number; name: string }>,
+): number | null {
+  const firstLine = String(dialogue || '').split('\n').map(l => l.trim()).find(Boolean)
+  if (!firstLine) return null
+  const sp = splitSpeakerLine(firstLine)
+  if (!sp?.speaker) return null
+  const norm = (x: string) => String(x || '')
+    .replace(/[（(].*?[)）]/g, '')
+    .replace(/[\s·・]/g, '')
+    .trim()
+  const target = norm(sp.speaker)
+  const raw = String(sp.speaker || '').trim()
+  const hit = (characters || []).find(c =>
+    characterIds.includes(c.id) && (norm(c.name) === target || String(c.name || '').trim() === raw),
+  )
+  return hit ? hit.id : null
+}
 
 export async function runStep3(opts: {
   dramaId: number
@@ -1165,6 +1258,14 @@ export async function runStep3(opts: {
   //   ctx.scenes[].prompt → 场景 description (Task F① 道具时序校验的"合法来源")
   const ctx = await readStoryboardContextForPlanner(episodeId, dramaId)
 
+  // ── Sprint 18 Task A (QA msg-20261021-078): 台词角色白名单 ──
+  //   来源是【剧本原文】(ctx.script = episodes.script_content || episodes.content),
+  //   跟 autoFillSpeakerFromScript 同源 —— PM 拍板 D2: 不用 characters 表,
+  //   因为 characters 可能被改名/合并, 剧本原文才是真相。
+  //   ★ msg-20261204-011 T4: 提前到这里 —— 新口径的台词字数按【规范化之后】的文本算
+  //     (跟落库口径一致), 规范化必须在结算之前跑。
+  const speakerWhitelist = resolveSpeakerWhitelist(ctx.script)
+
   // ── Sprint 11 R1/R2/R3 (PM msg-20261016-002): 时长体系接入 V4 新链路 ──
   //   修前: validatedDetails.map 直接用 det.duration (LLM 自由给值) 落库,
   //         19 镜全是 4/5/6s 匀速短镜头 (episode 12 实测 Σ=92s vs 旧链路 episode 3 Σ=327s),
@@ -1173,17 +1274,15 @@ export async function runStep3(opts: {
   //     阶段 1 (逐镜 R1+R3): 五因子估算 → 场景首镜 +0.5s → clamp [VIDEO_MIN=4, VIDEO_MAX=15]
   //     阶段 2 (整集 R2):     Σ 收敛到自动 target, 钩子镜豁免 + 非钩子镜不低于 4s
   //   VIDEO_MAX=15 是 H3 平台硬上限 (用户 2026-10-16 拍板 D2), 严禁放宽。
-  const convergedTotalDuration = applyDurationPolicy(episodeId, validatedDetails)
-  // ★ Sprint 47 T9 (PM msg-20261115-188): 收敛之后【再校验一次】—— 落库前保证没有装不下台词的镜
-  //   (T5 已让收敛尊重 floor, 这道是兜底: 口径同一个常量)
-  const step3Violations = checkDialogueFloor(validatedDetails as any)
-  if (step3Violations.length > 0) {
-    const detail = formatDialogueFloorViolations(step3Violations)
-    logTaskWarn('StoryboardPlanner', 'step3-dialogue-floor-violation', {
-      episodeId, count: step3Violations.length, detail,
-    })
-    throw new Error(`[拆解] 收敛后仍有 ${step3Violations.length} 个镜装不下台词: ${detail}`)
-  }
+  // ★ msg-20261204-011 T4 (spec §5): 本集的【目标时长】= 预算等式里的 target。
+  //   ★ 必须在 applyDurationPolicy 之前取 —— 那套旧口径会按【自己的 Σ 口径】回写 target_duration
+  //     (过渡镜按估算时长算进 Σ / 无台词镜按 ~5.5s 算) → 与 spec §5.1 的 Σ 口径
+  //     (过渡镜不进 Σ / 无台词镜恒 4s) 不是一回事; 拿被撑大的数当预算基准会算错。
+  const specTargetSeconds = getEpisodeTargetSeconds(episodeId)
+
+  //   ★ alignTarget: false —— 旧口径的 target 回写让位给新口径 (下面 spec 结算之后自己回写)。
+  //     旧口径按自己的 Σ 算出来的 target 会把新口径的预算基准撑大 → 补齐机制会多补一堆镜。
+  const convergedTotalDuration = applyDurationPolicy(episodeId, validatedDetails, { alignTarget: false })
   // ★ msg-20261203-002: 【同一句台词被分配到多个镜】的独立检查 —— 落库前的最后一道闸。
   //   ★ 为什么 step2 之外还要再卡一道: step2 命中时【不落 step2_details】(抛错在 savePlanningData 之前)
   //     → planning_data 里还留着【上一次】的 step2_details → 用户直接点 step3 会把那份旧的重复台词产物落库。
@@ -1219,11 +1318,128 @@ export async function runStep3(opts: {
     transitionDurationFixed,
   })
 
-  // ── Sprint 18 Task A (QA msg-20261021-078): 台词角色白名单 ──
-  //   来源是【剧本原文】(ctx.script = episodes.script_content || episodes.content),
-  //   跟 autoFillSpeakerFromScript 同源 —— PM 拍板 D2: 不用 characters 表,
-  //   因为 characters 可能被改名/合并, 剧本原文才是真相。
-  const speakerWhitelist = resolveSpeakerWhitelist(ctx.script)
+  // ── ★ msg-20261204-011 T4 (spec §5 / §5.1 / §5.2 / §5.2b): 时长结算新口径 ──────────
+  //   ★ 这一段是【新的结算口径】, 取代 applyDurationPolicy 的旧结算 (五因子估算 + 旧 Σ 收敛):
+  //     · 单镜时长 = clamp(L_min, 4, 12)              (§5)
+  //     · 钩子镜独立下限 (首 4s / 末 8s / 悬念 10s)     (§5.0)
+  //     · Σ = Σ(台词镜) + 4 × count(无台词镜)          (§5.1; 过渡镜不进 Σ, §9.3)
+  //     · 超预算 → 删无台词镜 (底线 0.9×target)         (§5.2①)
+  //     · 欠预算 → 补无台词镜 (停点确定性)              (§5.2b)
+  //   ★ 台词文本用【规范化之后】的那份 (落库口径) —— 字数算错 → floor 算错 → 镜长算错。
+  const specNormalizedByDetail = new Map<any, { text: string; changed: boolean; splitLines: number[] }>()
+  for (const det of validatedDetails as any[]) {
+    try {
+      specNormalizedByDetail.set(det, normalizeDialogueForStorage(det.dialogue, speakerWhitelist))
+    } catch (err: any) {
+      specNormalizedByDetail.set(det, { text: det.dialogue || '', changed: false, splitLines: [] })
+      logTaskWarn('StoryboardPlanner', 'dialogue-normalize-failed', {
+        episodeId,
+        shotNumber: det.shot_number,
+        error: err?.message || String(err),
+        hint: 'dialogue 规范化失败, 保持原样落库 (不影响本次分镜拆解)',
+      })
+    }
+  }
+  const specShots: SpecShot[] = (validatedDetails as any[]).map((det: any, i: number) => ({
+    index: i,
+    ref: det,
+    shotNumber: det.shot_number,
+    dialogue: specNormalizedByDetail.get(det)?.text || '',
+    chars: countSpecChars(specNormalizedByDetail.get(det)?.text),
+    duration: det.duration,
+    isTransition: transitionMap.get(det.shot_number)?.isTransition === true,
+    isEmotionalTurn: SPEC_S5_INTENT_FUNCTIONS.includes((det.intent_function || '') as any),
+  }))
+
+  // 末镜是不是悬念镜 (spec §5.0: 悬念末镜下限 10s) —— 判定口径跟既有 isCliffhangerScene 同源
+  //   (scene 的 intention.function 命中 '悬念')。★ 数据源取 storyboards.scene_intention 聚合
+  //   (scenes 表没有 intention 列) —— 跟 applyDurationPolicy 的 intentionByScene 同源。
+  const specSceneIntention = new Map<number, { intention?: { function?: string } | null }>()
+  {
+    const sbs = db.select({
+      sceneId: schema.storyboards.sceneId,
+      sceneIntention: schema.storyboards.sceneIntention,
+    }).from(schema.storyboards).where(eq(schema.storyboards.episodeId, episodeId)).all()
+    for (const sb of sbs) {
+      if (sb.sceneId == null) continue
+      if (specSceneIntention.has(sb.sceneId)) continue
+      let fn: string | undefined
+      try {
+        fn = sb.sceneIntention ? (JSON.parse(sb.sceneIntention) as any)?.function : undefined
+      } catch { /* 坏 JSON → 忽略 */ }
+      if (fn) specSceneIntention.set(sb.sceneId, { intention: { function: fn } })
+    }
+  }
+  const specLastDetail = (validatedDetails as any[])[(validatedDetails as any[]).length - 1]
+  const specLastIsCliffhanger = typeof specLastDetail?.scene_id === 'number'
+    ? isCliffhangerScene(specLastDetail.scene_id, specSceneIntention)
+    : false
+
+  const specSettlement = settleSpecDurations(specShots, specTargetSeconds, {
+    lastShotIsCliffhanger: specLastIsCliffhanger,
+    // 补齐镜的内容由代码层模板生成 (spec §5.2b + 本单"零新增 LLM 调用"硬约束)
+    makeFiller: (anchorShot, ordinal) => ({
+      ref: buildSpecFillerShotDetail(anchorShot?.ref as any, { shotNumber: 900000 + ordinal }),
+    }),
+  })
+
+  // 结算结果落回 validatedDetails: 删掉的镜真删 / 补出来的镜插进去 / 时长回写 / 镜号重排
+  //   ★ 过渡镜标记【挂到镜对象上】(不按 shot_number 查) —— 下面镜号要重排 1..N,
+  //     而 transitionMap 是按【结算前】的镜号建的 → 重排后按镜号查会对错镜。
+  const specFinalDetails: any[] = []
+  for (const s2 of specSettlement.shots) {
+    const det = s2.ref as any
+    if (!det) continue
+    det.duration = s2.duration
+    const tInfo = transitionMap.get(det.shot_number)
+    det.__specIsTransition = tInfo?.isTransition === true
+    det.__specTransitionKind = tInfo?.kind ?? null
+    specFinalDetails.push(det)
+  }
+  specFinalDetails.forEach((det, i) => { det.shot_number = i + 1 })
+  validatedDetails.length = 0
+  validatedDetails.push(...(specFinalDetails as any[]))
+
+  logTaskProgress('StoryboardPlanner', 'spec-duration-settled', {
+    episodeId,
+    target: specSettlement.target,
+    bounds: [specSettlement.lowerBound, specSettlement.upperBound],
+    sum: specSettlement.sum,
+    deleted: specSettlement.deleted,
+    filled: specSettlement.filled,
+    overBudget: specSettlement.overBudget,
+    shotCount: specFinalDetails.length,
+    lastShotIsCliffhanger: specLastIsCliffhanger,
+    events: specSettlement.events,
+    hint: 'spec §5 新结算口径: 单镜 clamp(L_min,4,12) + 钩子独立下限 + Σ=Σ台词镜+4×无台词镜(过渡镜不进); 超预算删无台词镜(底线 0.9×target), 欠预算补无台词镜(停点确定性)',
+  })
+
+  // ★ Sprint 47 T9 (PM msg-20261115-188): 收敛之后【再校验一次】—— 落库前保证没有装不下台词的镜
+  //   ★ msg-20261204-011 T4: 这道闸挪到【新口径结算之后】—— 新口径把单镜时长定成 clamp(L_min,4,12),
+  //     台词装不下 (L_min > 12) 的镜只能靠 spec §4 长独白规则拆镜, 这里必须拦住 (不压词/不砍词)。
+  const step3Violations = checkDialogueFloor(validatedDetails as any)
+  if (step3Violations.length > 0) {
+    const detail = formatDialogueFloorViolations(step3Violations)
+    logTaskWarn('StoryboardPlanner', 'step3-dialogue-floor-violation', {
+      episodeId, count: step3Violations.length, detail,
+    })
+    throw new Error(`[拆解] 收敛后仍有 ${step3Violations.length} 个镜装不下台词: ${detail}`)
+  }
+
+  // ── ★ msg-20261204-011 T3 (spec §3): 画面描述禁区 —— 画面描述不许复述台词 ──
+  //   ★ 口径: 画面描述里【逐字重合】台词正文的小句整句删掉 (冲突时以台词为准, spec §3 仲裁)。
+  //   ★ 只删逐字重合的那几小句, 其余一字不动 (语义层面的复述由 prompt 侧管, 见 general.ts)。
+  for (const det of validatedDetails as any[]) {
+    const normText = specNormalizedByDetail.get(det)?.text ?? det.dialogue ?? ''
+    const sanitized = sanitizeVisualDesc(det.description, normText)
+    if (sanitized.removed.length > 0) {
+      det.description = sanitized.text
+      logTaskWarn('StoryboardPlanner', 'spec-visual-desc-sanitized', {
+        episodeId, shotNumber: det.shot_number, removed: sanitized.removed,
+        hint: '画面描述里复述了台词正文 → 按 spec §3 以台词为准, 整句删掉 (其余一字不动)',
+      })
+    }
+  }
 
   // 准备 INSERT values (含 V3 salvage 清洗 + imagePrompt 拼接), 放进 DB 事务里
   const insertPayloads = validatedDetails.map((det, idx) => {
@@ -1242,12 +1458,18 @@ export async function runStep3(opts: {
     //      appearanceBlock 靠 character_ids 找角色, 先算外貌后补 character_ids 的话,
     //      补回来的角色拿不到外貌 → Task A 角色外貌注入对它完全失效 (正好击穿本单核心目标)。
     const traitCount = cleaned.imagePromptPermanent?.character_traits?.length || 0
-    const charIdResult = resolveEffectiveCharacterIds({
-      declaredIds: det.character_ids,
-      traitCount,
-      mentionText: `${det.description || ''} ${det.action || ''} ${det.dialogue || ''}`,
-      characters: ctx.characters.map((c) => ({ id: c.id, name: c.name })),
-    })
+    //   ★ msg-20261204-011 T5 / AC11: 过渡镜【画面里没有人】(两种 kind 都是, spec §9.2)
+    //     → 过渡镜不走"反查补齐"(LLM 在 action 里写个角色名就会被补回 character_ids,
+    //       画面里就凭空多出一个人)。过渡镜的 character_ids 一律空。
+    const isSpecTransition = (det as any).__specIsTransition === true
+    const charIdResult = isSpecTransition
+      ? { effectiveIds: [] as number[], recovered: [] as number[], needsReview: false, mentionedAnyName: false }
+      : resolveEffectiveCharacterIds({
+        declaredIds: det.character_ids,
+        traitCount,
+        mentionText: `${det.description || ''} ${det.action || ''} ${det.dialogue || ''}`,
+        characters: ctx.characters.map((c) => ({ id: c.id, name: c.name })),
+      })
     const characterIds = charIdResult.effectiveIds
     if (charIdResult.recovered.length > 0) {
       logTaskWarn('StoryboardPlanner', 'character-ids-recovered', {
@@ -1311,26 +1533,26 @@ export async function runStep3(opts: {
     //   (Sprint 14 传 ref_audio + Sprint 15 对白时间轴都因此打折)。
     //   这里按白名单把多角色行拆成"每行一段"再落库, 下游任何消费者都不用再猜角色边界。
     //   ⚠️ 规范化失败【绝不能】导致整个分镜拆解失败 —— 兜底保持原样落库 + warn。
-    let dialogueText = det.dialogue || ''
-    let dialogueNormalized: { before: string; after: string; splitLines: number } | null = null
-    try {
-      const norm = normalizeDialogueForStorage(det.dialogue, speakerWhitelist)
-      if (norm.changed) {
-        dialogueText = norm.text
-        dialogueNormalized = {
+    //   ★ msg-20261204-011 T4: 规范化在【结算之前】已经跑过一遍 (字数口径要跟落库口径一致)
+    //     —— 这里直接取预计算结果, 不重复规范化 (省一次调用, 也保证两处口径同源)。
+    const specNorm = specNormalizedByDetail.get(det)
+    const dialogueText = specNorm?.text ?? det.dialogue ?? ''
+    const dialogueNormalized: { before: string; after: string; splitLines: number } | null
+      = (specNorm && specNorm.changed)
+        ? {
           before: (det.dialogue || '').slice(0, 60),
-          after: norm.text.slice(0, 120),
-          splitLines: norm.splitLines.length,
+          after: specNorm.text.slice(0, 120),
+          splitLines: specNorm.splitLines.length,
         }
-      }
-    } catch (err: any) {
-      logTaskWarn('StoryboardPlanner', 'dialogue-normalize-failed', {
-        episodeId,
-        shotNumber: det.shot_number,
-        error: err?.message || String(err),
-        hint: 'dialogue 规范化失败, 保持原样落库 (不影响本次分镜拆解)',
-      })
-    }
+        : null
+
+    // ── ★ msg-20261204-011 T2 (spec §7b): 台词归属者 (dialogue_owner) ──
+    //   ★ 多角色镜 = 多条关联 → "台词归属"不能靠"关联表首条"(不可靠) → 用这一列显式标记。
+    //   ★ 归属规则: 本镜台词【第一行说话人】(spec §7b 用单数"那条" → 一镜一个归属者)。
+    //   ★ 找不到对应角色就【不标】(标错比不标更坏)。
+    const dialogueOwnerCharacterId = resolveSpecDialogueOwnerCharacterId(
+      dialogueText, characterIds, ctx.characters,
+    )
 
     // ── Sprint 19: prompt 组装交给模板 (general 模板 = 重构前的逐字搬家) ──
     //   通用层 (character_ids 恢复 / dialogue 规范化 / 道具时序校验) 在上面算完, 这里只传数据。
@@ -1351,8 +1573,8 @@ export async function runStep3(opts: {
         })),
       cleanedPermanent: cleaned,
       // ★ Sprint 33 T5: 过渡镜标记 → assemble 据此决定要不要剔掉 permanent 里的角色外貌
-      isTransition: transitionMap.get(det.shot_number)?.isTransition || false,
-      transitionKind: transitionMap.get(det.shot_number)?.kind || null,
+      isTransition: (det as any).__specIsTransition === true,
+      transitionKind: (det as any).__specTransitionKind ?? null,
       // ★ Sprint 33 追加单5: 本镜【实际生效】的 character_ids (含反查补齐) →
       //   为空 = 纯环境空镜 → assemble 剔掉 permanent 里的角色外貌 (画面里本来没人)
       characterIds: characterIds,
@@ -1426,12 +1648,13 @@ export async function runStep3(opts: {
         duration: det.duration || 10,
         // ★ Sprint 33 T3: 过渡镜标记 (从 step1_plan 按 shot_number 反查回填; 老数据/无标记 → 0 / NULL)
         // ★ Sprint 33 追加单4: schema 改成 boolean mode 后这里要写 true/false (Drizzle 写库时自动转 1/0)
-        isTransition: transitionMap.get(det.shot_number)?.isTransition === true,
-        transitionKind: transitionMap.get(det.shot_number)?.kind ?? null,
+        isTransition: (det as any).__specIsTransition === true,
+        transitionKind: (det as any).__specTransitionKind ?? null,
         createdAt: now(),
         updatedAt: now(),
       },
       characterIds,
+      dialogueOwnerCharacterId,
       dialogueNormalized,
     }
   })
@@ -1463,7 +1686,13 @@ export async function runStep3(opts: {
         const storyboardId = Number(res.lastInsertRowid)
         createdStoryboardIds.push(storyboardId)
         for (const charId of payload.characterIds) {
-          tx.insert(schema.storyboardCharacters).values({ storyboardId, characterId: charId }).run()
+          tx.insert(schema.storyboardCharacters).values({
+            storyboardId,
+            characterId: charId,
+            // ★ msg-20261204-011 T2 (spec §7b): 台词归属者标记 (一镜最多一个 = true)
+            //   存量行没有这一列 (NULL) → 语义不变, 可回滚 (只增不改)。
+            dialogueOwner: charId === payload.dialogueOwnerCharacterId,
+          }).run()
         }
         if (payload.dialogueNormalized) {
           logTaskProgress('StoryboardPlanner', 'dialogue-normalized', {
@@ -1488,6 +1717,26 @@ export async function runStep3(opts: {
     })
     throw err
   }
+
+  // ── ★ msg-20261204-011 T4 (spec §5.1): 目标时长对齐到【新口径】的实际总长 ──
+  //   ★ 只涨不跌 (沿用 alignEpisodeTargetDuration 的既有语义): 台词装不下时整集变长是对的
+  //     (PM D2: target 允许跟着台词涨) —— 不压词、不砍词。
+  //   ★ 涨到 spec Σ 之后, 预算等式变成 [0.9×Σ, Σ] —— Σ 正好落在上界 (A10 仍然成立)。
+  const specFloors = (validatedDetails as any[]).map((d: any) => computeSpecDialogueFloor(
+    countSpecChars(specNormalizedByDetail.get(d)?.text ?? d.dialogue),
+  ))
+  const specAligned = alignEpisodeTargetDuration(
+    episodeId, specSettlement.sum, specTargetSeconds, specFloors,
+  )
+  logTaskProgress('StoryboardPlanner', 'spec-target-aligned', {
+    episodeId,
+    sum: specSettlement.sum,
+    targetBefore: specTargetSeconds,
+    targetAfter: specAligned.newTarget,
+    overBy: specAligned.overBy,
+    bounds: [specSettlement.lowerBound, specSettlement.upperBound],
+    hint: 'spec §5.1: Σ ∈ [target×0.9, target×1.0]; 超了就只涨目标 (不压台词) —— 涨完 Σ = 新 target, 仍在区间上界',
+  })
 
   logTaskProgress('StoryboardPlanner', 'step3-cleared', { episodeId, clearedCount })
   await savePlanningData(episodeId, {

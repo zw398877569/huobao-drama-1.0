@@ -29,7 +29,14 @@ import { inferEmotion, inferSpeed, characterSpeedText, isPlatformEmotion, emotio
 import { parseDialogueSegments, type DialogueSegment } from '../utils/dialogue-parser.js'
 // ★ Sprint 51 T2 (PM msg-20261117-204): 配音【音高体检】(生成后实测基频 → 异常则降参重试)
 import { measurePitchHealth } from './audio-features.js'
-import { getEpisodeSpeakerWhitelist } from '../utils/speaker-whitelist.js'
+import { getEpisodeSpeakerWhitelist, getEpisodeScriptText } from '../utils/speaker-whitelist.js'
+// ★ msg-20261204-011 T2 (spec §7b): dialogue_id (剧本行 id) —— 与拆解侧同一把尺子
+import {
+  buildScriptDialogueIndexFromScriptLines,
+  type ScriptDialogueLine,
+} from './storyboard-split-spec.js'
+import { parseRealScriptDialogue } from './dialogue-provenance.js'
+import { stripPunct, stripSpace } from './dialogue-preservation.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 
 const NARRATOR_VOICE_FALLBACK = process.env.NARRATOR_VOICE  // 2026-10-12 sprint 43 FIX-5: env 可空, fallback 走 aiVoices 查表
@@ -169,6 +176,12 @@ export interface TTSSegmentMeta {
   text: string
   voice: string
   isNarrator: boolean
+  /**
+   * ★ msg-20261204-011 T2 (spec §7b): 这一段配音对应的【剧本行 id】(dialogue_id)。
+   *   dialogue_id 在剧本入库时按行生成 → 跨阶段可比 (剧本 vs 分镜 vs 配音)。
+   *   ★ 存量段没有这个字段 (undefined) —— 只增不改, 老数据照常读。
+   */
+  dialogueId?: string
   segmentPath: string  // 相对路径,例如 static/audio/seg_xxx.mp3
   durationMs?: number
   // ★ Sprint 51 T2 (PM msg-20261117-204): 音高体检结果 + 最终采用的参数
@@ -506,6 +519,37 @@ export function ffmpegConcat(segmentPaths: string[], outputPath: string): void {
 /**
  * 主入口:解析 dialogue → 按 speaker 分组合成 → 拼接
  */
+/**
+ * ★ msg-20261204-011 T2 (spec §7b): 本集剧本的 dialogue_id 索引 (剧本层按行生成)。
+ *   ★ 与拆解侧同一把尺子: 两边都调 buildScriptDialogueIndexFromScriptLines(剧本行) → id 完全一致。
+ */
+function getEpisodeDialogueIdIndex(episodeId: number): ScriptDialogueLine[] {
+  try {
+    const script = getEpisodeScriptText(episodeId)
+    if (!script) return []
+    const names = [...getEpisodeSpeakerWhitelist(episodeId)]
+    return buildScriptDialogueIndexFromScriptLines(parseRealScriptDialogue(script, names))
+  } catch {
+    return []
+  }
+}
+
+/** 这一段配音对应剧本里的哪一行 (先按【角色+正文】精确匹配, 再按正文包含匹配) */
+function resolveDialogueIdForSegment(
+  speaker: string,
+  text: string,
+  index: ScriptDialogueLine[],
+): string | undefined {
+  if (!index.length) return undefined
+  const bare = stripPunct(stripSpace(text))
+  if (!bare) return undefined
+  const exact = index.find(l => l.speaker === speaker && stripPunct(stripSpace(l.text)) === bare)
+  if (exact) return exact.dialogueId
+  const byText = index.find(l => stripPunct(stripSpace(l.text)) === bare)
+  if (byText) return byText.dialogueId
+  const frag = index.find(l => l.speaker === speaker && stripPunct(stripSpace(l.text)).includes(bare))
+  return frag?.dialogueId
+}
 export async function generateTTSForDialogue(
   storyboardId: number,
   episodeId: number,
@@ -518,6 +562,9 @@ export async function generateTTSForDialogue(
   //   白名单从 episodes.script_content 解析 (跟 autoFillSpeakerFromScript 同源), 历史脏数据也能拆对。
   const speakerWhitelist = getEpisodeSpeakerWhitelist(episodeId)
   const parsed = parseDialogueSegments(dialogue, speakerWhitelist)
+  // ★ msg-20261204-011 T2 (spec §7b): 剧本行的 dialogue_id 索引 —— 给每段配音挂上【剧本出处】。
+  //   id 在剧本侧就稳定 (同一份剧本 → 同一批 id) → 落进 tts_segments 后可与剧本逐行比对。
+  const dialogueIdIndex = getEpisodeDialogueIdIndex(episodeId)
   if (parsed.ignorable) {
     return { audioPath: '', segments: [], ignored: true, reason: parsed.reason }
   }
@@ -740,6 +787,8 @@ export async function generateTTSForDialogue(
       speaker: m.speaker,
       voice,
       isNarrator: m.isNarrator,
+      // ★ msg-20261204-011 T2: 这段台词在剧本里是第几行 (dialogue_id)
+      dialogueId: resolveDialogueIdForSegment(m.speaker, m.text, dialogueIdIndex),
       segmentPath: segPath,
       f0Hz: health.f0Hz || undefined,
       pitchAnomaly: pitchAnomaly || undefined,

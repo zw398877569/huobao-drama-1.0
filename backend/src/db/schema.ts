@@ -249,6 +249,10 @@ export const storyboards = sqliteTable('storyboards', {
 export const storyboardCharacters = sqliteTable('storyboard_characters', {
   storyboardId: integer('storyboard_id').notNull(),
   characterId: integer('character_id').notNull(),
+  // ★ msg-20261204-011 T2 (spec §7b): 【台词归属者】标记
+  //   多角色镜 = 多条关联 → 台词归属不能靠"关联表首条"(不可靠) → 用这一列显式标记。
+  //   ★ 只增不改: 存量行一律 NULL (= 该镜没有台词归属者 / 未标记), 语义不变, 可回滚。
+  dialogueOwner: integer('dialogue_owner', { mode: 'boolean' }),
 }, (table) => ({
   pk: primaryKey({ columns: [table.storyboardId, table.characterId] }),
 }))

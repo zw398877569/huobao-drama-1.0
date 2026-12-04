@@ -179,6 +179,19 @@ export function applyDurationPolicy(
     intent_function?: string
     duration?: number
   }>,
+  opts?: {
+    /**
+     * ★ msg-20261204-011 T4 (spec §5): 是否允许本函数回写 episodes.target_duration。
+     *
+     *   默认 true → 旧调用方行为一个字都不变。
+     *   新口径 (spec §5) 传 false —— 因为本函数回写用的 Σ 口径跟 spec §5.1 不是一回事:
+     *   本函数按【自己的口径】算 Σ (过渡镜按估算时长算进 Σ / 无台词镜按五因子估算值 ~5.5s 算),
+     *   spec §5.1 的 Σ 是【台词镜实长 + 4×无台词镜, 过渡镜不进】。
+     *   拿旧口径撑大的 target 当新口径的预算基准 → 补齐机制会多补一堆副镜 (且 A10 对不上)。
+     *   ⇒ 新口径自己回写 (见 storyboard-planner-service 的 spec-target-aligned)。
+     */
+    alignTarget?: boolean
+  },
 ): number {
   if (shots.length === 0) return 0
 
@@ -373,7 +386,9 @@ export function applyDurationPolicy(
   // ★ Sprint 47 T5 (PM msg-20261115-188): 目标时长【对齐实际】
   //   PM D2: 台词 floor 之和超过目标时长时, 允许整集变长 (target 跟着台词涨), 而不是压台词
   //   回写后: 用户看到的是真实值; 下次重跑用同一个目标 (一致)
-  alignEpisodeTargetDuration(episodeId, convergedTotal, episodeTargetSeconds, dialogueFloors)
+  if (opts?.alignTarget !== false) {
+    alignEpisodeTargetDuration(episodeId, convergedTotal, episodeTargetSeconds, dialogueFloors)
+  }
 
   return convergedTotal
 }
