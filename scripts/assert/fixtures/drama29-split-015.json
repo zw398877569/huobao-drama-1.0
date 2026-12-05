@@ -1,0 +1,2886 @@
+{
+ "_comment": "★ msg-20261205-016 离线断言 fixture —— 015 实跑落库的 drama 29 (集 32/33/34) 生产数据快照 (只读导出, 一次性)。用于机械判定: ① 过渡镜 permanent 剔人物项 ② 镜级道具关联规则。",
+ "dramaId": 29,
+ "episodes": {
+  "1": 32,
+  "2": 33,
+  "3": 34
+ },
+ "characters": [
+  {
+   "id": 78,
+   "name": "客服",
+   "appearancePermanent": "gender: 女性 | age: 约28-32岁，面部无明显皱纹，鬓角干净 | face: 窄鹅蛋脸，颧骨平缓，下颌线柔和 | face: 眉毛细且平，眼尾略下垂，目光习惯落在屏幕下缘 | face: 唇线平直，唇色偏淡，说话时几乎不扬唇 | hair: 黑色中长发在脑后扎成低马尾，耳侧留两缕碎发 | body: 中等身高偏瘦，肩背略前倾，久坐形成的含胸 | body: 双手指节偏细，指尖微干，惯用右手操作鼠标 | body: 右手食指常压在转接键或选项上，指腹压出白印 | outfit: 深灰蓝立领短袖制服，左胸工牌位只写 007 / 深灰蓝立领制服上衣，袖口挽起两折 | 黑色工牌挂绳，坠一枚木纹边框工牌 | 白色窄头梁耳麦，右耳罩带磨白划痕 | 深色直筒长裤，裤线笔挺 | 黑色软底工作鞋"
+  },
+  {
+   "id": 79,
+   "name": "来电人",
+   "appearancePermanent": "gender: 男声，中低音，略带沙哑 | age: 听感为中年男性，语速平稳不急 | face: 纯画外音，不出镜，无面部造型 | hair: 纯画外音，无实体发型 | body: 纯画外音，仅以呼吸和停顿表现状态 | outfit: 纯画外音，无实体着装"
+  },
+  {
+   "id": 80,
+   "name": "叫号",
+   "appearancePermanent": "gender: 播报音，性别不刻意区分，音色平直 | age: 无年龄特征，机械合成式人声 | face: 纯画外音，不出镜，无面部造型 | hair: 纯画外音，无实体发型 | body: 纯画外音，无实体身形 | outfit: 纯画外音，无实体着装"
+  },
+  {
+   "id": 81,
+   "name": "广播",
+   "appearancePermanent": "gender: 播报音，中低音，硬朗无起伏 | age: 无年龄特征，公事化人声 | face: 纯画外音，不出镜，无面部造型 | hair: 纯画外音，无实体发型 | body: 纯画外音，无实体身形 | outfit: 纯画外音，无实体着装"
+  }
+ ],
+ "props": [
+  {
+   "id": 67,
+   "name": "007工牌"
+  },
+  {
+   "id": 68,
+   "name": "客服耳麦"
+  },
+  {
+   "id": 69,
+   "name": "话务屏"
+  },
+  {
+   "id": 70,
+   "name": "队列屏"
+  },
+  {
+   "id": 71,
+   "name": "排班屏"
+  },
+  {
+   "id": 72,
+   "name": "折角手册"
+  },
+  {
+   "id": 73,
+   "name": "方章"
+  },
+  {
+   "id": 74,
+   "name": "转接键与升级键"
+  },
+  {
+   "id": 75,
+   "name": "工单列表屏"
+  },
+  {
+   "id": 76,
+   "name": "质检屏"
+  },
+  {
+   "id": 77,
+   "name": "A007工单小票"
+  },
+  {
+   "id": 78,
+   "name": "转接计数区"
+  },
+  {
+   "id": 79,
+   "name": "黄色便利贴"
+  },
+  {
+   "id": 80,
+   "name": "A008倒计时格"
+  },
+  {
+   "id": 81,
+   "name": "录音波形"
+  },
+  {
+   "id": 82,
+   "name": "质检大屏"
+  },
+  {
+   "id": 83,
+   "name": "质检评分表"
+  },
+  {
+   "id": 84,
+   "name": "绩效表"
+  },
+  {
+   "id": 85,
+   "name": "转正名额告示"
+  },
+  {
+   "id": 86,
+   "name": "纸质回访单"
+  },
+  {
+   "id": 87,
+   "name": "合着的手册"
+  },
+  {
+   "id": 88,
+   "name": "考核题"
+  },
+  {
+   "id": 89,
+   "name": "新工牌0108"
+  }
+ ],
+ "episodeProps": {
+  "1": [
+   67,
+   68,
+   69,
+   70,
+   71,
+   72,
+   73,
+   74,
+   75,
+   76,
+   77
+  ],
+  "2": [
+   78,
+   79,
+   80,
+   70,
+   71,
+   67,
+   69,
+   74
+  ],
+  "3": [
+   81,
+   82,
+   83,
+   84,
+   85,
+   86,
+   87,
+   88,
+   89,
+   67,
+   68,
+   69,
+   70,
+   71,
+   75,
+   80,
+   79,
+   74,
+   73
+  ]
+ },
+ "shots": [
+  {
+   "episode": 1,
+   "shot": 1,
+   "isTransition": false,
+   "description": "夜班客服台内，磨损发白的耳麦与刚弹出的第7通来电条处于画面焦点。计时器由零开始跳动，一只属于客服的右手从画外伸入，按下应答键。来电人仅以画外男声出现。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷色顶光与暖色台灯交织的夜班办公区",
+     "青灰、深胡桃木与低饱和琥珀色调，复古事务 bureaucratic 质感"
+    ],
+    "shot_type_ref": "全景",
+    "angle": "平视",
+    "movement": "推"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 2,
+   "isTransition": false,
+   "description": "斜上方视角锁定客服台上的队列屏，三列工单信息整齐铺满画面，中间一列末格的等待数字持续跳动，最下方标记着当前队列序号。屏外没有人物、手部或倒影。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光映照旧木桌面"
+     },
+     {
+      "category": "body",
+      "value": "青灰与深棕为主的夜班办公质感"
+     }
+    ],
+    "scene_aesthetic": [
+     "复古 bureaucratic 队列管理界面"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 3,
+   "isTransition": true,
+   "description": "过渡空镜：斜上方俯视空置的话务屏、队列屏边缘与深色木质台面，冷蓝屏光与暖色台灯形成交汇；本镜无人物，尚未有人入画。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "无人值守的夜班客服工位"
+     },
+     {
+      "category": "body",
+      "value": "冷蓝屏光与局部暖黄台灯"
+     }
+    ],
+    "scene_aesthetic": [
+     "深胡桃木、青灰与复古办公陈设"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 4,
+   "isTransition": false,
+   "description": "俯视磨损的深色木质台面，客服的右手摘下胸前工牌并将卡面朝上放在桌面，黑色挂绳蜷成一圈；话务屏一角自动填入工号。客服对画外来电人报出工号。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷色夜班顶光与暖色台灯交叠",
+     "深木、青灰和低饱和琥珀色调",
+     "复古 bureaucratic 客服台质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 5,
+   "isTransition": false,
+   "description": "特写台面上的排班小屏，客服左手将屏幕翻正。排班表按工号排列，007所在格显露姓名。她的手停在该格旁，长时间没有移开。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与局部暖黄台灯",
+     "深胡桃木桌面和青灰办公环境",
+     "复古调度表与浅景深企业黑色电影质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 6,
+   "isTransition": false,
+   "description": "近景以话务屏为主体，客服侧脸仅占据画面左缘。她凝视着已经展开却未选择任何选项的下拉框，身体没有明显动作。画外来电人继续发声。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光勾勒侧脸",
+     "青灰、深棕与克制的琥珀辅色",
+     "复古企业黑色电影与浅景深"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 7,
+   "isTransition": false,
+   "description": "特写悬停在鼠标上的右手，话务屏右上区域保留着未选择的下拉框，右下角时限栏只显示一根短横，没有数字走动。鼠标始终没有被按下。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，指节偏细，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕反光与暖色桌面边光",
+     "深棕、青灰的克制夜班色调",
+     "浅景深与复古办公器物细节"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 8,
+   "isTransition": false,
+   "description": "话务屏整屏显示七行待补材料清单，只有第七行被红圈圈出。客服左手垂在画面下缘，指尖贴着清单边缘，却没有碰触红圈。客服面对来电人说明清单情况。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝办公屏光与唯一红色标记",
+     "深木、青灰与低饱和琥珀基调",
+     "复古 bureaucratic 清单界面和现实主义光影"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 9,
+   "isTransition": false,
+   "description": "特写键盘边的薄册子，折起的一角露出空白位置。客服的左手压住那页，始终没有将折角翻开。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "暖台灯照亮旧纸张与深木桌面",
+     "青灰夜班环境和冷蓝屏幕余光",
+     "复古制度手册与浅景深办公质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 10,
+   "isTransition": false,
+   "description": "队列屏整屏亮着，三列信息保持不变，第7通的等待时长仍在跳动。机械叫号声从画外响起，屏幕前没有人物或手部。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝队列屏占据主体"
+     },
+     {
+      "category": "body",
+      "value": "青灰夜班办公室与深木边缘"
+     }
+    ],
+    "scene_aesthetic": [
+     "复古机械行政系统和理性网格构图"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 11,
+   "isTransition": false,
+   "description": "特写话务屏右侧的三列工单列表，顶部留着一格空白的待受理位。客服右手捏住鼠标，悬停在这格上方，没有点击。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与深色木面",
+     "青灰、深棕、低饱和琥珀的夜班配色",
+     "浅景深复古工单界面"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 12,
+   "isTransition": false,
+   "description": "特写键盘角落并排的三颗键，客服右手食指停在中间的转接键上，没有按下；最右侧升级键灰暗无光，右上角提示框空空如也。客服向来电人说明适用条款。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，右手食指常压在转接键上"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏光与暖色键盘边光",
+     "深棕、青灰和低饱和琥珀色",
+     "复古办公键盘与克制的制度感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 13,
+   "isTransition": false,
+   "description": "话务屏右上角的提示框仍然空白。客服左手从画面下缘伸入，按下提交后立刻收回。全镜仅完成这一次动作，提示框没有出现文字。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与局部暖色反光",
+     "青灰与深胡桃木夜间配色",
+     "空提示框和简洁动作构成悬疑",
+     "复古企业黑色电影质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 14,
+   "isTransition": false,
+   "description": "同一提示框内出现一行文字，下方功能键中的升级键依旧灰着。客服右手搭在屏幕下沿，停在够不到实体按键的位置。画外来电人发问。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与灰暗功能键",
+     "青灰、深棕与少量暖琥珀色",
+     "复古事务界面和疏离悬疑氛围"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 15,
+   "isTransition": false,
+   "description": "近景正拍客服，摊开的手册占据画面右侧，之前折角的一页已经翻到第七条。她左手压着书页，右手停在键盘上，表情平静得没有一丝心虚。客服向来电人说明处理方式。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂，唇线平直且唇色偏淡"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝顶侧光与暖色台灯补光",
+     "青灰、深棕、低饱和琥珀配色",
+     "复古制度手册与克制的企业黑色电影风格"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 16,
+   "isTransition": false,
+   "description": "特写客服右手捏住的方章，章面朝下悬在小票上方，下缘与纸面尚隔一指宽。她迟迟没有落下印章。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面面无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，惯用右手操作桌面器物"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "暖色台灯照亮印章和小票",
+     "冷蓝屏光掠过深色木台面",
+     "青灰、深棕与复古事务办公质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 17,
+   "isTransition": false,
+   "description": "话务屏显示工单头，左侧工单号为A007，右侧签收栏里的名字并非客服本人。她的右手仍捏住方章，章已压在小票上，章面不可见。画外来电人留下简短警告。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，惯用右手操作桌面器物"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝话务屏光与暖色小票反光",
+     "青灰、深棕和低饱和琥珀色",
+     "复古工单表格与不安的行政 noir 质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 18,
+   "isTransition": false,
+   "description": "特写仍处于接通状态的第7通来电条，下方计时数字持续跳动。客服左手搭在耳麦边缘，指尖微微收紧，却没有取下耳麦。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与磨损耳麦",
+     "青灰、深棕和低饱和琥珀色",
+     "复古话务设备与浅景深悬疑氛围"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 19,
+   "isTransition": false,
+   "description": "近景正拍刚刚转回话务屏的客服，她身后斜上方是排班屏，007所在格异常空缺，必须保留空白。客服面对来电人承认自己的行为。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂，唇线平直且唇色偏淡"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕侧光与暖色桌面补光",
+     "青灰、深棕、低饱和琥珀色调",
+     "复古企业黑色电影和压抑情绪质感"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 20,
+   "isTransition": false,
+   "description": "排班屏整屏与此前保持同一机位，表格内其余工号均有姓名，只有007一格空着。屏幕前没有人物或手部。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝排班屏与深色工位边缘"
+     },
+     {
+      "category": "body",
+      "value": "青灰夜班办公室及复古表格质感"
+     }
+    ],
+    "scene_aesthetic": [
+     "空缺信息带来的冷峻企业黑色电影氛围"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 21,
+   "isTransition": true,
+   "description": "过渡空镜：固定观看未显示内容的质检屏边缘及空置台面，冷蓝屏光和暖色台灯照亮磨损木纹；本镜无人物，尚未有人入画。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "无人值守的质检工位"
+     },
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暖黄台灯"
+     }
+    ],
+    "scene_aesthetic": [
+     "深木、青灰及复古事务办公氛围"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 22,
+   "isTransition": false,
+   "description": "质检屏显示三行记录：工号、处理结果和分值，分值为-2。屏幕前没有人，也没有手。画外广播以公事化声线进行通报。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝质检屏光与深色工位背景"
+     },
+     {
+      "category": "body",
+      "value": "青灰、深棕和低饱和琥珀色调"
+     }
+    ],
+    "scene_aesthetic": [
+     "复古行政记录与企业黑色电影质感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 23,
+   "isTransition": false,
+   "description": "工单列表整屏与此前保持同一机位，A007落入中间的超时工单一列，与其他逾期工单并排。画面中没有人，也没有手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝工单屏光与空置夜班工位"
+     },
+     {
+      "category": "body",
+      "value": "青灰、深棕、低饱和琥珀色"
+     }
+    ],
+    "scene_aesthetic": [
+     "复古三栏列表和冷峻行政 noir 质感"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 24,
+   "isTransition": true,
+   "description": "过渡空镜：平视观察空置的话务屏下沿、磨损台面与已摆放的耳麦，冷蓝屏光和暖色台灯保持稳定；本镜无人物，尚未有人入画。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "无人值守的夜班工位"
+     },
+     {
+      "category": "body",
+      "value": "冷蓝屏光、暖色台灯和深胡桃木"
+     }
+    ],
+    "scene_aesthetic": [
+     "复古企业黑色电影与空旷悬疑感"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 1,
+   "shot": 25,
+   "isTransition": false,
+   "description": "近景正拍客服，身后队列屏的第8通来电已经亮起，但来电号码栏保持空白。客服摘下耳麦，轻轻放在台面上，随后面对下一通轻声回应。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂，唇线平直且唇色偏淡"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成脑后低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝队列屏光与暖色台灯余光",
+     "青灰、深胡桃木和低饱和琥珀色",
+     "复古企业黑色电影与克制余韵"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 1,
+   "isTransition": false,
+   "description": "夜班客服台的全景起幅，镜头缓慢推近话务屏与应答键。顶部来电条弹出，号码栏保持空白，计时器开始走动。客服右手压住应答键，指腹压出白印；男性来电人的声音从画外响起。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，黑色工牌挂绳"
+     },
+     {
+      "category": "face",
+      "value": "纯画外音，无实体面部造型"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与局部暖黄台灯并置",
+     "写实电影化职场惊悚，复古 bureaucratic 质感"
+    ],
+    "shot_type_ref": "全景",
+    "angle": "平视",
+    "movement": "推"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 2,
+   "isTransition": false,
+   "description": "斜上方拍摄整块三列队列屏，三列同时亮起，中间列显示等待时长，最底行停在当前来电位置。画面无人无手，冷光映亮周围空置工位。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光映照空置工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚与复古 bureaucratic 质感"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 3,
+   "isTransition": true,
+   "description": "人物入场前的过渡空镜，只保留空置话务工位、冷蓝屏幕光与暖黄台灯形成的空间层次。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暖黄台灯"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 4,
+   "isTransition": false,
+   "description": "话务屏占据主体，客服侧脸仅在画面左缘出现。她注视亮起的转接键与旁边留白栏，嘴唇平静地开合，平稳回应来电人。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，细平眉，眼尾略下垂，唇线平直，唇色偏淡"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕侧光与暖黄台灯",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "近景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 5,
+   "isTransition": false,
+   "description": "特写客服右手搭在鼠标上，转接键持续发亮，键旁留白小格出现微弱变化。镜头不露脸，以手部停顿与屏幕细节强化异常感。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，袖口挽起两折，黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与暗色木纹台面",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 6,
+   "isTransition": false,
+   "description": "特写转接计数区与客服右手，计数区出现第一次计数状态。食指压住仍亮着的转接键，客服以画外音冷静报数。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，双手指节偏细，指尖微干，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕高光",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 7,
+   "isTransition": false,
+   "description": "特写顶部来电条与计时器，当前来电条仍在，计时数值跳到二十六秒。客服右手从转接键挪开，落在台面边缘，指尖沾着一点灰。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与暖黄台灯边缘光",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 8,
+   "isTransition": false,
+   "description": "同一计数区特写，计数状态变为第二次，分母保持不变。客服食指重新压回转接键，键仍亮着但亮度降低，客服以画外音冷静报数。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，双手指节偏细，指尖微干，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "暗弱冷蓝屏幕光",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 9,
+   "isTransition": false,
+   "description": "中景拍摄队列屏整体，三列结构没有改变，队伍向前挪动一行，上方空位由下方行补上，当前条目仍压在最底端。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光映照空置工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 10,
+   "isTransition": true,
+   "description": "人物入场前的过渡空镜，画面只保留深色话务台、发光计数区、鼠标与冷暖交织的光线。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暖黄台灯"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 11,
+   "isTransition": false,
+   "description": "特写灰键与计数区，计数达到第三次状态，转接键完全失去高光并变灰，右上角弹出空提示框。客服食指仍停在灰键上，平静说出异常结果。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折，黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与灰暗键帽",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 12,
+   "isTransition": false,
+   "description": "特写排班屏与客服左手。她将台面上的小屏拨正，屏中仍是昨晚的排班表，每行对应一个工号，其中一处工号格为空。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与复古办公质感",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 13,
+   "isTransition": false,
+   "description": "特写计数区与客服右手腕，计数状态继续变化，分子越过分母。客服手腕停在灰键上方一寸，没有落下，画外音压低声音提出质疑。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与深色木纹台面",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 14,
+   "isTransition": false,
+   "description": "中景拍摄工单列表全屏，三列结构清晰可辨。当前工单落入最右侧升级列，与其他上报工单并列，画面无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暗色工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 15,
+   "isTransition": true,
+   "description": "人物入场前的过渡空镜，只呈现话务屏与深色台面上的黄色便利贴、笔和冷暖光线。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光、暖黄便利贴与暗色木纹台面"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 16,
+   "isTransition": false,
+   "description": "特写话务屏剩余时限栏，数值跳成十分钟，旁边计时器持续走动。广播以毫无起伏的公事化声音播报，画面无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "无年龄特征，公事化人声"
+     },
+     {
+      "category": "face",
+      "value": "纯画外音，无实体面部造型"
+     },
+     {
+      "category": "body",
+      "value": "纯画外音，无实体身形"
+     },
+     {
+      "category": "outfit",
+      "value": "纯画外音，无实体着装"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光",
+     "写实电影化职场惊悚与公事化压迫感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 17,
+   "isTransition": false,
+   "description": "中景再次拍摄同一块工单列表，三列均已塞满工单，中间超时列最上方是此前工单。镜头缓慢贴近该行，画面无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暗色工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "推"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 18,
+   "isTransition": true,
+   "description": "人物入场前的过渡空镜，画面只保留黄色便利贴、钢笔与冷蓝屏幕光。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与黄色便利贴"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 19,
+   "isTransition": false,
+   "description": "特写台面角落的黄色便利贴。客服右手捏着笔停在便利贴上方，笔尖迟迟没有落下，画面不露脸。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干，惯用右手操作鼠标"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与暖黄便利贴",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 20,
+   "isTransition": false,
+   "description": "特写话务屏回呼栏与回呼时刻，等待回呼的工单中刚增加当前条目，旁边约定时刻显示十四点三十分。客服手腕停在画面下缘并冷静宣布处理结果。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与暗色办公台",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 21,
+   "isTransition": false,
+   "description": "特写独立的倒计时格，数值显示九分四十一秒并继续向下跳动。客服右手按亮旁边的标签，完成后仍停留在标签上。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与标签冷光",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 22,
+   "isTransition": false,
+   "description": "特写黄色便利贴，原本空白的纸上多了一行压得很轻的手写字，客服左手按住翘起的一角。画外来电人低声说出警告。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     },
+     {
+      "category": "face",
+      "value": "纯画外音，无实体面部造型"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与黄色便利贴",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "俯视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 23,
+   "isTransition": false,
+   "description": "特写话务屏右下角未闭环工单栏，当前工单位于底部并显示计入交接人的状态。客服右手按在屏幕下沿没有动作，广播以公事化声音播报。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折"
+     },
+     {
+      "category": "face",
+      "value": "纯画外音，无实体面部造型"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与深色办公台",
+     "写实电影化职场惊悚与公事化压迫感"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 24,
+   "isTransition": false,
+   "description": "特写客服右手，她摘下胸前工牌并放到台面，复现先前摘工牌的同一动作与同一只手。卡面朝上，姓名位置仍为空白。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，细平眉，眼尾略下垂"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服，袖口挽起两折，黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝屏幕光与暖黄台灯",
+     "写实电影化职场惊悚"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 25,
+   "isTransition": false,
+   "description": "中景拍摄整块队列屏，三列队列保持不变，最下方出现下一通来电的位置，但整行仍然暗着，尚未亮起。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝屏幕光与暗色工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 26,
+   "isTransition": true,
+   "description": "人物入场前的过渡空镜，只呈现空置客服台、队列屏冷光与深色木纹空间。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "body",
+      "value": "冷蓝队列屏光与暗色木纹工位"
+     },
+     {
+      "category": "body",
+      "value": "写实电影化职场惊悚"
+     }
+    ],
+    "scene_aesthetic": [],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 2,
+   "shot": 27,
+   "isTransition": false,
+   "description": "中景正面拍摄客服，她身后斜上方是队列屏。底部下一通来电的暗行骤然亮起，号码栏依旧严格留白。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，细平眉，眼尾略下垂，唇线平直，唇色偏淡"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，久坐形成含胸"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领短袖制服，左胸工牌位保留，袖口挽起两折，黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷蓝队列屏光与局部暖黄台灯",
+     "写实电影化职场惊悚与复古 bureaucratic 质感"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 1,
+   "isTransition": false,
+   "description": "夜间客服台的质检屏占满画面，抽检工单在冷白屏光中弹出，工号区域保持空白。下方录音波形呈连续的实心起伏，中段却出现一段突兀平直区域。画面中没有任何人物、手部或倒影。固定广播设备开始发声，声音从画外稳定传来。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 2,
+   "isTransition": false,
+   "description": "固定中景展示整面质检大屏，三列信息在冷白屏光下依次排开，其中一列只有整齐的空白格。无人值守的夜班客服台延伸至虚化背景，暖色台灯与青灰阴影维持统一的办公空间质感。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 3,
+   "isTransition": true,
+   "description": "过渡镜保持与下一镜一致的特殊写实构图。空置的客服台、漆面质检屏和青灰背景占据画面，冷白屏光从侧面照亮磨损台沿，暖色台灯在远处形成微弱光池。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 4,
+   "isTransition": false,
+   "description": "客服的左手从画面边缘伸入，细瘦指尖按住录音波形异常平段的一端，走针恰好停在该处。她的脸始终不进入画面。画外客服以平静语气说明当前观察结果。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 5,
+   "isTransition": false,
+   "description": "同一客服台的挂单倒计时格特写，倒计时仍停留在三秒。客服右手悬在格子上方，指尖因克制而轻微发颤，却始终没有按下。冷白屏光清晰勾出指节轮廓。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 6,
+   "isTransition": false,
+   "description": "质检评分表的三行结构占据画面，最后一行的分值刚刚翻为负二。客服本人不进入画面，但她的画外音冷静落下。冷白屏光与深色台面维持统一夜色质感。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 7,
+   "isTransition": false,
+   "description": "台面上的排班小屏保持与此前完全相同的机位，表格按工号排列，其中一个目标格依然空白。冷白屏光映在磨损台沿，周围工位无人，画面没有人物或手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 8,
+   "isTransition": true,
+   "description": "过渡镜以与下一镜一致的特写构图展示绩效表、墙面纸张和台面边缘。冷白屏光从左侧掠过纸面，暖色灯光在后方形成低亮光池。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 9,
+   "isTransition": false,
+   "description": "绩效表与墙上张贴的纸张并列在画面中，纸张边缘被客服右手食指压住，她的其他部分均不入画。固定广播设备从画外发出平直通知，屏幕冷光与墙纸的暖旧质感形成对照。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 10,
+   "isTransition": false,
+   "description": "黄色便利贴位于台面角落，翘起的纸角已经发脆泛白。客服右手按住另一侧，将纸角缓慢抹平。镜头固定在纸面和手部，冷白屏光照出纸张老化纹理。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 11,
+   "isTransition": false,
+   "description": "纸质回访单摊在台面上，抬头、空白正文和底部工单栏形成层次。客服左手将回访单向自己拖近两寸，脸不入画。画外客服平静说明这份单据指向的通话关系。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 12,
+   "isTransition": false,
+   "description": "一本合拢的薄手册压在键盘旁，封面保留陈旧压折痕，与此前摊开的手册形成区别。客服左手从封面收回并落在台面，脸不入画。固定镜头强调封面的磨损与键盘的临近关系。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 13,
+   "isTransition": false,
+   "description": "话务屏上一枚按键彻底发灰，没有高光也没有可用键名。客服右手指尖悬停在一寸上方，迟迟没有落下。画外客服冷静提醒当前操作限制，冷屏光勾勒静止的指尖。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 14,
+   "isTransition": false,
+   "description": "话务屏顶部仍亮着第九通来电条，计时格显示一分十二秒。客服右手将耳麦向耳侧推近，肩侧随动作绷紧，脸部仍不进入画面。冷白屏光保持压迫感。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 15,
+   "isTransition": false,
+   "description": "与此前相同机位的挂单倒计时格已经归零，随后滑入负两秒并继续下坠。画面内无人无手，画外客服先短暂停顿，再以低声说出异常结果。冷白屏光保持稳定。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 16,
+   "isTransition": false,
+   "description": "客服台上的工单列表以中景呈现，三列结构清楚，A008停在升级栏而对应状态栏保持空白，流程没有继续推进。冷白屏光照亮空置台面，画面内无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 17,
+   "isTransition": false,
+   "description": "质检大屏沿用此前中景构图，三列结构未变。扣分栏新增负二，名次栏末尾出现007，与先前的空白形成直接对照。屏幕冷光映照无人值守的客服台，画面内无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 18,
+   "isTransition": true,
+   "description": "过渡镜以与下一镜一致的特写构图展示话务屏的选项区域、鼠标和台面。冷白屏光覆盖鼠标与屏幕边缘，暖色灯光隐在后方。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 19,
+   "isTransition": false,
+   "description": "话务屏并排显示两个选项，客服右手握住鼠标，指针精准悬在两格正中而没有偏向任何一侧。冷白屏光停在僵持的指尖上，脸不入画。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 20,
+   "isTransition": false,
+   "description": "话务屏切至考核题界面，题号七的题干区域起初空缺，右下角三十秒计时开始倒数。客服右手将题干部位按亮，冷白界面随操作显现冰冷文字。画外客服以平稳声音读出题目。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 21,
+   "isTransition": false,
+   "description": "整面队列屏以中景呈现，三列队列保持原状，最下方预留的第十通位置仍为空白，没有来电信息亮起。冷白屏光覆盖空置客服台，画面内无人无手。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 22,
+   "isTransition": true,
+   "description": "过渡镜以与下一镜一致的特殊写实特写展示两个选项、计时区域与台面边缘。冷白屏光形成主要照明，暖色灯光隐在虚化背景。人物尚未入画，本镜无人物。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 23,
+   "isTransition": false,
+   "description": "两个选项的大特写中，其中一格刚刚出现对勾，另一格仍然空着，旁边计时继续下降。客服食指刚刚点下便迅速抬起，画外客服给出明确选择。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 24,
+   "isTransition": false,
+   "description": "旧工牌独自躺在台面一角，牌面朝上，工号位置依然空着。客服右手从画外伸入，将旧工牌缓缓推向一旁。动作克制而迟缓，脸不入画，冷屏光强调旧牌磨损质感。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 25,
+   "isTransition": false,
+   "description": "新工牌与方形印章并排位于台面，新卡材质较新且下缘留空，号码区域已经填入内容。客服右手把新牌摆正，指腹压住号码。固定广播设备从画外宣布最终结果，冷白屏光与印章暗面形成对照。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，双手指节偏细，指尖微干"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "特写",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  },
+  {
+   "episode": 3,
+   "shot": 26,
+   "isTransition": false,
+   "description": "客服正面出现在中景，身后斜上方的队列屏亮起第十通，来电号码栏显示0108。她缓缓把耳麦戴回耳侧，盯着屏幕低声确认眼前的第十通。冷白屏光与暖色台灯共同勾勒她的紧绷轮廓。",
+   "action": "",
+   "permanent": {
+    "character_traits": [
+     {
+      "category": "age",
+      "value": "约28-32岁，面部无明显皱纹，鬓角干净"
+     },
+     {
+      "category": "face",
+      "value": "窄鹅蛋脸，颧骨平缓，下颌线柔和，眼尾略下垂，唇线平直"
+     },
+     {
+      "category": "hair",
+      "value": "黑色中长发在脑后扎成低马尾，耳侧留两缕碎发"
+     },
+     {
+      "category": "body",
+      "value": "中等身高偏瘦，肩背略前倾，久坐形成含胸"
+     },
+     {
+      "category": "outfit",
+      "value": "深灰蓝立领制服上衣，袖口挽起两折，佩戴黑色工牌挂绳"
+     }
+    ],
+    "scene_aesthetic": [
+     "冷白夜班屏幕光",
+     "青灰与深胡桃木色调",
+     "写实影视化职场黑色风格"
+    ],
+    "shot_type_ref": "中景",
+    "angle": "平视",
+    "movement": "固定"
+   }
+  }
+ ]
+}

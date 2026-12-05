@@ -66,6 +66,9 @@ import {
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
+// ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
+import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
+import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
 import {
   applyDurationPolicy,
   getEpisodeTargetSeconds,
@@ -193,6 +196,8 @@ interface StoryboardContext {
     id: number; name: string; role: string; description: string
     appearancePermanent: string; personality: string; voice_style: string
   }>
+  // ★ msg-20261205-016 项2: 本集道具 (episode_props) —— 拆解链路用它产镜级道具关联
+  props: Array<{ id: number; name: string }>
   existingStoryboards: Array<{ storyboardNumber: number; title: string }>
   targetDuration: number | null
 }
@@ -222,6 +227,14 @@ export async function readStoryboardContextForPlanner(
     .filter(s => !linkedSceneIds.size || linkedSceneIds.has(s.id))
   const existingStoryboards = db.select().from(schema.storyboards)
     .where(eq(schema.storyboards.episodeId, episodeId)).all()
+  // ★ msg-20261205-016 项2: 本集道具 (episode_props 关联的 props)
+  //   —— 拆解链路据此产【镜级】道具关联 (storyboard_props), 不再只挂到集上。
+  const propRows = db.select({ id: schema.props.id, name: schema.props.name, deletedAt: schema.props.deletedAt })
+    .from(schema.episodeProps)
+    .innerJoin(schema.props, eq(schema.props.id, schema.episodeProps.propId))
+    .where(eq(schema.episodeProps.episodeId, episodeId))
+    .all()
+    .filter(p => !p.deletedAt)
 
   return {
     episodeId,
@@ -239,6 +252,7 @@ export async function readStoryboardContextForPlanner(
       personality: c.personality || '',
       voice_style: c.voiceStyle || '',
     })),
+    props: propRows.map(p => ({ id: p.id, name: p.name || '' })),
     existingStoryboards: existingStoryboards.map(sb => ({
       storyboardNumber: sb.storyboardNumber,
       title: sb.title || '',
@@ -1447,6 +1461,17 @@ export async function runStep3(opts: {
       episodeId, shotNumber: det.shot_number,
     })
 
+    // ★ msg-20261205-016 项1: 落库用的 permanent —— 过渡镜剔掉【人物外貌项】(场景/光线/色调一项不动)。
+    //   背景: assemble 层早就把过渡镜的外貌剔掉了再拼 image_prompt (Sprint 33 T5),
+    //   但落库的 permanent 列一直是原样写入 → 将来任何直接读 permanent 拼 prompt 的新路径
+    //   (或让 LLM 重跑 step2 覆盖 permanent) 都会让过渡镜长出人脸 → 破坏「0 镜第二张脸」。
+    //   ★ 只对过渡镜生效 (is_transition=true) → 普通镜的 permanent 逐字不变 (AC2)。
+    //   ★ 不动 assemble 的输入 (cleaned) → image_prompt 一个字节都不变 (本来就是空镜剔除路径)。
+    const permanentForDb = stripTransitionPersonAppearanceTraits(cleaned.imagePromptPermanent, {
+      isTransition: (det as any).__specIsTransition === true,
+      characterAppearances: ctx.characters.map(c => c.appearancePermanent).filter(Boolean),
+    }).permanent
+
     // ── Sprint 17 Task A/B/C: 把 V4 三步重构丢掉的影视规则补回 video_prompt ──
     //   A 角色外貌: ctx.characters[].appearancePermanent (跟角色立绘同源) + personality (老路径"气质"维)
     //   B 承接上一镜: 同场景上一镜的 result 作为本镜起始状态 (老路径 四.3)
@@ -1637,8 +1662,8 @@ export async function runStep3(opts: {
         //   这两列进 video_prompt 由 H3 生成音频本身就是消费路径)
         soundEffect: det.sound_effect?.trim() || null,
         bgmPrompt: det.bgm_prompt?.trim() || null,
-        imagePromptPermanent: cleaned.imagePromptPermanent
-          ? JSON.stringify(cleaned.imagePromptPermanent)
+        imagePromptPermanent: permanentForDb
+          ? JSON.stringify(permanentForDb)
           : null,
         sceneId: det.scene_id || null,
         // ★ Sprint 47 单 189 (PM msg-20261115-189): planner 明明每镜都给了 intent_function,
@@ -1660,6 +1685,20 @@ export async function runStep3(opts: {
   })
 
   // Task B: DB 事务包裹 DELETE + INSERT + link. 任一 INSERT 失败回滚, episodes.planning_data.step3_done_at 不更新.
+  // ★ msg-20261205-016 项2: 拆解链路产【镜级道具关联】(storyboard_props)。
+  //   以前只有前端「关联道具」按钮与重拆复制两处会写这张表 → 拆解落库的集永远 0 关联。
+  //   规则是本地纯函数 (零 LLM / 零网络): 只看【画面描述 + 动作】, 按道具名对齐片段匹配。
+  //   ★ 只在新落库时生效 → 既有 78 镜的 storyboard_props 不会被自动改写 (AC6, 回填等 PM 拍板)。
+  const propAssociations = associatePropsToShots(
+    (ctx.props || []).map(p => ({ id: p.id, name: p.name })),
+    validatedDetails.map(d => ({
+      shotNumber: d.shot_number,
+      // ★ 只看画面里有什么的字段: description (画面描述) + action (动作)。
+      //   不看 result (收尾状态) / image_prompt (含角色外貌档案 → 历史上 3-gram 假阳性的主因)。
+      text: buildShotVisualText(d),
+    })),
+  )
+  const propIdsByShot = new Map(propAssociations.map(a => [a.shotNumber, a.propIds]))
   const createdStoryboardIds: number[] = []
   let clearedCount = 0
   try {
@@ -1673,6 +1712,11 @@ export async function runStep3(opts: {
       for (const id of existingIds) {
         tx.delete(schema.storyboardCharacters)
           .where(eq(schema.storyboardCharacters.storyboardId, id)).run()
+      }
+      // ★ msg-20261205-016: 老 storyboard 连带清 storyboard_props (否则重拆后残留悬空关联行)
+      for (const id of existingIds) {
+        tx.delete(schema.storyboardProps)
+          .where(eq(schema.storyboardProps.storyboardId, id)).run()
       }
       if (existingIds.length) {
         tx.delete(schema.storyboards)
@@ -1693,6 +1737,11 @@ export async function runStep3(opts: {
             //   存量行没有这一列 (NULL) → 语义不变, 可回滚 (只增不改)。
             dialogueOwner: charId === payload.dialogueOwnerCharacterId,
           }).run()
+        }
+        // ★ msg-20261205-016 项2: 本镜的道具关联 (拆解链路自己产的, 不是人工点的)
+        const shotPropIds = propIdsByShot.get(payload.insertValues.storyboardNumber) || []
+        for (const propId of shotPropIds) {
+          tx.insert(schema.storyboardProps).values({ storyboardId, propId }).run()
         }
         if (payload.dialogueNormalized) {
           logTaskProgress('StoryboardPlanner', 'dialogue-normalized', {
