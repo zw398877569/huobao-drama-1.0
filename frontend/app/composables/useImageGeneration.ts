@@ -20,6 +20,14 @@ import type { BatchShotMode, BatchShotFrameType } from '~/utils/batch-shot-scope
 // ★ Sprint 36 (PM msg-20261106-155): 角色档案里的【剧情道具】剥离 (前后端同语义, 改动要同步)
 import { stripPropsFromAppearance } from '~/utils/prop-guard'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
+// ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
+import {
+  canStartBatchImage,
+  setBatchImageState,
+  initialBatchImageStates,
+  batchImageBlockedHint,
+} from '~/utils/batch-image-guard'
+import type { BatchImageKind, BatchImageState, BatchImageStates } from '~/utils/batch-image-guard'
 // ★ Sprint 41 (PM msg-20261113-175): 批量策略共享 (并发闸门 + 退避重试 + 可重试标记)
 import {
   runBatchWithRetry, runWithConcurrency,
@@ -88,6 +96,25 @@ export function useImageGeneration(deps: Deps) {
   const pendingSceneImageIds = ref<number[]>([])
   const pendingPropImageIds = ref<number[]>([])
   const pendingShotFrameKeys = ref<string[]>([])
+
+  // ── ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 ──────────────────
+  // ★ 为什么不用 pendingXxxIds 判定『批量在跑』: 那三个数组被【单个卡片的生成按钮】共用
+  //   (genCharImg / genSceneImg / genPropImg 也会往里 push) ⇒ 用它判定会把『单个生成』
+  //   误当成批量在跑。故另立 per-kind 的批次状态。
+  // ★ 三类各一份 ⇒ 角色批量进行中不影响场景/道具的批量按钮 (AC4)。
+  const batchImageStates = ref<BatchImageStates>(initialBatchImageStates())
+
+  /** 这一类批量现在是不是在跑 */
+  function isBatchImageRunning(kind: BatchImageKind): boolean {
+    return !canStartBatchImage(batchImageStates.value, kind)
+  }
+
+  /**
+   * 同步改某一类的批次状态 (★ 不 await —— 置位必须发生在任何 await 之前, 否则两次点击能穿过)。
+   */
+  function markBatchImageState(kind: BatchImageKind, state: BatchImageState) {
+    batchImageStates.value = setBatchImageState(batchImageStates.value, kind, state)
+  }
 
   // ── ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】调度器状态 ──────────
   const batchShotRunning = ref(false)
@@ -568,6 +595,8 @@ export function useImageGeneration(deps: Deps) {
 
   // 批量轮询: 每个 tick 一次 Promise.all,所有 genId 共享一个 8s 周期
   async function pollBatchImageGeneration(genIds: (number | null)[], charIds: number[]) {
+    // ★ msg-20261206-022: 返回【本轮有没有失败项】→ 批次终态更准 (成功/失败都解锁, 但状态可读)
+    let sawFailure = false
     for (let i = 0; i < 30; i++) {
       await sleep(8000)
       try {
@@ -588,10 +617,10 @@ export function useImageGeneration(deps: Deps) {
             allDone = false
           }
         }
-        if (anyFailed) toast.error('部分图片生成失败')
+        if (anyFailed) { sawFailure = true; toast.error('部分图片生成失败') }
         if (allDone) {
           await refresh()
-          return
+          return sawFailure
         }
         // 部分还在跑 — refresh 让 UI 显示已完成的角色
         await refresh()
@@ -600,6 +629,7 @@ export function useImageGeneration(deps: Deps) {
     // 超时: 清理所有未完成的
     pendingCharImageIds.value = pendingCharImageIds.value.filter(item => !charIds.includes(item))
     toast.error('部分图片生成超时')
+    return true   // ★ msg-20261206-022: 超时 = 失败终态 (失败也解锁, 但状态可读)
   }
 
   async function genCharImg(id: number) {
@@ -633,6 +663,14 @@ export function useImageGeneration(deps: Deps) {
   }
 
   function batchCharImages() {
+    // ★ msg-20261206-022: 同类批量互斥 —— 【入口第一行同步拦截】。
+    //   ★ 为什么不能只靠按钮 :disabled —— 按钮点击走 guardBatchAction, 它先 await checkBuildVersion()
+    //     (一次 HTTP) 才调本函数 ⇒ 两次点击会【各自】过那个 await, disabled 在这个窗口内还没生效
+    //     ⇒ 必须在函数体内同步判断 + 同步置位, 才能保证『点两次只进一批』(AC3)。
+    if (!canStartBatchImage(batchImageStates.value, 'character')) {
+      toast.info(batchImageBlockedHint())
+      return
+    }
     // isNarratorCharacter 抽到 utils/character.ts (Nuxt 3 auto-import)
     const ids = ctx.chars.value
       .filter(c => !isNarratorCharacter(c) && !(c.image_url || c.imageUrl))
@@ -641,6 +679,8 @@ export function useImageGeneration(deps: Deps) {
       toast.info('所有角色图片已生成')
       return
     }
+    // ★ 同步置位 (在下面任何一个 await / 网络调用之前)
+    markBatchImageState('character', 'running')
     pendingCharImageIds.value = [...new Set([...pendingCharImageIds.value, ...ids])]
     characterAPI.batchImages(ids, ctx.epId.value, imageConfigIdRef?.value).then(async (resp: any) => {
       toast.success('角色图片批量生成中')
@@ -650,7 +690,8 @@ export function useImageGeneration(deps: Deps) {
       //          — 5 角色 × 60 tick = 300 次请求
       // 新实现: 共享一个 8s 周期,Promise.all(genIds) 一次拿全状态
       if (genIds.some(Boolean)) {
-        await pollBatchImageGeneration(genIds, ids)
+        // ★ msg-20261206-022: 批次终态 (有失败项? failed : succeeded —— 两者都解锁)
+        markBatchImageState('character', (await pollBatchImageGeneration(genIds, ids)) ? 'failed' : 'succeeded')
       } else {
         // 极端情况: 拿不到任何 genId,退回 watchAsyncResult
         await watchAsyncResult(() => ids.every(id => {
@@ -659,8 +700,11 @@ export function useImageGeneration(deps: Deps) {
           if (done) pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== id)
           return done
         }))
+        markBatchImageState('character', 'succeeded')
       }
     }).catch((e: any) => {
+      // ★ msg-20261206-022: 请求失败 → 终态 (解锁, 不永久锁死)
+      markBatchImageState('character', 'failed')
       pendingCharImageIds.value = pendingCharImageIds.value.filter(item => !ids.includes(item))
       toast.error(e.message)
     })
@@ -698,11 +742,18 @@ export function useImageGeneration(deps: Deps) {
   }
 
   function batchSceneImages() {
+    // ★ msg-20261206-022: 同类批量互斥 —— 入口第一行同步拦截 (说明见 batchCharImages)
+    if (!canStartBatchImage(batchImageStates.value, 'scene')) {
+      toast.info(batchImageBlockedHint())
+      return
+    }
     const ids = ctx.scenes.value.filter(s => !(s.image_url || s.imageUrl)).map(s => s.id)
     if (!((ids?.length ?? 0) > 0)) {
       toast.info('所有场景图片已生成')
       return
     }
+    // ★ 同步置位 (在下面任何一个 await / 网络调用之前)
+    markBatchImageState('scene', 'running')
     pendingSceneImageIds.value = [...new Set([...pendingSceneImageIds.value, ...ids])]
     ids.forEach(id => { sceneAPI.generateImage(id, ctx.epId.value, imageConfigIdRef?.value).then(() => refresh()).catch((e: any) => toast.error(e.message)) })
     toast.success('场景图片批量生成中')
@@ -714,13 +765,18 @@ export function useImageGeneration(deps: Deps) {
       if (!allDone) return false
       pendingSceneImageIds.value = pendingSceneImageIds.value.filter(item => !ids.includes(item))
       const failedCount = (scenes?.filter(s => s?.status === 'failed') || []).length
+      // ★ msg-20261206-022: 批次终态 (成功/失败都解锁)
+      markBatchImageState('scene', failedCount > 0 ? 'failed' : 'succeeded')
       if (failedCount > 0) {
         toast.error(`${failedCount} 个场景图片生成失败`)
       } else {
         toast.success('所有场景图片生成完成')
       }
       return true
-    }, 36)
+    }, 36).finally(() => {
+      // ★ 兜底: watchAsyncResult 一定会 settle (全部完成 / 次数耗尽) ⇒ 这里保证不永久锁死
+      if (isBatchImageRunning('scene')) markBatchImageState('scene', 'failed')
+    })
   }
 
   async function genPropImg(id: number) {
@@ -759,64 +815,80 @@ export function useImageGeneration(deps: Deps) {
   }
 
   async function batchPropImages() {
+    // ★ msg-20261206-022: 同类批量互斥 —— 入口第一行同步拦截 (说明见 batchCharImages)
+    if (!canStartBatchImage(batchImageStates.value, 'prop')) {
+      toast.info(batchImageBlockedHint())
+      return
+    }
     const ids = ctx.keyProps.value.filter(s => !(s.image_url || s.imageUrl)).map(s => s.id)
     if (!ids.length) {
       toast.info('所有道具图片已生成')
       return
     }
-    pendingPropImageIds.value = [...new Set([...pendingPropImageIds.value, ...ids])]
-    // ★ Sprint 24 fix_1 (PM msg-20261026-104): 之前只在【请求返回时】刷新一次, 没有任何轮询
-    //   → pendingPropImageIds 永远清不掉 → 卡片一直显示"生成中…" (后端其实早就生成好了,
-    //   实测 6/6 全部成功, 用户刷新一下就好了)。
-    //   其他三个批量入口都有轮询 (batchCharImages → pollBatchImageGeneration;
-    //   batchSceneImages / genPropImg → watchAsyncResult), 只有这里漏了。
-    //
-    //   道具表【没有 status 字段】(不像 scene / storyboard), 失败状态只能从 image_generations 记录看
-    //   → 用 imageAPI.get(genId) 判终态 (跟 batchCharImages 同款), 成功/失败都能退出轮询。
-    const genIds: (number | null)[] = []
-    ids.forEach((id, idx) => {
-      propsAPI.generateImage(id, ctx.epId.value, imageConfigIdRef?.value)
-        .then((resp: any) => { genIds[idx] = resp?.image_generation_id || null })
-        .catch((e: any) => {
-          pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== id)
-          toast.error(e.message)
-        })
-    })
-    toast.success('道具图片批量生成中')
-    // 轮询: 每个 tick 一次 Promise.all 拿全部状态 (30 次 × 8s = 4 分钟)
-    for (let i = 0; i < 30; i++) {
-      await sleep(8000)
-      try {
-        const results = await Promise.all(
-          ids.map((_, j) => (genIds[j] ? imageAPI.get(genIds[j] as number).catch(() => null) : Promise.resolve(null)))
-        )
-        let stillPending = 0
-        let failedCount = 0
-        for (let j = 0; j < ids.length; j++) {
-          // 已经出过终态的 (成功 / 请求直接失败) 不用再看
-          if (!pendingPropImageIds.value.includes(ids[j])) continue
-          const res = results[j]
-          if (res?.status === 'completed' || res?.status === 'succeeded') {
-            pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
-          } else if (res?.status === 'failed') {
-            pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
-            failedCount++
-          } else {
-            stillPending++
+    // ★ 同步置位 (在下面任何一个 await / 网络调用之前)
+    markBatchImageState('prop', 'running')
+    try {
+      pendingPropImageIds.value = [...new Set([...pendingPropImageIds.value, ...ids])]
+      // ★ Sprint 24 fix_1 (PM msg-20261026-104): 之前只在【请求返回时】刷新一次, 没有任何轮询
+      //   → pendingPropImageIds 永远清不掉 → 卡片一直显示"生成中…" (后端其实早就生成好了,
+      //   实测 6/6 全部成功, 用户刷新一下就好了)。
+      //   其他三个批量入口都有轮询 (batchCharImages → pollBatchImageGeneration;
+      //   batchSceneImages / genPropImg → watchAsyncResult), 只有这里漏了。
+      //
+      //   道具表【没有 status 字段】(不像 scene / storyboard), 失败状态只能从 image_generations 记录看
+      //   → 用 imageAPI.get(genId) 判终态 (跟 batchCharImages 同款), 成功/失败都能退出轮询。
+      const genIds: (number | null)[] = []
+      ids.forEach((id, idx) => {
+        propsAPI.generateImage(id, ctx.epId.value, imageConfigIdRef?.value)
+          .then((resp: any) => { genIds[idx] = resp?.image_generation_id || null })
+          .catch((e: any) => {
+            pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== id)
+            toast.error(e.message)
+          })
+      })
+      toast.success('道具图片批量生成中')
+      // 轮询: 每个 tick 一次 Promise.all 拿全部状态 (30 次 × 8s = 4 分钟)
+      for (let i = 0; i < 30; i++) {
+        await sleep(8000)
+        try {
+          const results = await Promise.all(
+            ids.map((_, j) => (genIds[j] ? imageAPI.get(genIds[j] as number).catch(() => null) : Promise.resolve(null)))
+          )
+          let stillPending = 0
+          let failedCount = 0
+          for (let j = 0; j < ids.length; j++) {
+            // 已经出过终态的 (成功 / 请求直接失败) 不用再看
+            if (!pendingPropImageIds.value.includes(ids[j])) continue
+            const res = results[j]
+            if (res?.status === 'completed' || res?.status === 'succeeded') {
+              pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
+            } else if (res?.status === 'failed') {
+              pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
+              failedCount++
+            } else {
+              stillPending++
+            }
           }
-        }
-        if (stillPending === 0) {
+          if (stillPending === 0) {
+            await refresh()
+            // ★ msg-20261206-022: 批次终态 (成功/失败都解锁)
+            markBatchImageState('prop', failedCount > 0 ? 'failed' : 'succeeded')
+            if (failedCount > 0) toast.error(`${failedCount} 个道具图片生成失败`)
+            else toast.success('所有道具图片生成完成')
+            return
+          }
           await refresh()
-          if (failedCount > 0) toast.error(`${failedCount} 个道具图片生成失败`)
-          else toast.success('所有道具图片生成完成')
-          return
+        } catch {}
         }
-        await refresh()
-      } catch {}
+        // 超时: 清理所有未完成的
+        pendingPropImageIds.value = pendingPropImageIds.value.filter(item => !ids.includes(item))
+        toast.error('部分道具图片生成超时')
+        // ★ msg-20261206-022: 超时 = 失败终态 (失败也解锁)
+        markBatchImageState('prop', 'failed')
+    } finally {
+      // ★ 兜底: 任何异常 / 提前 return 都落到终态 ⇒ 按钮不会永久锁死 (PM 口径)
+      if (isBatchImageRunning('prop')) markBatchImageState('prop', 'failed')
     }
-    // 超时: 清理所有未完成的
-    pendingPropImageIds.value = pendingPropImageIds.value.filter(item => !ids.includes(item))
-    toast.error('部分道具图片生成超时')
   }
 
   /**
@@ -1266,6 +1338,8 @@ export function useImageGeneration(deps: Deps) {
     pendingCharImageIds, pendingSceneImageIds, pendingPropImageIds, pendingShotFrameKeys,
     isPendingCharImage, isPendingSceneImage, isPendingPropImage, isPendingShotFrame, framePendingKey,
     genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
+    // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (页面按钮禁用 + 文案用)
+    batchImageStates, isBatchImageRunning,
     // ★ Sprint 38: 分镜帧批量生成
     batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
     batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,

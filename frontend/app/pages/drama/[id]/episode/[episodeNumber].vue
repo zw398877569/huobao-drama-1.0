@@ -1106,9 +1106,11 @@
               <span v-else class="tag" style="font-size:10px;color:var(--text-3)">{{ imageDefaultTag }}</span>
               <span v-if="chars.length > visualChars?.length" class="tag">旁白仅保留声音</span>
               <div class="ml-auto flex gap-1">
-                <button class="btn btn-sm" @click="guardBatchAction(batchCharImages)">
+                <!-- ★ msg-20261206-022: 同类批量互斥 —— 本类批量进行中时【置灰】+ 文案显示『批量生成中…』
+                     (角色/场景/道具 三类各锁各的, 互不误锁; 批次结束(成功或失败)立刻恢复可点) -->
+                <button class="btn btn-sm" :disabled="!canStartBatchImage(batchImageStates, 'character')" @click="guardBatchAction(batchCharImages)">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  批量生成
+                  {{ batchImageButtonLabel(batchImageStates.character) }}
                 </button>
               </div>
             </div>
@@ -1151,9 +1153,11 @@
               <span v-if="imageConfigIds['scenes']" class="tag" style="font-size:10px">自定义</span>
               <span v-else class="tag" style="font-size:10px;color:var(--text-3)">{{ imageDefaultTag }}</span>
               <div class="ml-auto flex gap-1">
-                <button class="btn btn-sm" @click="guardBatchAction(batchSceneImages)">
+                <!-- ★ msg-20261206-022: 同类批量互斥 —— 本类批量进行中时【置灰】+ 文案显示『批量生成中…』
+                     (角色/场景/道具 三类各锁各的, 互不误锁; 批次结束(成功或失败)立刻恢复可点) -->
+                <button class="btn btn-sm" :disabled="!canStartBatchImage(batchImageStates, 'scene')" @click="guardBatchAction(batchSceneImages)">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  批量生成
+                  {{ batchImageButtonLabel(batchImageStates.scene) }}
                 </button>
               </div>
             </div>
@@ -1196,9 +1200,11 @@
               <span v-if="imageConfigIds['props']" class="tag" style="font-size:10px">自定义</span>
               <span v-else class="tag" style="font-size:10px;color:var(--text-3)">{{ imageDefaultTag }}</span>
               <div class="ml-auto flex gap-1">
-                <button class="btn btn-sm" @click="guardBatchAction(batchPropImages)">
+                <!-- ★ msg-20261206-022: 同类批量互斥 —— 本类批量进行中时【置灰】+ 文案显示『批量生成中…』
+                     (角色/场景/道具 三类各锁各的, 互不误锁; 批次结束(成功或失败)立刻恢复可点) -->
+                <button class="btn btn-sm" :disabled="!canStartBatchImage(batchImageStates, 'prop')" @click="guardBatchAction(batchPropImages)">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  批量生成
+                  {{ batchImageButtonLabel(batchImageStates.prop) }}
                 </button>
               </div>
             </div>
@@ -2906,6 +2912,8 @@ import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
 // ★ msg-20261201-002: 预览容器比例跟随剧集画幅 (方案 A)
 import { aspectRatioCss, isPortraitAspectRatio } from '~/utils/aspect-ratio'
+// ★ msg-20261206-022: 三个图片批量入口的【同类互斥】纯函数 (按钮禁用 + 文案)
+import { canStartBatchImage, batchImageButtonLabel } from '~/utils/batch-image-guard'
 // ★ qa-20261202-001: 拼接范围列表每行只显示一行短标题 (不铺整段 description)
 import { mergeShotShortTitle } from '~/utils/merge-shot-title'
 import { useAgent } from '~/composables/useAgent'
@@ -3237,6 +3245,8 @@ const {
   pendingCharImageIds, pendingSceneImageIds, pendingPropImageIds, pendingShotFrameKeys,
   isPendingCharImage, isPendingSceneImage, isPendingPropImage, isPendingShotFrame,
   genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
+  // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (角色/场景/道具 各一份, 互不锁死)
+  batchImageStates,
   // ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】(按 scene 分链调度)
   batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
   batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,
