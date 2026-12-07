@@ -4,7 +4,7 @@
 //
 // 【覆盖】
 //   AC1  层 0 纯函数: 给定(剧集风格 + 组装产物) → 最终发给图片 provider 的那条提示词; 断言 a~e
-//   AC2  固定尾巴按风格走 (写实/电影感保留; 其余 5 种不得出现), 且旧尾巴不残留
+//   AC2  固定尾巴【由风格预设自己声明】(加新画风 = 预设里多一条声明, 判定代码不用改), 且旧尾巴不残留
 //   AC3  风格 token 前置到主体描述之前
 //   AC4  禁模型自写画风词: ①模型环节有约束 ②代码层兜底只作用于风格位 ③与质量清单那套不混
 //   AC5  场景图/道具图接同一套风格 token (与镜头图同一取法)
@@ -130,15 +130,70 @@ check('(e) 水彩风格最终提示词不含那句固定电影感尾巴',
 // ══════════════════════════════════════════════════════════════════════
 // [AC2] 固定尾巴按风格走 + 旧尾巴不残留
 // ══════════════════════════════════════════════════════════════════════
-group('AC2 固定尾巴按风格走 (写实/电影感保留; 其余 5 种不得出现)')
+group('AC2 固定尾巴按风格预设自己声明 (加新画风 = 预设里多一条声明)')
 
+// ★ 2026-12-07 口径修订 (PM msg-20261207-023 AC2): 尾巴的判定必须落在【风格预设自己声明】上
+//   (def.suffix) —— 不是按 slug 写死白名单。加一个新画风 (例: 用户提的【邵氏】老港片电影感)
+//   = 在 VISUAL_STYLES 里多一条声明, 下面这个循环与判定代码都不用回来改。
 for (const def of VISUAL_STYLES) {
   const out = composeFinalImagePrompt({ style: def.slug, assetKind: 'shot', subject: sb.subject_after_rewrite })
   const hasTail = LEGACY_TAIL_MARKERS.some((m) => out.prompt.includes(m))
-  const photoreal = def.slug === 'realistic' || def.slug === 'cinematic'
-  check(`${def.label}(${def.slug}): ${photoreal ? '保留' : '不带'}那句电影感尾巴`,
-    hasTail === photoreal, { hasTail, expected: photoreal })
+  const declared = Boolean(def.suffix)
+  check(`${def.label}(${def.slug}): 尾巴有无 == 预设自己的声明 (声明=${declared ? '有' : '无'})`,
+    hasTail === declared, { hasTail, declared })
 }
+
+// 当前 7 个预设的声明快照 (零回归 pin)。
+// ★ 这里是【显式点名这 7 个 slug】的快照, 不是"除写实/电影感外都不带"的推断式白名单 ——
+//   将来加新风格 (邵氏…) 不会让这两条失败, 因为它们只点名已有的 7 个。
+for (const slug of ['realistic', 'cinematic'] as const) {
+  const def = resolveVisualStyle(slug)
+  check(`${def.label}(${slug}): 仍保留那句旧电影感尾巴 (零回归)`,
+    def.suffix === LEGACY_CINEMATIC_TAIL, def.suffix)
+}
+for (const slug of ['anime', 'ink', 'ghibli', 'comic', 'watercolor'] as const) {
+  const def = resolveVisualStyle(slug)
+  check(`${def.label}(${slug}): 声明的尾巴为空 (不得出现那句电影感尾巴)`,
+    def.suffix === '', def.suffix)
+}
+
+// ★ 关键自证: 临时加一个"未来的电影感风格"(邵氏 老港片) —— 只加一条声明,
+//   尾巴判定自动跟着走 (不用改任何判定代码), 且它带的是【它自己的尾】不是那句旧电影感尾巴。
+const shawDef = {
+  slug: 'shaw',
+  label: '邵氏',
+  hint: '老港片电影感 (口径修订里点名的未来风格)',
+  keywords: ['shaw', '邵氏', 'shaw brothers'],
+  shotTokens: 'shaw brothers vintage film aesthetic, warm tungsten lighting, 1960s Hong Kong cinema look',
+  characterTokens: 'shaw brothers vintage film character portrait, 1960s Hong Kong cinema lighting',
+  suffix: 'vintage Hong Kong film still, 1960s studio lighting, gentle film grain',
+  photorealFamily: true,
+  conflictWords: [],
+}
+VISUAL_STYLES.push(shawDef as (typeof VISUAL_STYLES)[number])
+try {
+  const shawOut = composeFinalImagePrompt({ style: 'shaw', assetKind: 'shot', subject: sb.subject_after_rewrite })
+  check('未来风格(邵氏): 只加一条声明就带上【它自己的】尾巴',
+    shawOut.prompt.includes('vintage Hong Kong film still, 1960s studio lighting, gentle film grain'),
+    shawOut.prompt.slice(-160))
+  check('未来风格(邵氏): 不含那句旧电影感尾巴 (它声明的是自己的尾)',
+    !shawOut.prompt.includes(LEGACY_CINEMATIC_TAIL)
+    && !LEGACY_TAIL_MARKERS.some((m) => shawOut.prompt.includes(m)),
+    shawOut.prompt.slice(-160))
+  check('未来风格(邵氏): 画风 token 也跟着前置到主体描述之前',
+    shawOut.prompt.indexOf('shaw brothers vintage film aesthetic')
+    < shawOut.prompt.indexOf(sb.subject_after_rewrite.slice(0, 40)),
+    { head: shawOut.prompt.slice(0, 120) })
+} finally {
+  VISUAL_STYLES.pop()
+}
+
+// ★ 静态核查: 判定代码里不许出现按 slug 写死的白名单 (口径修订的硬要求)
+const slugWhitelistHits = styleSrc.match(/slug\s*===\s*['"][a-z]+['"]/g) || []
+check('判定代码里没有按 slug 写死的白名单 (加新画风不用回来改判定)',
+  slugWhitelistHits.length === 0, { slugWhitelistHits })
+check('尾巴判定读的是预设自己的声明 (def.suffix), 不是业务代码里的 slug 判断',
+  /def\.suffix/.test(styleSrc) && !/suffix[^\n]*slug\s*===/.test(styleSrc))
 
 // 旧尾巴不残留: ① LLM 自己加了旧尾巴 → 水彩下必须被剥掉; ② 写实下不许出现两条
 const withLegacy = composeFinalImagePrompt({

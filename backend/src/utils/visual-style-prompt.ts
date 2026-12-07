@@ -36,8 +36,23 @@ export interface VisualStyleDefinition {
   shotTokens: string
   /** 角色图用的画风 token (逐字 = 原 STYLE_PRESETS.positiveCharacterTokens) */
   characterTokens: string
-  /** 该风格的固定尾巴 (空串 = 不加) */
+  /**
+   * 该风格自己的固定尾巴 —— ★ 由【风格预设自己声明】要不要加、加哪句 (空串 = 不加)。
+   *
+   * ★ 2026-12-07 口径修订 (PM msg-20261207-023 AC2): 不按风格 slug 写死白名单 ——
+   *   加一个新画风 (例: 用户提的【邵氏】老港片电影感) = 在这里多一条声明,
+   *   判定代码与断言脚本都不用回来改。
+   */
   suffix: string
+  /**
+   * 这个风格是不是【写实家族】(写实 / 电影感 / 将来像【邵氏】这种老港片电影感)。
+   *
+   * ★ 用途只有一个: 模型环节规则 I 的措辞 —— 写实家族中性陈述,
+   *   其它画风要明确禁止模型往写实方向带。
+   * ★ 与【尾巴】无关 (尾巴看 suffix) —— 别把这两件事又耦合回去。
+   * ★ 同样由预设自己声明 (口径修订): 加新画风不用回来改判定代码。
+   */
+  photorealFamily?: boolean
   /** 与该风格相冲的画风词 (出现在【风格位】里就要剥) */
   conflictWords: string[]
 }
@@ -94,6 +109,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     characterTokens: 'photorealistic character portrait, natural skin texture, candid photography, realistic proportions',
     // 写实/电影感 = 保留旧尾巴 (零回归)
     suffix: LEGACY_CINEMATIC_TAIL,
+    photorealFamily: true,
     conflictWords: ILLUSTRATED_CONFLICT_WORDS,
   },
   {
@@ -104,6 +120,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     shotTokens: 'film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade',
     characterTokens: 'film still character portrait, anamorphic look, atmospheric practical lighting, shallow depth of field',
     suffix: LEGACY_CINEMATIC_TAIL,
+    photorealFamily: true,
     conflictWords: ILLUSTRATED_CONFLICT_WORDS,
   },
   {
@@ -172,10 +189,15 @@ export function resolveVisualStyle(style?: string | null): VisualStyleDefinition
   return VISUAL_STYLES[0]
 }
 
-/** 是不是"写实/电影感"家族 (保留旧电影感尾巴的那两个) */
+/**
+ * 这个风格是不是【写实家族】。
+ *
+ * ★ 判定来自【风格预设自己的声明】(photorealFamily), 不按 slug 写死白名单 ——
+ *   加一个新画风 (例: 【邵氏】老港片电影感) = 预设里多一条声明, 这里不用改。
+ * ★ 注意: 本函数【不决定尾巴】(尾巴看 def.suffix), 只用于模型环节规则 I 的措辞。
+ */
 export function isPhotorealStyle(style?: string | null): boolean {
-  const slug = resolveVisualStyle(style).slug
-  return slug === 'realistic' || slug === 'cinematic'
+  return resolveVisualStyle(style).photorealFamily === true
 }
 
 /** 把 'a, b, c' 拆成 token 数组 (顺序不变) */
