@@ -145,8 +145,10 @@ async function processImageGeneration(id: number, config: AIConfig) {
     // ★ msg-20261207-027: 内容审核拒绝 → 【软化后重试 1 次】(上限写死, 防扣费放大)。
     //   状态机是纯函数 runImageGenerationAttempts —— 服务端与离线断言共用同一个实现 (AC7 / AC8 / AC13)。
     //   ★ 现状 (id=847 → id=850): 被拒后重试用的是【没变过的 prompt】⇒ 白跑一次 92 秒 + 扣了又退。
+    // ★ 翻译结果缓存 —— 软化重试复用同一份英文提示词 ⇒ 重试【不会多调一次文本模型】
+    const promptCache: { english: string | null } = { english: null }
     const attemptResult = await runImageGenerationAttempts(
-      (ctx) => runSingleImageAttempt(id, config, adapter, ctx),
+      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache),
     )
 
     const outcome = attemptResult.outcome
@@ -192,6 +194,7 @@ async function runSingleImageAttempt(
   config: AIConfig,
   adapter: ImageProviderAdapter,
   ctx: { attemptIndex: number; moderationRetry: boolean },
+  promptCache: { english: string | null },
 ): Promise<ImageAttemptOutcome> {
   // ★ 上游临时错误 (网络抖动 / 模型维护中) 的重试次数 —— 与内容审核软化重试是两套机制, 别混
   const MAX_TRANSIENT_RETRIES = 3
@@ -217,17 +220,23 @@ async function runSingleImageAttempt(
       // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
       let finalPrompt = genRecord.prompt
       if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
-        // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
-        //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
-        const maskedScreen = maskScreenText(finalPrompt)
-        try {
-          logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
-          finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
-          finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
-          logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
-        } catch (err: any) {
-          logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
-          // translation failure is non-fatal, fall through with original prompt
+        if (promptCache.english) {
+          // ★ msg-20261207-027: 软化重试复用第一次的翻译结果 ⇒ 不重复调文本模型 (不多烧一次额度)
+          finalPrompt = promptCache.english
+        } else {
+          // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
+          //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
+          const maskedScreen = maskScreenText(finalPrompt)
+          try {
+            logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
+            finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
+            finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
+            promptCache.english = finalPrompt
+            logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
+          } catch (err: any) {
+            logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
+            // translation failure is non-fatal, fall through with original prompt
+          }
         }
       }
       // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)

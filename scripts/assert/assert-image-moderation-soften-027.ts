@@ -202,6 +202,8 @@ async function main() {
   check('AC8 服务端按 moderationRetry 标志改用软化后的 prompt',
     imgGenSrc.includes('ctx.moderationRetry') && imgGenSrc.includes('softenImagePrompt(finalPrompt)'))
   check('AC8 服务端用的是同一个状态机 (不是另写一份)', imgGenSrc.includes('runImageGenerationAttempts'))
+  check('★ 软化重试不重复调文本模型 (翻译结果缓存复用 ⇒ 零额外 LLM 调用)',
+    imgGenSrc.includes('promptCache.english') && imgGenSrc.includes('promptCache: { english: string | null }'))
   check('AC5 不改写库里任何原文字段 (没有任何 .set({ prompt: ... } 写回)',
     !/\.set\(\s*\{[^}]*\bprompt:/.test(imgGenSrc))
   check('AC5 软化只发生在送给模型之前 (在 stripScreenTextTags 之后)',
