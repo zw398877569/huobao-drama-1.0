@@ -27,7 +27,8 @@ export interface NegativePromptPreset {
 /**
  * 风格预设 — 统一管理正向提示词 token
  *
- * slug / label 对应前端 6 个选项。
+ * ★ slug / label 现在对应【19 种画风】—— 唯一事实源已挪到 utils/visual-style-prompt.ts 的 VISUAL_STYLES。
+ *   本文件下面的 STYLE_PRESETS 是遗留兼容层（正向 token 取自 VISUAL_STYLES），别在这里另加画风。
  * positiveCharacterTokens 替换角色图 "anime-style illustration"。
  * positiveShotTokens 替换分镜图 "电影级画面，写实风格"。
  * keywords 用于 style 字符串匹配（含 bug 修复：cinematic 加入自己的关键词）。
@@ -70,7 +71,9 @@ export function getStylePreset(style?: string | null): StylePreset {
 }
 
 /**
- * 预设库。当前覆盖 5 个主流风格场景。
+ * 预设库。当前 8 条 = 7 种旧画风 slug + 1 条 generic 兜底（keywords 任一命中即生效）。
+ * ★ 19 种画风的【相冲词表】在 utils/visual-style-prompt.ts 的 VISUAL_STYLES[].conflictWords（逐风格独立）——
+ *   与本文件这份反向提示词是两套东西，别混。
  * 新增风格：在数组末尾追加即可，keywords 数组任意一项命中即生效。
  */
 export const NEGATIVE_PROMPT_PRESETS: NegativePromptPreset[] = [
