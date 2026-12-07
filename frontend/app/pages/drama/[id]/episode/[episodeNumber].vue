@@ -3002,6 +3002,7 @@ import { showShotTailCell, transitionTailDetailLabel } from '~/utils/transition-
 import { useEpisodePipeline } from '~/composables/useEpisodePipeline'
 import { useStoryboardPlanner } from '~/composables/useStoryboardPlanner'
 import { isStyleUnselected, STYLE_GATE_HINT, STYLE_CLEARED_HINT } from '~/utils/style-gate'
+import { episodeApiUrl, readableErrorMessage } from '~/utils/episode-api-url'
 import { useStyleThumbs } from '~/composables/useStyleThumbs'
 import { useStylePresets } from '~/composables/useStylePresets'
 import { useConfigLoading } from '~/composables/useConfigLoading'
@@ -4092,13 +4093,14 @@ async function refreshImagePrompts() {
   if (refreshingImagePrompts.value) return
   const n = sbs?.length ?? 0
   if (!confirm(`只更新本集 ${n} 镜的提示词（不扣费）；要看到新画风还需重新生图（扣费）。\n\n确定继续？`)) return
+  if (!epId.value) { toast.error('拿不到当前集的 id（剧集还没加载好），刷新页面再试'); return }
   refreshingImagePrompts.value = true
   try {
-    const res: any = await $fetch(`/api/v1/episodes/${epId}/refresh-image-prompts`, { method: 'POST', body: {} })
+    const res: any = await $fetch(episodeApiUrl(epId.value, 'refresh-image-prompts'), { method: 'POST', body: {} })
     toast.success(res?.notice || `已更新 ${res?.refreshed ?? 0} 镜的提示词`)
     await refresh()
   } catch (err: any) {
-    toast.error(err?.message || '重刷提示词失败')
+    toast.error(readableErrorMessage(err, '重刷提示词失败（不扣费，可稍后重试）'))
   } finally {
     refreshingImagePrompts.value = false
   }
@@ -4162,13 +4164,14 @@ async function recommendStyle() {
   recommendingStyle.value = true
   styleCandidates.value = []
   stylePanelOpen.value = true
+  if (!epId.value) { toast.error('拿不到当前集的 id（剧集还没加载好），刷新页面再试'); return }
   try {
-    const res: any = await $fetch(`/api/v1/episodes/${epId}/recommend-style`, { method: 'POST', body: {} })
+    const res: any = await $fetch(episodeApiUrl(epId.value, 'recommend-style'), { method: 'POST', body: {} })
     if (res?.ok === false) { toast.error(res?.message || '推荐画风失败 (可手动选画风, 不影响拆解)'); return }
     styleCandidates.value = res?.candidates || []
     if (!styleCandidates.value.length) toast.error('没拿到可用候选, 可手动选画风')
   } catch (err: any) {
-    toast.error(err?.message || '推荐画风失败 (可手动选画风, 不影响拆解)')
+    toast.error(readableErrorMessage(err, '推荐画风失败 (可手动选画风, 不影响拆解)'))
   } finally {
     recommendingStyle.value = false
   }
