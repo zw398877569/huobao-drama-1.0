@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import {
   VISUAL_STYLES,
   LEGACY_CINEMATIC_TAIL,
+  isPhotorealStyle,
   LEGACY_TAIL_MARKERS,
   composeFinalImagePrompt,
   prepareStyleSlot,
@@ -184,8 +185,24 @@ try {
     shawOut.prompt.indexOf('shaw brothers vintage film aesthetic')
     < shawOut.prompt.indexOf(sb.subject_after_rewrite.slice(0, 40)),
     { head: shawOut.prompt.slice(0, 120) })
+
+  // ★ PM 2026-12-07 补充要求点名的这一条: 『我属不属于写实/电影感家族』也必须由预设自己声明。
+  //   邵氏是电影感家族 ⇒ 若它被误判成【非写实】, 给模型的指令会变成"不要往写实/电影感方向带",
+  //   正好把邵氏往反方向压 ⇒ 这里把它钉死: 判定看预设声明, 不看 slug。
+  check('未来风格(邵氏): 属于写实/电影感家族 (由预设声明, 不是 slug 判断)',
+    isPhotorealStyle('shaw') === true, { photoreal: isPhotorealStyle('shaw') })
 } finally {
   VISUAL_STYLES.pop()
+}
+
+// 现有 7 个预设的写实家族判定 (零回归 pin): 写实/电影感 = 是; 其余 5 种 = 否。
+for (const [slug, expected] of [
+  ['realistic', true], ['cinematic', true],
+  ['anime', false], ['ink', false], ['ghibli', false], ['comic', false], ['watercolor', false],
+] as const) {
+  const def = resolveVisualStyle(slug)
+  check(`${def.label}(${slug}): 写实家族判定 == 预设声明 (${expected ? '是' : '否'})`,
+    isPhotorealStyle(slug) === expected, { photoreal: isPhotorealStyle(slug), expected })
 }
 
 // ★ 静态核查: 判定代码里不许出现按 slug 写死的白名单 (口径修订的硬要求)
@@ -238,6 +255,11 @@ for (const def of VISUAL_STYLES) {
 group('AC4 禁模型自写画风词 (①模型环节约束 ②代码层兜底只作用风格位 ③与质量清单不混)')
 
 const sanitizerSrc = readSrc('backend/src/utils/prompt-sanitizer.ts')
+// ★ 模型环节规则 I 的措辞分支必须由 isPhotorealStyle(style) 驱动 ——
+//   而它读的是【预设自带声明】⇒ 加新画风不用回来改判定代码。
+check('模型规则 I 的措辞由 isPhotorealStyle(style) 驱动 (= 预设声明, 非 slug 判断)',
+  /isPhotorealStyle\(\s*style\s*\)/.test(sanitizerSrc)
+  && !/slug\s*===\s*['"]/.test(sanitizerSrc))
 check('① 模型环节有明确约束 (只写内容与动作, 不写画风/风格/质感/影调/写实程度)',
   sanitizerSrc.includes('不要输出任何【画风 / 风格 / 质感 / 影调 / 写实程度】的词'))
 check('① 旧的规则 E ("末尾追加 cinematic still...") 已从模型指令里删掉',
