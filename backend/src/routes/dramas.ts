@@ -71,7 +71,9 @@ app.post('/', async (c) => {
     title: body.title,
     description: body.description,
     genre: body.genre,
-    style: body.style,
+    // ★ msg-20261207-024 组 C: 建集时画风可留空 ⇒ 落 NULL (空串会让下游分不清"没选"与"选了空")
+    //   全链路兜底: resolveVisualStyle(null) → 写实 (VISUAL_STYLES[0]); 拆解/生图各环节都不报错
+    style: body.style ? String(body.style) : null,
     // 2026-09-23: 角色美学独立维度, nullable, 默认 null → 代码 fallback 'neutral'
     characterAesthetic: body.character_aesthetic ?? null,
     tags: body.tags ? JSON.stringify(body.tags) : null,

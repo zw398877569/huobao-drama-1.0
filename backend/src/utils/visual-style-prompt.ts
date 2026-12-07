@@ -672,6 +672,24 @@ export function composeFinalImagePrompt(input: ComposeFinalImagePromptInput): Co
  * 画风词表 (断言台用): 所有风格 token + 旧尾巴 marker 的合集。
  * AC1(d)「最终提示词里的画风 token 集合 == 风格预设定义的集合(不多不少)」用它来判"有没有多出来的画风词"。
  */
+/**
+ * 【所有画风词】总词表 (全部预设的 keywords + conflictWords 的并集 + 旧尾巴 marker)。
+ *
+ * ★ 这不是相冲词表 —— 相冲词表仍然【逐风格独立】(AC2 硬要求)。这张表只有一个用途:
+ *   组 B『按当前剧集画风重刷』时, 把风格位里的【旧画风痕迹】(中文画风名 / 画风词) 一次清干净
+ *   —— 换画风之后旧画风不能继续留在风格位里 (否则新图里两套画风混着)。
+ * ★ 它不进生图链路 (生图链路只认逐风格的相冲词表), 只在重刷这一个动作里用。
+ */
+export function styleWordLexicon(): string[] {
+  const out: string[] = []
+  for (const s of VISUAL_STYLES) {
+    out.push(...s.keywords)
+    out.push(...s.conflictWords)
+  }
+  out.push(...LEGACY_TAIL_MARKERS)
+  return Array.from(new Set(out.map((w) => String(w || '').trim()).filter(Boolean)))
+}
+
 export function styleVocabulary(): string[] {
   const out: string[] = []
   for (const s of VISUAL_STYLES) {

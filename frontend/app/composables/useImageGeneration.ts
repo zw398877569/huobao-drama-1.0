@@ -550,7 +550,7 @@ export function useImageGeneration(deps: Deps) {
       const frameRole = frameType === 'first_frame' ? 'first' : 'last'
       sections.push(
         '# 下游视频模型: MiniMax H3 — 此图为 ' + frameRole + ' 帧输入；' +
-        '构图需稳定单一主体 + 半身/全身景别 + 自然光影 + 半写实电影感；' +
+        '构图需稳定单一主体 + 半身/全身景别 + 自然光影 + 与本集画风一致；' +
         '避免极端运镜、动作模糊、文字水印、多余人物'
       )
     }

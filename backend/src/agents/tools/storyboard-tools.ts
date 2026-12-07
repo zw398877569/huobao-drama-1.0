@@ -595,11 +595,11 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
       if (mode === 'multi_ref') {
         const sb = shots[0]
         const payload = {
-          grid_prompt: `${stylePreset.positiveShotTokens}，${sb.description}，专业摄影，4K分辨率，${rows}x${cols} 宫格统一风格参考图`,
+          grid_prompt: `${stylePreset.positiveShotTokens}，${sb.description}，4K分辨率，${rows}x${cols} 宫格统一风格参考图`,
           cell_prompts: shots.map(s => ({
             shot_number: s.shot_number,
             frame_type: 'reference',
-            prompt: `${stylePreset.positiveShotTokens}，${s.description}，专业摄影，4K分辨率，统一风格`,
+            prompt: `${stylePreset.positiveShotTokens}，${s.description}，4K分辨率，统一风格`,
           })),
         }
         logTaskSuccess('StoryboardTool', 'grid-prompt-complete', { episodeId, cells: payload.cell_prompts.length, mode })
@@ -612,12 +612,12 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
           cellPrompts.push({
             shot_number: s.shot_number,
             frame_type: 'first_frame',
-            prompt: `${stylePreset.positiveShotTokens}，${s.description}，${s.shot_type || ''}，专业摄影，${rows}x${cols} 宫格风格统一`,
+            prompt: `${stylePreset.positiveShotTokens}，${s.description}，${s.shot_type || ''}，${rows}x${cols} 宫格风格统一`,
           })
           cellPrompts.push({
             shot_number: s.shot_number,
             frame_type: 'last_frame',
-            prompt: `${stylePreset.positiveShotTokens}，${s.description}，${s.shot_type || ''}，专业摄影，${rows}x${cols} 宫格风格统一`,
+            prompt: `${stylePreset.positiveShotTokens}，${s.description}，${s.shot_type || ''}，${rows}x${cols} 宫格风格统一`,
           })
         }
         const payload = {
@@ -632,10 +632,10 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
       const cellPrompts = shots.slice(0, rows * cols).map(s => ({
         shot_number: s.shot_number,
         frame_type: 'first_frame',
-        prompt: `电影级高质量首帧，${s.description}，${s.shot_type || ''}，专业摄影，${rows}x${cols} 宫格风格统一`,
+        prompt: `${stylePreset.positiveShotTokens}，${s.description}，${s.shot_type || ''}，${rows}x${cols} 宫格风格统一`,
       }))
       const payload = {
-        grid_prompt: `${shots.length}个镜头首帧拼图，${shots.map(s => s.description).join(' | ')}，电影级画面，专业摄影，${rows}行${cols}列风格统一`,
+        grid_prompt: `${shots.length}个镜头首帧拼图，${shots.map(s => s.description).join(' | ')}，${stylePreset.positiveShotTokens}，${rows}行${cols}列风格统一`,
         cell_prompts: cellPrompts,
       }
       logTaskSuccess('StoryboardTool', 'grid-prompt-complete', { episodeId, cells: payload.cell_prompts.length, mode })
@@ -983,7 +983,7 @@ export async function runGenerateShotPrompts(params: {
     const sceneImgRef = scene?.imageUrl ? `参考图:场景[${scene.location} · ${scene.imageUrl}]，` : ''
     // H3 感知 hint
     const h3ImageHint = isH3
-      ? '下游视频模型:H3 — 此图为分镜首/尾帧参考；构图需稳定单一主体+半身/全身景别+自然光影+半写实电影感;避免极端运镜、动作模糊、文字水印、多余人物。'
+      ? '下游视频模型:H3 — 此图为分镜首/尾帧参考；构图需稳定单一主体+半身/全身景别+自然光影+与本集画风一致;避免极端运镜、动作模糊、文字水印、多余人物。'
       : ''
     const sceneLight = scene?.prompt
       ? `场景:${scene.location}${scene.time}，${scene.prompt}`

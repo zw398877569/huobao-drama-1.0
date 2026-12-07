@@ -122,7 +122,8 @@
             </label>
             <label class="field">
               <span class="field-label">视觉风格</span>
-              <BaseSelect v-model="form.style" :options="styleSelectOptions" placeholder="选择风格" searchable />
+              <!-- ★ msg-20261207-024 组 C: 建集时画风【不再必填】—— 可以留空, 建完集按剧本推荐再选 -->
+              <BaseSelect v-model="form.style" :options="styleSelectOptions" placeholder="可稍后再选（建集后按剧本推荐）" searchable />
             </label>
           </div>
           <label class="field">

@@ -1343,6 +1343,38 @@
           <div v-else-if="prodTab === 'shots'" class="prod-content">
             <div class="prod-section-bar">
               <span class="dim" style="font-size:12px">{{  sbs?.length ?? 0  }} 个镜头</span>
+              <!-- ★ msg-20261207-024 组 B: 按当前剧集画风重刷本集全片 image_prompt (零扣费: 只改提示词, 不生图) -->
+              <button
+                class="btn btn-sm"
+                :disabled="refreshingImagePrompts || !sbs?.length"
+                :title="'按当前剧集画风重刷本集全部镜头的 image_prompt —— 只更新提示词 (不扣费); 要看到新画风还需重新生图 (扣费)'"
+                @click="refreshImagePrompts"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+                {{ refreshingImagePrompts ? '重刷中…' : '按画风重刷提示词' }}
+              </button>
+              <!-- ★ msg-20261207-024 组 C: 按这个剧本推荐画风 (只调文本模型; ★ 推荐只展示, 必须人点选才写入) -->
+              <button
+                class="btn btn-sm"
+                :disabled="recommendingStyle || !epId"
+                :title="'读这一集的剧本 → 推荐 3~5 种画风 (只给建议, 不会自动改剧集画风)'"
+                @click="recommendStyle"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 5.4L19.5 10l-5.4 1.6L12 17l-2.1-5.4L4.5 10l5.4-1.6z"/></svg>
+                {{ recommendingStyle ? '推荐中…' : '按剧本推荐画风' }}
+              </button>
+              <!-- ★ msg-20261207-024 组 C: 推荐结果【只展示不写入】—— 必须点一下才改剧集画风 -->
+              <div v-if="styleCandidates.length" class="style-rec-panel">
+                <div class="dim" style="font-size:11px">★ 推荐只是建议 —— 点一下才会改剧集画风:</div>
+                <div v-for="c in styleCandidates" :key="c.slug" class="style-rec-item">
+                  <button class="btn btn-sm" :title="'用这个画风: ' + (c.look || '')" @click="applyRecommendedStyle(c.slug)">
+                    {{ c.rank }}. {{ c.label }}
+                  </button>
+                  <span class="dim" style="font-size:11px">{{ c.reason }}</span>
+                  <span class="dim" style="font-size:11px">适合: {{ c.genre }}</span>
+                  <span class="dim" style="font-size:11px">{{ c.look }}</span>
+                </div>
+              </div>
               <span class="tag mono">{{  shotImgCount  }}/{{  sbs?.length ?? 0  }} 已有帧图</span>
               <button class="btn btn-sm model-btn" @click="modelPopoverTab = modelPopoverTab === 'shots' ? null : 'shots'" :title="'切换图片模型: ' + currentModelLabel">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -4009,6 +4041,53 @@ onBeforeUnmount(() => {
 
 // ★ Sprint 26 Task B: 已删集提示只弹一次 (refresh 会被多次调用)
 const episodeDeletedNotified = ref(false)
+
+// ★ msg-20261207-024 组 B —— 按当前剧集画风重刷本集全片 image_prompt (零扣费: 只重组提示词, 不生图)
+const refreshingImagePrompts = ref(false)
+async function refreshImagePrompts() {
+  if (refreshingImagePrompts.value) return
+  const n = sbs?.length ?? 0
+  if (!confirm(`只更新本集 ${n} 镜的提示词（不扣费）；要看到新画风还需重新生图（扣费）。\n\n确定继续？`)) return
+  refreshingImagePrompts.value = true
+  try {
+    const res: any = await $fetch(`/api/v1/episodes/${epId}/refresh-image-prompts`, { method: 'POST', body: {} })
+    toast.success(res?.notice || `已更新 ${res?.refreshed ?? 0} 镜的提示词`)
+    await refresh()
+  } catch (err: any) {
+    toast.error(err?.message || '重刷提示词失败')
+  } finally {
+    refreshingImagePrompts.value = false
+  }
+}
+
+// ★ msg-20261207-024 组 C —— 按这个剧本推荐画风 (只调文本模型; ★ 只展示不写入, 必须人点选)
+const recommendingStyle = ref(false)
+const styleCandidates = ref<any[]>([])
+async function recommendStyle() {
+  if (recommendingStyle.value) return
+  recommendingStyle.value = true
+  styleCandidates.value = []
+  try {
+    const res: any = await $fetch(`/api/v1/episodes/${epId}/recommend-style`, { method: 'POST', body: {} })
+    if (res?.ok === false) { toast.error(res?.message || '推荐画风失败 (可手动选画风, 不影响拆解)'); return }
+    styleCandidates.value = res?.candidates || []
+    if (!styleCandidates.value.length) toast.error('没拿到可用候选, 可手动选画风')
+  } catch (err: any) {
+    toast.error(err?.message || '推荐画风失败 (可手动选画风, 不影响拆解)')
+  } finally {
+    recommendingStyle.value = false
+  }
+}
+async function applyRecommendedStyle(slug: string) {
+  try {
+    await dramaAPI.update(dramaId, { style: slug })
+    toast.success('已按你选中的画风更新剧集')
+    styleCandidates.value = []
+    await refresh()
+  } catch (err: any) {
+    toast.error(err?.message || '更新画风失败')
+  }
+}
 
 async function refresh() {
   try {
@@ -7201,5 +7280,29 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
   border-radius: 8px;
   font-size: 12px;
   color: var(--text-1);
+}
+
+/* ★ msg-20261207-024 组 C: 画风推荐候选面板 (只展示, 点一下才写入) */
+.style-rec-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 8px;
+  background: var(--bg-2, rgba(255, 255, 255, 0.03));
+  font-size: 12px;
+}
+.style-rec-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 6px;
+  background: var(--bg-1, rgba(255, 255, 255, 0.05));
+  font-size: 11px;
 }
 </style>

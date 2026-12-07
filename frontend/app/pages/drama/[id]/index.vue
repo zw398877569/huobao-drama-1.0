@@ -233,6 +233,14 @@
           <label class="field">
             <span class="field-label">视觉风格</span>
             <BaseSelect v-model="editForm.style" :options="styleSelectOptions" placeholder="选择风格" searchable />
+            <!-- ★ msg-20261207-024 组 E: 画风样例图 (image_type='style_thumbnail' + style=<slug>) -->
+            <img
+              v-if="styleThumbUrl"
+              :src="styleThumbUrl"
+              class="style-thumb"
+              alt="画风样例"
+            />
+            <p v-else class="dim" style="font-size:11px; margin:4px 0 0">该画风暂无样例图</p>
           </label>
           <label class="field">
             <span class="field-label">角色美学</span>
@@ -259,7 +267,22 @@ const drama = ref(null)
 
 // 风格 label 来自后端, 单一来源
 const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
-onMounted(() => { loadStylePresets() })
+// ★ msg-20261207-024 组 E: 画风样例图 —— 生图记录里 image_type='style_thumbnail' + style=<slug>
+//   (零 schema 变更: 这两列本来就存在, 全库原本为空)。样例图缺失时不报错, 只是不显示。
+const styleThumbs = ref({})
+async function loadStyleThumbs() {
+  try {
+    const rows = await $fetch('/api/v1/images', { query: { image_type: 'style_thumbnail' } })
+    const map = {}
+    for (const r of rows || []) {
+      const slug = r?.style || r?.styleSlug
+      const url = r?.image_url || r?.imageUrl
+      if (slug && url && !map[slug]) map[slug] = url
+    }
+    styleThumbs.value = map
+  } catch { /* 样例图可有可无 —— 拿不到就不显示, 不影响选画风 */ }
+}
+onMounted(() => { loadStylePresets(); loadStyleThumbs() })
 
 const dramaId = Number(route.params.id)
 const addDialog = ref(false)
@@ -268,6 +291,8 @@ const creatingEpisode = ref(false)
 const editStyle = ref(false)
 const savingStyle = ref(false)
 const editForm = ref({ style: '', character_aesthetic: 'neutral' })
+// ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
+const styleThumbUrl = computed(() => (editForm.value.style ? styleThumbs.value[editForm.value.style] || '' : ''))
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
 const styleSelectOptions = computed(() =>
   stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
@@ -775,5 +800,15 @@ onMounted(() => { load(); loadConfigs() })
     flex-direction: column;
     align-items: stretch;
   }
+}
+
+/* ★ msg-20261207-024 组 E: 画风样例图 */
+.style-thumb {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 8px;
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 8px;
 }
 </style>

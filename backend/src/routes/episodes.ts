@@ -7,6 +7,9 @@ import { toSnakeCaseArray, toSnakeCase } from '../utils/transform.js'
 // ★ Sprint 47 单 189 (PM msg-20261115-189): 已有剧集补齐本镜剧情目的
 import { backfillEpisodeDramaticFunction } from '../services/dramatic-function-backfill.js'
 import { logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+// ★ msg-20261207-024 组 B/C: 重刷本集提示词 (零扣费) + 按剧本推荐画风 (只调文本模型, 只展示不写入)
+import { refreshShotImagePrompt } from '../services/image-prompt-refresh.js'
+import { recommendStylesForScript } from '../services/style-recommendation.js'
 
 const app = new Hono()
 
@@ -400,6 +403,100 @@ app.get('/:id/pipeline-status', async (c) => {
       merge_episode: { status: latestMerge?.status === 'completed' ? 'done' : (latestMerge ? latestMerge.status : 'pending'), merged_url: latestMerge?.mergedUrl },
     },
   })
+})
+
+// ══════════════════════════════════════════════════════════════════════════
+// ★ msg-20261207-024 组 B —— 按当前剧集画风重刷本集全片 image_prompt
+//   只重组提示词 (零扣费): 不重跑拆解 / 不调 LLM / 不生图。
+//   ★ 只作用【本集】(不跨集、不回溯其它集)。dry_run=true 时只算影响面不写库 (前端确认框用)。
+// ══════════════════════════════════════════════════════════════════════════
+app.post('/:id/refresh-image-prompts', async (c) => {
+  const id = Number(c.req.param('id'))
+  const body = await c.req.json().catch(() => ({} as any))
+  const dryRun = body?.dry_run === true
+  const [ep] = db.select({
+    id: schema.episodes.id,
+    dramaId: schema.episodes.dramaId,
+    title: schema.episodes.title,
+  }).from(schema.episodes).where(eq(schema.episodes.id, id)).all()
+  if (!ep) return notFound(c, 'Episode not found')
+
+  const [drama] = db.select({ style: schema.dramas.style })
+    .from(schema.dramas).where(eq(schema.dramas.id, ep.dramaId)).all()
+  const style = drama?.style ?? null
+
+  const rows = db.select({
+    id: schema.storyboards.id,
+    imagePrompt: schema.storyboards.imagePrompt,
+    permanent: schema.storyboards.imagePromptPermanent,
+    description: schema.storyboards.description,
+    plotState: schema.storyboards.imagePromptPlotState,
+  }).from(schema.storyboards).where(eq(schema.storyboards.episodeId, id)).all()
+
+  const results = rows.map((r) => refreshShotImagePrompt({
+    imagePrompt: r.imagePrompt,
+    permanent: r.permanent,
+    description: r.description,
+    plotState: r.plotState,
+    style,
+  }))
+  const changedCount = results.filter((r) => r.changed).length
+
+  if (!dryRun) {
+    const ts = now()
+    rows.forEach((r, i) => {
+      const out = results[i]
+      if (!out || !out.changed) return
+      // ★ 只写 image_prompt 一列 —— 时长/台词/角色/道具关联等一律不动 (AC6)
+      db.update(schema.storyboards)
+        .set({ imagePrompt: out.prompt, updatedAt: ts })
+        .where(eq(schema.storyboards.id, r.id))
+        .run()
+    })
+  }
+
+  logTaskSuccess('EpisodeAPI', 'refresh-image-prompts', {
+    episodeId: id,
+    style,
+    total: rows.length,
+    changed: changedCount,
+    dryRun,
+  })
+  return success(c, {
+    episode_id: id,
+    style_slug: results[0]?.styleSlug ?? null,
+    total_shots: rows.length,
+    refreshed: changedCount,
+    dry_run: dryRun,
+    cost: 'free',
+    notice: `只更新 ${changedCount} 镜的提示词（不扣费）；要看到新画风还需重新生图（扣费）`,
+  })
+})
+
+// ══════════════════════════════════════════════════════════════════════════
+// ★ msg-20261207-024 组 C —— 按这个剧本推荐画风 (只调文本模型; ★ 只展示不写入)
+//   推荐结果绝不写进 dramas.style —— 必须由人点选 (前端 PUT /dramas/:id { style }) 才生效。
+//   失败时返回 ok:false, 不阻断拆解流程。
+// ══════════════════════════════════════════════════════════════════════════
+app.post('/:id/recommend-style', async (c) => {
+  const id = Number(c.req.param('id'))
+  const [ep] = db.select({
+    id: schema.episodes.id,
+    scriptContent: schema.episodes.scriptContent,
+    content: schema.episodes.content,
+  }).from(schema.episodes).where(eq(schema.episodes.id, id)).all()
+  if (!ep) return notFound(c, 'Episode not found')
+  const script = ep.scriptContent || ep.content || ''
+  if (!script.trim()) {
+    return success(c, { ok: false, candidates: [], message: '这一集还没有剧本, 先把剧本写好再推荐画风' })
+  }
+  try {
+    const result = await recommendStylesForScript(script)
+    return success(c, { ok: true, candidates: result.candidates, applied: false })
+  } catch (err: any) {
+    logTaskWarn('EpisodeAPI', 'recommend-style-failed', { episodeId: id, error: err?.message || String(err) })
+    return success(c, { ok: false, candidates: [], message: err?.message || '推荐画风失败, 可手动选择画风（不阻断拆解）' })
+  }
 })
 
 export default app

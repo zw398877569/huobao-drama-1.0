@@ -14,6 +14,10 @@ import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuc
 import { isTransitionTailShot } from '../services/transition-tail-frame.js'
 // ★ msg-20261207-023: 剧集画风 —— 镜头图的画风 token / 固定尾巴按 drama.style 走
 import { lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
+// ★ msg-20261207-024 组 D③ (1.5): 镜头图的角色外貌块要吃 drama.characterAesthetic (角色立绘一直吃, 镜头图没吃)
+import { injectCharacterAestheticIntoPrompt, ensureAestheticTokensInPrompt } from '../utils/shot-aesthetic-injection.js'
+// ★ msg-20261207-024 组 E: 画风样例图 —— 直接本地组提示词 (画风 token + 同风格尾), 不走 LLM 改写
+import { composeFinalImagePrompt } from '../utils/visual-style-prompt.js'
 
 const app = new Hono()
 
@@ -24,6 +28,15 @@ function resolveDramaStyle(body: any): string | null {
   const [drama] = db.select({ style: schema.dramas.style })
     .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
   return drama?.style ?? null
+}
+
+/** ★ msg-20261207-024 组 D③ (1.5): 取该图的剧集角色美学 (镜头图的角色外貌块要吃它) */
+function resolveDramaCharacterAesthetic(body: any): string | null {
+  const dramaId = body?.drama_id ?? lookupDramaIdByStoryboardId(body?.storyboard_id) ?? null
+  if (!dramaId) return null
+  const [drama] = db.select({ aesthetic: schema.dramas.characterAesthetic })
+    .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
+  return drama?.aesthetic ?? null
 }
 
 /**
@@ -135,6 +148,20 @@ app.post('/', async (c) => {
     //   ★ 走的是下面那条现成的 <screen_text> 通路 (mask → sanitize → restore) → 不另写一套。
     let promptInput = body.prompt
     let injectedPropTexts: { name: string; texts: string[] }[] = []
+    // ★ msg-20261207-024 组 D③ (1.5): 镜头图的角色外貌块补上角色美学 token (只对镜头图, 只【补】不砍)
+    const dramaAesthetic = isShotFrame ? resolveDramaCharacterAesthetic(body) : null
+    if (dramaAesthetic) {
+      const injected = injectCharacterAestheticIntoPrompt(promptInput, dramaAesthetic)
+      if (injected.injected) {
+        promptInput = injected.text
+        logTaskProgress('ImageAPI', 'character-aesthetic-injected', {
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: injected.reason,
+          hint: '镜头图的角色外貌块补了 drama.characterAesthetic 的正向 token (角色立绘一直有, 镜头图之前没有)',
+        })
+      }
+    }
     if (isShotFrame && body.storyboard_id) {
       const sbId = Number(body.storyboard_id)
       const links = db.select({ propId: schema.storyboardProps.propId })
@@ -146,7 +173,8 @@ app.post('/', async (c) => {
         const { block, injected } = buildPropScreenTextInjection(propRows)
         if (block) {
           injectedPropTexts = injected
-          promptInput = `${body.prompt}, ${block}`
+          // ★ 用 promptInput (不是 body.prompt) —— 角色美学 token 不能被道具文字那步覆盖掉
+          promptInput = `${promptInput}, ${block}`
           logTaskProgress('ImageAPI', 'prop-screen-text-injected', {
             storyboardId: sbId,
             dramaId: body.drama_id,
@@ -164,11 +192,23 @@ app.post('/', async (c) => {
     //   · dramaStyle   —— 剧集画风 (决定画风 token + 固定尾巴 + 相冲词)
     //   · styleSlot    —— 本镜的风格位 (image_prompt_permanent.scene_aesthetic)
     //                    只有这一段会被剥相冲的画风词, 主体/场景/台词一字不动 (AC4②)
-    const dramaStyle = resolveDramaStyle(body)
+    // ★ msg-20261207-024 组 E: 画风样例图 —— image_type='style_thumbnail' 时【显式指定画风 slug】,
+    //   并且【不走 LLM 改写】(样例图不烧 LLM token; 提示词本地按画风层组好: token 前置 + 同风格尾)。
+    //   ★ 只对样例图生效 —— 普通资产(角色/场景/道具/镜头)的画风来源一个字不变。
+    const isStyleThumbnail = String(body?.image_type || '') === 'style_thumbnail'
+    const styleOverride = isStyleThumbnail && body?.style ? String(body.style) : null
+    const dramaStyle = styleOverride ?? resolveDramaStyle(body)
     const styleSlot = body.storyboard_id ? resolveStoryboardStyleSlot(Number(body.storyboard_id)) : null
 
     let safePrompt: string
-    if (isShotFrame) {
+    if (isStyleThumbnail) {
+      // ★ 组 E 样例图: 本地组提示词, 零 LLM 调用 (画风 token 前置 + 该风格自己声明的尾)
+      safePrompt = composeFinalImagePrompt({
+        style: dramaStyle,
+        assetKind: 'shot',
+        subject: promptInput,
+      }).prompt
+    } else if (isShotFrame) {
       const masked = maskScreenText(wrapQuotedAsScreenText(promptInput))
       const sanitized = await sanitizeImagePrompt(masked.text, { kind: imageKind, style: dramaStyle, styleSlot })
       safePrompt = restoreScreenText(sanitized, masked.items)
@@ -181,6 +221,18 @@ app.post('/', async (c) => {
     if (injectedPropTexts.length) {
       safePrompt = `${safePrompt}, ${SCREEN_TEXT_VERBATIM_SUFFIX}`
     }
+    // ★ msg-20261207-024 组 D③ (1.5): 兜底 —— 两道 LLM 工序可能把 token 改写掉 ⇒ 补一句保证送到 provider 的提示词里有它
+    if (dramaAesthetic) {
+      const ensured = ensureAestheticTokensInPrompt(safePrompt, dramaAesthetic)
+      if (ensured.injected) {
+        safePrompt = ensured.text
+        logTaskProgress('ImageAPI', 'character-aesthetic-token-appended', {
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: ensured.reason,
+        })
+      }
+    }
     const id = await generateImage({
       storyboardId: body.storyboard_id,
       dramaId: body.drama_id,
@@ -191,6 +243,9 @@ app.post('/', async (c) => {
       size: body.size,
       referenceImages: body.reference_images,
       frameType: body.frame_type,
+      // ★ msg-20261207-024 组 E: 样例图的 image_type / style 落进【现有两列】(全库原本为空 ⇒ 零 schema 变更)
+      imageType: isStyleThumbnail ? 'style_thumbnail' : null,
+      style: styleOverride,
       configId,
     })
 
@@ -217,11 +272,16 @@ app.get('/', async (c) => {
   const storyboardId = c.req.query('storyboard_id')
   const dramaId = c.req.query('drama_id')
   const episodeId = c.req.query('episode_id')
+  // ★ msg-20261207-024 组 E: 按画风 slug / 按 image_type 查 (画风样例图: image_type='style_thumbnail' + style='<slug>')
+  const styleSlug = c.req.query('style')
+  const imageType = c.req.query('image_type')
 
   let rows = db.select().from(schema.imageGenerations).all()
 
   if (storyboardId) rows = rows.filter(r => r.storyboardId === Number(storyboardId))
   if (dramaId) rows = rows.filter(r => r.dramaId === Number(dramaId))
+  if (styleSlug) rows = rows.filter(r => r.style === styleSlug)
+  if (imageType) rows = rows.filter(r => r.imageType === imageType)
   // episode_id: 通过 storyboards 表关联过滤，避免跨集宫格历史混在一起
   if (episodeId) {
     const episodeStoryboardIds = db.select({ id: schema.storyboards.id })

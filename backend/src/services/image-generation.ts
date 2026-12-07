@@ -35,6 +35,10 @@ interface GenerateImageParams {
   size?: string
   referenceImages?: string[]
   frameType?: string
+  /** ★ msg-20261207-024 组 E: 生图记录的业务类型 (例: 'style_thumbnail' 画风样例图) —— 现有列, 全库原本为空 */
+  imageType?: string | null
+  /** ★ msg-20261207-024 组 E: 画风 slug (组 E 用来按风格查样例图) —— 现有列, 全库原本为空 */
+  style?: string | null
   configId?: number
 }
 
@@ -77,6 +81,8 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     provider: config.provider,
     size: effectiveSize,
     frameType: params.frameType,
+    imageType: params.imageType ?? null,
+    style: params.style ?? null,
     referenceImages: params.referenceImages ? JSON.stringify(params.referenceImages) : null,
     status: 'processing',
     createdAt: ts,
