@@ -106,6 +106,10 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     hint: '都市写实 / 职场情感 / 家庭伦理',
     keywords: ['realistic', '写实', '真人', 'photorealistic'],
     shotTokens: 'photorealistic cinematography, natural lighting, realistic film still',
+    // 2026-09-23 PM msg-20260923-002 fix #2: 回退 93e3e81 — realistic preset 不再硬绑东亚脸
+    //   角色美学 (east-asian / western / neutral) 改由 drama.characterAesthetic 独立维度控制
+    //   candidate CHARACTER_AESTHETICS 注入点见 routes/characters.ts + storyboard-tools.ts
+    //   ★ 本预设只管【画风】(shotTokens / characterTokens), 角色美学不在这条线上 —— 别把它绑回来。
     characterTokens: 'photorealistic character portrait, natural skin texture, candid photography, realistic proportions',
     // 写实/电影感 = 保留旧尾巴 (零回归)
     suffix: LEGACY_CINEMATIC_TAIL,
