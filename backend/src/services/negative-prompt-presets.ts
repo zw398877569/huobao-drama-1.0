@@ -11,7 +11,7 @@
 // ★ msg-20261207-023: 画风 token 的【单一事实源】挪到 utils/visual-style-prompt.ts (层 0 纯函数层)。
 //   这里改成从那边取 —— 两处维护迟早分叉, 分叉 = 画风静默失效。
 //   ★ token 字符串逐字不变 ⇒ /style-presets 接口输出不变 ⇒ 前端零回归。
-import { VISUAL_STYLES } from '../utils/visual-style-prompt.js'
+import { VISUAL_STYLES, resolveVisualStyle } from '../utils/visual-style-prompt.js'
 
 export interface NegativePromptPreset {
   /** 预设 ID（前端 chip 按钮的 key） */
@@ -63,14 +63,10 @@ export const STYLE_PRESETS: StylePreset[] = VISUAL_STYLES.map((s) => ({
  * 根据 drama.style 字符串匹配风格预设
  */
 export function getStylePreset(style?: string | null): StylePreset {
-  if (!style) return STYLE_PRESETS[0] // default to realistic
-  const lower = style.toLowerCase()
-  for (const preset of STYLE_PRESETS) {
-    if (preset.keywords.some((kw) => lower.includes(kw.toLowerCase()))) {
-      return preset
-    }
-  }
-  return STYLE_PRESETS[0] // fallback to realistic
+  // ★ msg-20261207-024 组 A: 委托给 resolveVisualStyle (单一事实源) ——
+  //   两处各写一套匹配逻辑 ⇒ 加新画风时迟早分叉 (分叉 = 画风静默失效)。
+  const def = resolveVisualStyle(style)
+  return STYLE_PRESETS.find((p) => p.slug === def.slug) || STYLE_PRESETS[0]
 }
 
 /**

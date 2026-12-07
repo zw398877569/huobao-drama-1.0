@@ -138,10 +138,13 @@ group('AC2 固定尾巴按风格预设自己声明 (加新画风 = 预设里多�
 //   = 在 VISUAL_STYLES 里多一条声明, 下面这个循环与判定代码都不用回来改。
 for (const def of VISUAL_STYLES) {
   const out = composeFinalImagePrompt({ style: def.slug, assetKind: 'shot', subject: sb.subject_after_rewrite })
-  const hasTail = LEGACY_TAIL_MARKERS.some((m) => out.prompt.includes(m))
+  // ★ msg-20261207-024 组 D①: 判定按【实际追加的那条尾巴】(out.suffix) ——
+  //   旧的 LEGACY_TAIL_MARKERS 判定只认那句旧电影感尾; 新增的【同风格安全尾】不是它, 用 marker 判会误报。
   const declared = Boolean(def.suffix)
   check(`${def.label}(${def.slug}): 尾巴有无 == 预设自己的声明 (声明=${declared ? '有' : '无'})`,
-    hasTail === declared, { hasTail, declared })
+    out.suffix === def.suffix && Boolean(out.suffix) === declared
+    && (!def.suffix || out.prompt.endsWith(def.suffix)),
+    { suffix: out.suffix, declared })
 }
 
 // 当前 7 个预设的声明快照 (零回归 pin)。
@@ -152,19 +155,25 @@ for (const slug of ['realistic', 'cinematic'] as const) {
   check(`${def.label}(${slug}): 仍保留那句旧电影感尾巴 (零回归)`,
     def.suffix === LEGACY_CINEMATIC_TAIL, def.suffix)
 }
+// ★ msg-20261207-024 组 D① (OBS-1): 这 5 种插画风各补了一条【同风格】安全尾 (不是那句旧电影感尾) ——
+//   非写实画风丢了旧尾会提高 content_policy_violation 命中率。写实/电影感两个冻结风格仍逐字保留旧尾。
 for (const slug of ['anime', 'ink', 'ghibli', 'comic', 'watercolor'] as const) {
   const def = resolveVisualStyle(slug)
-  check(`${def.label}(${slug}): 声明的尾巴为空 (不得出现那句电影感尾巴)`,
-    def.suffix === '', def.suffix)
+  check(`${def.label}(${slug}): 有一条【同风格】安全尾 (非空 + 不是那句旧电影感尾)`,
+    Boolean(def.suffix) && def.suffix !== LEGACY_CINEMATIC_TAIL
+    && !LEGACY_TAIL_MARKERS.some((m) => def.suffix.includes(m)),
+    def.suffix)
 }
 
 // ★ 关键自证: 临时加一个"未来的电影感风格"(邵氏 老港片) —— 只加一条声明,
 //   尾巴判定自动跟着走 (不用改任何判定代码), 且它带的是【它自己的尾】不是那句旧电影感尾巴。
+// ★ 探针 slug 不能再叫 'shaw' —— msg-20261207-024 组 A 已把【邵氏】正式加进 VISUAL_STYLES,
+//   而 resolveVisualStyle 现在是【slug 全等优先】⇒ 同 slug 的临时定义会被真定义盖掉 (探针失效)。
 const shawDef = {
-  slug: 'shaw',
-  label: '邵氏',
-  hint: '老港片电影感 (口径修订里点名的未来风格)',
-  keywords: ['shaw', '邵氏', 'shaw brothers'],
+  slug: 'shaw_future_probe',
+  label: '未来风格探针',
+  hint: '口径修订里点名的未来风格 (探针)',
+  keywords: ['shaw_future_probe', '未来风格探针'],
   shotTokens: 'shaw brothers vintage film aesthetic, warm tungsten lighting, 1960s Hong Kong cinema look',
   characterTokens: 'shaw brothers vintage film character portrait, 1960s Hong Kong cinema lighting',
   suffix: 'vintage Hong Kong film still, 1960s studio lighting, gentle film grain',
@@ -173,7 +182,7 @@ const shawDef = {
 }
 VISUAL_STYLES.push(shawDef as (typeof VISUAL_STYLES)[number])
 try {
-  const shawOut = composeFinalImagePrompt({ style: 'shaw', assetKind: 'shot', subject: sb.subject_after_rewrite })
+  const shawOut = composeFinalImagePrompt({ style: 'shaw_future_probe', assetKind: 'shot', subject: sb.subject_after_rewrite })
   check('未来风格(邵氏): 只加一条声明就带上【它自己的】尾巴',
     shawOut.prompt.includes('vintage Hong Kong film still, 1960s studio lighting, gentle film grain'),
     shawOut.prompt.slice(-160))
@@ -190,7 +199,7 @@ try {
   //   邵氏是电影感家族 ⇒ 若它被误判成【非写实】, 给模型的指令会变成"不要往写实/电影感方向带",
   //   正好把邵氏往反方向压 ⇒ 这里把它钉死: 判定看预设声明, 不看 slug。
   check('未来风格(邵氏): 属于写实/电影感家族 (由预设声明, 不是 slug 判断)',
-    isPhotorealStyle('shaw') === true, { photoreal: isPhotorealStyle('shaw') })
+    isPhotorealStyle('shaw_future_probe') === true, { photoreal: isPhotorealStyle('shaw_future_probe') })
 } finally {
   VISUAL_STYLES.pop()
 }

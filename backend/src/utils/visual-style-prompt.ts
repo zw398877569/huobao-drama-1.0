@@ -134,8 +134,11 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['anime', '动漫', '二次元', '漫画', 'manga', 'cartoon'],
     shotTokens: 'anime scene illustration, cel-shaded, vibrant color palette, anime key visual style',
     characterTokens: 'anime key visual, cel shading, vibrant color, official anime art style',
-    suffix: '',
-    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '手绘', 'hand-painted illustration'],
+    // ★ msg-20261207-024 组 D① (OBS-1): 每种非写实画风补一条【同风格】安全尾 (不是电影感尾)。
+    suffix: 'clean anime key art finish, crisp line accents',
+    // ★ msg-20261207-024 组 A: 去掉 'hand-painted illustration' —— 那是【水彩】自己的 token,
+    //   留着 = 选『动漫』会把『水彩』的词剥掉 (AC2 的『选了 A 不被剥成 B』)。
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '手绘'],
   },
   {
     slug: 'ink',
@@ -144,7 +147,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['ink', '水墨', '国画', '写意', 'xieyi', 'chinese painting'],
     shotTokens: 'ink wash background, traditional Chinese painting composition, soft brush stroke texture, generous negative space',
     characterTokens: 'traditional Chinese ink painting, brush stroke aesthetic, monochrome with selective color wash, xieyi freehand style',
-    suffix: '',
+    suffix: 'flowing brush contour, sparse composition',
     conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '二次元', 'anime', '动漫', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
   },
   {
@@ -154,7 +157,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['ghibli', '吉卜力', '宫崎骏', 'studio ghibli'],
     shotTokens: 'Studio Ghibli background art, watercolor texture, soft pastel, dreamy atmosphere',
     characterTokens: 'Studio Ghibli style, watercolor texture, soft pastel colors, Hayao Miyazaki art style',
-    suffix: '',
+    suffix: 'hand painted pastel background, warm gentle daylight',
     conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '赛博朋克', 'cyberpunk', '恐怖片', 'horror'],
   },
   {
@@ -164,8 +167,9 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['comic', '漫画', '美式', 'superhero', 'comic book'],
     shotTokens: 'comic book panel, bold ink lines, halftone shading, dynamic comic composition',
     characterTokens: 'American comic book art, ink linework, halftone shading, superhero comic aesthetic',
-    suffix: '',
-    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'anime', '二次元', '手绘', 'hand-painted illustration'],
+    suffix: 'bold ink contour, flat comic color fill',
+    // ★ msg-20261207-024 组 A: 同上 —— 'hand-painted illustration' 是【水彩】自己的 token, 不能出现在别的表里。
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'anime', '二次元', '手绘'],
   },
   {
     slug: 'watercolor',
@@ -174,8 +178,255 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['watercolor', '水彩', 'hand-painted', 'painting'],
     shotTokens: 'watercolor painting style, soft washes, paper texture, hand-painted illustration',
     characterTokens: 'watercolor illustration, soft washes, paper texture, hand-painted watercolor style',
-    suffix: '',
+    suffix: 'soft pigment wash, delicate paper bleed',
     conflictWords: [...PHOTOREAL_CONFLICT_WORDS, 'anime', '二次元', '动漫', '赛博朋克', 'cyberpunk'],
+  },
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ★ msg-20261207-024 组 A —— 新增 12 种画风 (追加在数组末尾 ⇒ 现有 7 种的解析顺序零回归)
+  //
+  // 【相冲词表逐风格独立 (AC2)】每张表写成字面量, 不从任何共享基表 spread ——
+  //   共用一张表 = 选了 A 也会剥掉 B 自己的词 (『选了 A 被剥成 B』)。
+  // ★ 不误伤硬规则: 新增画风的表里不许出现【别的画风自己的 token】(精确 token 比对),
+  //   也不许出现别的画风相冲词表里的词 ⇒ 断言台逐条机械判定 (scripts/assert/assert-visual-style-system-2.0.ts)。
+  // ═══════════════════════════════════════════════════════════════════════════
+  {
+    slug: 'shaw',
+    label: '邵氏老港片',
+    hint: '老港片 / 志怪 / 民国 / 武侠 / 年代戏',
+    keywords: ['shaw', '邵氏', 'shaw brothers', '老港片'],
+    // ★ 邵氏基准 token = PM 2026-12-07 拍板的 E 版 (年代感更重), 逐字不改。
+    shotTokens: '1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography',
+    characterTokens: '1960s Shaw Brothers period costume character portrait, warm tungsten stage lighting, stage makeup, painted studio backdrop, melodramatic period drama still',
+    // 写实/电影感家族 ⇒ 尾巴照旧 (PM 2026-12-07 拍板: 邵氏 = 保留旧电影感尾)。
+    suffix: LEGACY_CINEMATIC_TAIL,
+    photorealFamily: true,
+    conflictWords: [
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3d render', '3d-rendered', 'digital art', 'octane render',
+      '邵氏', '老港片',
+    ],
+  },
+  {
+    slug: 'republic_bw',
+    label: '民国黑白片',
+    hint: '民国 / 年代 / 悬疑 / 黑白胶片',
+    keywords: ['republic_bw', '民国', '黑白片', '银盐'],
+    shotTokens: 'silver gelatin monochrome emulsion, aged silver print texture, 1930s Shanghai studio portrait lighting, soft halation around highlights, deep charcoal shadows, vintage emulsion grain',
+    characterTokens: '1930s Shanghai period character portrait, silver gelatin monochrome, soft studio key light, faint halation, grayscale tonal range',
+    suffix: 'silver gelatin monochrome tone, soft halation glow, aged print patina',
+    photorealFamily: true,
+    conflictWords: [
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3d render', '3d-rendered', 'digital art', 'octane render',
+      '黑白片', '银盐', '民国老照片',
+    ],
+  },
+  {
+    slug: 'neon_hk',
+    label: '港风霓虹夜',
+    hint: '都市 / 犯罪 / 悬疑 / 赛博夜色',
+    keywords: ['neon_hk', '霓虹', '霓虹夜', '港风'],
+    shotTokens: 'cold cyan and magenta neon glow, rain slicked asphalt reflections, handheld street snapshot feel, dense city signage bokeh, moody high contrast night grade',
+    characterTokens: 'neon lit street character portrait, cold cyan rim light with magenta fill, wet night air haze, sharp cheekbone highlights',
+    suffix: 'cold neon night grade, wet street reflection, deep shadow falloff',
+    photorealFamily: true,
+    conflictWords: [
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3d render', '3d-rendered', 'digital art', 'octane render',
+      '霓虹', '夜雨反光', '港风夜色',
+    ],
+  },
+  {
+    slug: 'noir',
+    label: '暗黑写实',
+    hint: '恐怖 / 鬼故事 / 悬疑 / 犯罪',
+    keywords: ['noir', '暗黑', '暗黑写实', '黑色电影'],
+    shotTokens: 'low key underexposed thriller look, heavy atmospheric haze, hard single source shadow, desaturated cold grade, crushed blacks with faint detail',
+    characterTokens: 'low key thriller character portrait, single hard source shadow, cold desaturated skin tones, deep set eyes, subtle rim light',
+    suffix: 'low key noir lighting, crushed shadow detail, cold desaturated grade',
+    photorealFamily: true,
+    conflictWords: [
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3d render', '3d-rendered', 'digital art', 'octane render',
+      '暗黑', '低照度', '黑色电影',
+    ],
+  },
+  {
+    slug: 'dunhuang',
+    label: '敦煌壁画',
+    hint: '神话 / 佛道 / 志怪 / 古典壁绘',
+    keywords: ['dunhuang', '敦煌', '壁画'],
+    shotTokens: 'Dunhuang mural painting, mineral pigment palette of earth red and stone blue, flat decorative composition, flying ribbon motifs, aged plaster wall texture',
+    characterTokens: 'Dunhuang mural figure, flowing ribbon drapery, mineral pigment earth red and stone blue, gilded outline accents',
+    suffix: 'faded mineral pigment, aged plaster grain, decorative ribbon flow',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '敦煌', '壁画', '矿物颜料',
+    ],
+  },
+  {
+    slug: 'paper_cut',
+    label: '剪纸皮影',
+    hint: '寓言 / 民间传说 / 志怪 / 童趣',
+    keywords: ['paper_cut', '剪纸', '皮影', '剪纸皮影'],
+    shotTokens: 'flat cut-paper silhouettes, two-tone red and black color blocking, crisp scissor-cut edges, side lit shadow play, fibrous handmade paper texture',
+    characterTokens: 'cut-paper character silhouette, flat red and black color blocking, crisp scissor edges, shadow puppet profile',
+    suffix: 'hand cut paper grain, flat two tone color blocking',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '剪纸', '皮影', '镂空剪影',
+    ],
+  },
+  {
+    slug: 'oil_impasto',
+    label: '油画厚涂',
+    hint: '史诗 / 权谋 / 古装 / 油画质感',
+    keywords: ['oil_impasto', '油画厚涂', '厚涂', '油画'],
+    shotTokens: 'thick impasto oil brushwork, heavy pigment layering, visible canvas weave texture, rich glazing depth, museum varnish sheen',
+    characterTokens: 'oil painted portrait with impasto brushstrokes, thick pigment texture, warm varnish glow, ochre studio backdrop',
+    suffix: 'thick visible brush strokes, heavy pigment texture',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画',
+      '厚涂', '笔触堆积', '画布纹理',
+    ],
+  },
+  {
+    slug: 'animation_3d',
+    label: '3D 动画',
+    hint: '儿童 / 合家欢 / 奇幻 / 动画',
+    keywords: ['animation_3d', '3D 动画', '3D动画', '三维动画'],
+    shotTokens: 'rounded friendly character shapes, soft global illumination, plush subsurface material, stylized 3d animation look',
+    characterTokens: 'stylized 3d animation character, soft rounded forms, subsurface skin shading, playful family friendly design',
+    suffix: 'rounded stylized 3d forms, soft global light',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', 'dslr', 'hdr photo',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3D 动画', '三维动画', 'CG 渲染',
+    ],
+  },
+  {
+    slug: 'guoman',
+    label: '国漫',
+    hint: '国风 / 古风 / 仙侠 / 国漫',
+    keywords: ['guoman', '国漫', '中式线稿'],
+    shotTokens: 'Chinese manhua linework, ink contour with colored wash, elegant negative space, delicate costume pattern detail',
+    characterTokens: 'Chinese manhua character portrait, elegant ink contour lines, soft wash color, refined hanfu collar detail',
+    suffix: 'flowing ink contour, wide empty margin',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour',
+      'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '手绘', '插画风', '绘本',
+      '国漫', '中式线稿', '汉服纹样',
+    ],
+  },
+  {
+    slug: 'cel_flat',
+    label: '平涂赛璐璐',
+    hint: '青春 / 校园 / 二次元 / 动画',
+    keywords: ['cel_flat', '平涂', '赛璐璐', '赛璐璐动画'],
+    shotTokens: 'clean bold outlines, flat color blocking, hard shadow shapes, simple stylized face design',
+    characterTokens: 'flat cel animation character, clean bold outlines, flat color blocking, simplified facial features',
+    suffix: 'flat cel color blocks, clean bold contour',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '赛璐璐', '平涂', '平涂色块',
+    ],
+  },
+  {
+    slug: 'film_retro',
+    label: '复古胶片写真',
+    hint: '日常 / 文艺 / 回忆 / 都市',
+    keywords: ['film_retro', '复古胶片', '胶片写真', '复古'],
+    shotTokens: 'Kodak Portra color rendering, light leak artifacts, warm faded highlights, home movie snapshot framing, gentle analog softness',
+    characterTokens: 'retro film portrait, warm faded skin tone, soft analog grain, nostalgic everyday tone',
+    suffix: 'warm analog fade, gentle light leak, soft memory tone',
+    photorealFamily: true,
+    conflictWords: [
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '3d render', '3d-rendered', 'digital art', 'octane render',
+      '复古胶片', '胶片写真', '柯达',
+    ],
+  },
+  {
+    slug: 'woodcut',
+    label: '黑白版画',
+    hint: '讽刺 / 纪实 / 民国黑白 / 强对比',
+    keywords: ['woodcut', '版画', '木刻', '黑白版画'],
+    shotTokens: 'bold carved black and white linework, coarse paper grain texture, woodcut relief carving, stark black and white contrast, rough cut edge',
+    characterTokens: 'woodcut carved portrait, bold black linework, rough hatching, stark ink contrast',
+    suffix: 'rough carved line texture, stark black and white contrast',
+    conflictWords: [
+      'photorealistic', 'photographic', 'photography', 'realistic', 'realism', 'lifelike',
+      'cinematic', 'cinematography', 'film still', 'movie still', 'anamorphic', 'dramatic lighting',
+      'studio photography', '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感', '电影感', '电影风格', '电影剧照', '剧照',
+      '摄影感', '实景拍摄', '高清摄影',
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'hand painted illustration', 'oil painting', 'gouache',
+      'line art', 'storyboard art', 'picture book illustration',
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
+      '版画', '木刻', '刀刻线条',
+    ],
   },
 ]
 
@@ -187,6 +438,12 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
 export function resolveVisualStyle(style?: string | null): VisualStyleDefinition {
   if (!style) return VISUAL_STYLES[0]
   const lower = String(style).toLowerCase()
+  // ★ msg-20261207-024 组 A: 【slug 全等优先】——
+  //   新画风之间会互相抢 (例: 'film_retro' 里含 'film' → 被【电影感】抢走;
+  //   'noir'/'写实' 家族同理) ⇒ 先按 slug 全等命中, 再走原来的 keywords 顺序。
+  //   ★ keywords 与遍历顺序逐字未动 ⇒ 现有 7 种的解析结果零回归 (断言台钉住)。
+  const exact = VISUAL_STYLES.find((p) => p.slug.toLowerCase() === lower)
+  if (exact) return exact
   for (const preset of VISUAL_STYLES) {
     if (preset.keywords.some((kw) => lower.includes(kw.toLowerCase()))) return preset
   }
@@ -420,6 +677,10 @@ export function styleVocabulary(): string[] {
   for (const s of VISUAL_STYLES) {
     out.push(...splitStyleTokens(s.shotTokens))
     out.push(...splitStyleTokens(s.characterTokens))
+    // ★ msg-20261207-024 组 D①: 【安全尾】的 token 也进词表 ——
+    //   否则断言 (d)「最终提示词里的画风 token 集合 == 预设定义的集合(不多不少)」
+    //   会把尾巴里的词当成"多出来的画风词"而误报。
+    out.push(...splitStyleTokens(s.suffix))
   }
   out.push(...LEGACY_TAIL_MARKERS)
   return Array.from(new Set(out.map((t) => t.toLowerCase())))
