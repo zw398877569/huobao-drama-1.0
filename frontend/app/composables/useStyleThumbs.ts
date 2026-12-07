@@ -5,7 +5,11 @@
  * - ★ 剥壳: 该端点返回 { code, data: [...] } —— 直接遍历响应对象是拿不到任何图的,
  *   所以这里显式取 data (顺手兼容裸数组 / items 两种形状)
  * - 外链可能失效 → 失效只降级成占位 (thumbFor 返回空串), 不抛异常、不整页报错
+ * - ★ qa-20261207-003: 取值优先级 localPath(本地副本, 永不过期) → minioUrl → imageUrl(provider 外链, 2 小时就 404)
+ *   纯函数见 utils/style-thumb-url.ts (可离线断言)
  */
+import { styleThumbUrl } from '~/utils/style-thumb-url'
+
 export function useStyleThumbs() {
   const styleThumbs = ref<Record<string, string>>({})
   const thumbFailed = ref<Record<string, boolean>>({})
@@ -20,7 +24,8 @@ export function useStyleThumbs() {
       const map: Record<string, string> = {}
       for (const r of list || []) {
         const slug = r?.style || r?.styleSlug
-        const url = r?.image_url || r?.imageUrl
+        // ★ qa-20261207-003: 本地副本优先 (localPath 永不过期); imageUrl 是 provider 外链 (2 小时就 404)
+        const url = styleThumbUrl(r)
         if (slug && url && !map[slug]) map[slug] = url
       }
       styleThumbs.value = map
