@@ -13,6 +13,7 @@
  *   recommendStylesForScript() —— 真正调文本模型 (只有用户点按钮时才走)
  */
 import { getTextConfig, getTextChatCompletionsUrl } from './ai.js'
+import { extractUsage, type LlmUsage } from './llm-token-guard.js'
 import { VISUAL_STYLES } from '../utils/visual-style-prompt.js'
 import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 
@@ -103,41 +104,188 @@ export function parseStyleCandidates(raw: string): StyleCandidate[] {
 }
 
 /**
- * 真正调文本模型 (只有用户点『按这个剧本推荐画风』才走这条路)。
+ * ★ qa-20261207-005: 文本模型的【输出预算】与【截断容错】
+ *
+ * 【问题】max_tokens=1200 时, MiniMax-M3.1-Flash 的思维链吃掉了 1156, 只剩 44 token 写答案
+ *   ⇒ content 是残缺 JSON (84 字符 / 没有收尾) ⇒ parseStyleCandidates 返回 0 ⇒ 报「无法解析」。
+ *   实测同一集 (episode 39, 剧本 2302 字) 6 次调用: 4 次成功 / 2 次截断失败。
+ *
+ * 【修法】
+ *   ① 预算 1200 → 4096 (思维链 ~1200 + 完整 JSON ~600, 留 3 倍余量); 仍被截断时自动重试一次 (8192)。
+ *   ② 截断识别: finish_reason=length / completion 触顶 / 思维链占比 >=90% 且正文几乎为 0。
+ *      ★ usage 解析复用 llm-token-guard 的 extractUsage (不重复造一套)。
+ *   ③ 截断不再被当成「无法解析」甩给用户 ⇒ 提示说清「输出超长被截断」+「已自动重试」。
+ */
+
+/** 首次调用的输出预算 (思维链 + 完整 JSON 都要装得下) */
+export const STYLE_RECOMMEND_MAX_TOKENS = 4096
+/** 截断后自动重试一次的输出预算 */
+export const STYLE_RECOMMEND_RETRY_MAX_TOKENS = 8192
+
+export interface StyleTruncationCheck {
+  /** 是否判定为「输出被 max_tokens 截断」 */
+  truncated: boolean
+  /** 判定依据 (可读, 给人看) */
+  reason: string
+  completionTokens?: number
+  reasoningTokens?: number
+}
+
+/**
+ * 纯函数: 判定一次模型返回是不是【被 max_tokens 截断】。
+ *   · finish_reason = length / max_tokens / truncated / max_output_tokens  → 直接判定截断
+ *   · completion 触顶 (>= 本次 max_tokens)                                  → 判定截断
+ *   · 思维链占比 >=90% 且正文几乎为 0 (thinking 吃掉预算)                  → 判定截断
+ */
+export function detectStyleOutputTruncation(opts: {
+  finishReason?: string | null
+  usage?: LlmUsage | null
+  maxTokens?: number | null
+  content?: string | null
+}): StyleTruncationCheck {
+  const fr = String(opts.finishReason ?? '').trim().toLowerCase()
+  const completion = Number(opts.usage?.completionTokens ?? 0)
+  const reasoning = Number(opts.usage?.reasoningTokens ?? 0)
+  const maxTokens = Number(opts.maxTokens ?? 0)
+  const answerTokens = completion > 0 ? Math.max(0, completion - reasoning) : 0
+
+  const hitCap = !!completion && !!maxTokens && completion >= maxTokens
+  const thinkingDominates = !!completion && !!reasoning && reasoning >= completion * 0.9
+  const answerAlmostEmpty = !!completion && !!reasoning && answerTokens <= 64
+
+  let truncated = false
+  let reason = ''
+  if (['length', 'max_tokens', 'truncated', 'max_output_tokens'].includes(fr)) {
+    truncated = true
+    reason = `模型输出被 max_tokens 截断 (finish_reason=${fr}, completion=${completion}/${maxTokens})`
+  } else if (hitCap) {
+    truncated = true
+    reason = `输出预算打满 (completion=${completion}/${maxTokens}, reasoning=${reasoning})`
+  } else if (thinkingDominates && answerAlmostEmpty) {
+    truncated = true
+    reason = `思维链吃掉几乎全部预算 (completion=${completion}, reasoning=${reasoning}, 正文≈${answerTokens} token)`
+  } else {
+    reason = '没有截断证据 (不是预算被吃光)'
+  }
+  return {
+    truncated,
+    reason,
+    completionTokens: completion || undefined,
+    reasoningTokens: reasoning || undefined,
+  }
+}
+
+/** 纯函数: 该不该【自动重试一次并加大预算】。★ 残缺 JSON 绝不能当候选返回 ⇒ 只有真拿到候选才算成功。 */
+export function shouldRetryStyleRecommend(opts: {
+  candidates: number
+  truncation: StyleTruncationCheck
+  attempt: number
+  maxAttempts: number
+}): boolean {
+  if (opts.candidates > 0) return false
+  if (!opts.truncation.truncated) return false
+  return opts.attempt < opts.maxAttempts - 1
+}
+
+/** 纯函数: 失败提示。★ 成功路径的文案与候选展示一字不动。 */
+export function styleRecommendErrorMessage(opts: {
+  truncated: boolean
+  reason?: string
+  retried: boolean
+}): string {
+  if (!opts.truncated) return '推荐画风的模型返回无法解析, 请重试或手动选择画风'
+  const reason = opts.reason ? ` (${opts.reason})` : ''
+  return opts.retried
+    ? `推荐画风的模型输出超长被截断${reason}, 已自动重试一次仍失败, 请稍后再试或手动选择画风`
+    : `推荐画风的模型输出超长被截断${reason}, 请稍后再试或手动选择画风`
+}
+
+/**
+ * 真正调文本模型 (只有用户点『按剧本推荐画风』才走这条路)。
  * ★ 失败时抛错 —— 由路由转成友好提示, 不阻断拆解流程。
+ * ★ qa-20261207-005: 输出预算 1200 → 4096; 被截断时自动重试一次 (8192) 再决定成败。
  */
 export async function recommendStylesForScript(script: string): Promise<StyleRecommendResult> {
   const config = getTextConfig()
   const url = getTextChatCompletionsUrl(config)
   const prompt = buildRecommendPrompt(script)
-  logTaskProgress('StyleRecommend', 'llm-call-begin', { chars: String(script || '').length })
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages: [
-        { role: 'system', content: '你是短剧美术指导。只输出 JSON, 不要解释。' },
-        { role: 'user', content: prompt },
-      ],
-      temperature: 0.6,
-      max_tokens: 1200,
-      response_format: { type: 'json_object' },
-    }),
-    signal: AbortSignal.timeout(90_000),
-  })
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '')
-    logTaskWarn('StyleRecommend', 'llm-call-failed', { status: resp.status, body: errText.slice(0, 300) })
-    throw new Error(`推荐画风的模型调用失败 (${resp.status})`)
+  const budgets = [STYLE_RECOMMEND_MAX_TOKENS, STYLE_RECOMMEND_RETRY_MAX_TOKENS]
+  let lastTruncation: StyleTruncationCheck | null = null
+  let retried = false
+
+  for (let attempt = 0; attempt < budgets.length; attempt++) {
+    const maxTokens = budgets[attempt]
+    logTaskProgress('StyleRecommend', 'llm-call-begin', { chars: String(script || '').length, attempt, maxTokens })
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages: [
+          { role: 'system', content: '你是短剧美术指导。只输出 JSON, 不要解释。' },
+          { role: 'user', content: prompt },
+        ],
+        temperature: 0.6,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(90_000),
+    })
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '')
+      logTaskWarn('StyleRecommend', 'llm-call-failed', { status: resp.status, body: errText.slice(0, 300) })
+      throw new Error(`推荐画风的模型调用失败 (${resp.status})`)
+    }
+    const data: any = await resp.json()
+    const choice = data?.choices?.[0]
+    const raw = String(choice?.message?.content ?? '').trim()
+    const candidates = parseStyleCandidates(raw)
+    const usage = extractUsage(data)
+    const truncation = detectStyleOutputTruncation({
+      finishReason: choice?.finish_reason,
+      usage,
+      maxTokens,
+      content: raw,
+    })
+    if (candidates.length) {
+      logTaskSuccess('StyleRecommend', 'llm-call-complete', {
+        candidates: candidates.length,
+        attempt,
+        maxTokens,
+        completionTokens: usage?.completionTokens ?? null,
+        reasoningTokens: usage?.reasoningTokens ?? null,
+      })
+      return { candidates, raw }
+    }
+    logTaskWarn('StyleRecommend', truncation.truncated ? 'llm-call-truncated' : 'llm-call-unparsable', {
+      attempt,
+      maxTokens,
+      finishReason: choice?.finish_reason ?? null,
+      chars: raw.length,
+      completionTokens: usage?.completionTokens ?? null,
+      reasoningTokens: usage?.reasoningTokens ?? null,
+      reason: truncation.reason,
+    })
+    if (shouldRetryStyleRecommend({ candidates: candidates.length, truncation, attempt, maxAttempts: budgets.length })) {
+      lastTruncation = truncation
+      retried = true
+      logTaskProgress('StyleRecommend', 'llm-retry-with-larger-budget', {
+        attempt,
+        nextMaxTokens: budgets[attempt + 1],
+        reason: truncation.reason,
+      })
+      continue
+    }
+    if (truncation.truncated) { lastTruncation = truncation }
+    break
   }
-  const data: any = await resp.json()
-  const raw = String(data?.choices?.[0]?.message?.content ?? '').trim()
-  const candidates = parseStyleCandidates(raw)
-  logTaskSuccess('StyleRecommend', 'llm-call-complete', { candidates: candidates.length })
-  if (!candidates.length) throw new Error('推荐画风的模型返回无法解析, 请重试或手动选择画风')
-  return { candidates, raw }
+
+  throw new Error(styleRecommendErrorMessage({
+    truncated: !!lastTruncation,
+    reason: lastTruncation?.reason,
+    retried,
+  }))
 }
