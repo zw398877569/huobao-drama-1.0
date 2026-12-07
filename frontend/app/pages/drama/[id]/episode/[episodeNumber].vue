@@ -3003,6 +3003,7 @@ import { useEpisodePipeline } from '~/composables/useEpisodePipeline'
 import { useStoryboardPlanner } from '~/composables/useStoryboardPlanner'
 import { isStyleUnselected, STYLE_GATE_HINT, STYLE_CLEARED_HINT } from '~/utils/style-gate'
 import { episodeApiUrl, readableErrorMessage } from '~/utils/episode-api-url'
+import { unwrapData } from '~/utils/api-envelope'
 import { useStyleThumbs } from '~/composables/useStyleThumbs'
 import { useStylePresets } from '~/composables/useStylePresets'
 import { useConfigLoading } from '~/composables/useConfigLoading'
@@ -4097,7 +4098,9 @@ async function refreshImagePrompts() {
   refreshingImagePrompts.value = true
   try {
     const res: any = await $fetch(episodeApiUrl(epId.value, 'refresh-image-prompts'), { method: 'POST', body: {} })
-    toast.success(res?.notice || `已更新 ${res?.refreshed ?? 0} 镜的提示词`)
+    // ★ qa-20261207-002: 后端统一返回 { code, data, message } ⇒ 取 data 段 (之前读顶层 notice 永远 undefined)
+    const { data: body } = unwrapData(res)
+    toast.success(body?.notice || `已更新 ${body?.refreshed ?? 0} 镜的提示词`)
     await refresh()
   } catch (err: any) {
     toast.error(readableErrorMessage(err, '重刷提示词失败（不扣费，可稍后重试）'))
@@ -4167,9 +4170,17 @@ async function recommendStyle() {
   if (!epId.value) { toast.error('拿不到当前集的 id（剧集还没加载好），刷新页面再试'); return }
   try {
     const res: any = await $fetch(episodeApiUrl(epId.value, 'recommend-style'), { method: 'POST', body: {} })
-    if (res?.ok === false) { toast.error(res?.message || '推荐画风失败 (可手动选画风, 不影响拆解)'); return }
-    styleCandidates.value = res?.candidates || []
-    if (!styleCandidates.value.length) toast.error('没拿到可用候选, 可手动选画风')
+    // ★ qa-20261207-002: 后端统一返回 { code, data, message } ⇒ 必须取 data 段
+    //   (之前直读 res.candidates ⇒ 永远 undefined ⇒ 面板永远显示「没拿到候选」)
+    const { data: body, shapeOk } = unwrapData(res)
+    if (!shapeOk) {
+      styleCandidates.value = []
+      toast.error('推荐画风失败: 接口返回格式异常（没读到 data 段）')
+      return
+    }
+    if (body?.ok === false) { toast.error(body?.message || '推荐画风失败 (可手动选画风, 不影响拆解)'); return }
+    styleCandidates.value = Array.isArray(body?.candidates) ? body.candidates : []
+    if (!styleCandidates.value.length) toast.error('模型没给出可用候选, 可手动选画风')
   } catch (err: any) {
     toast.error(readableErrorMessage(err, '推荐画风失败 (可手动选画风, 不影响拆解)'))
   } finally {
@@ -7406,12 +7417,20 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 }
 
 /* ★ msg-20261207-026: 画风门禁 + 推荐候选带 + 样例图 */
-.studio-meta-pill.is-warn { color: #d97706; border-color: rgba(217, 119, 6, 0.45); }
+/* 深一点的琥珀 (原 #d97706 在浅底上只有 2.9:1) ⇒ 提到 #b45309 (4.7:1) */
+.studio-meta-pill.is-warn { color: #b45309; border-color: rgba(180, 83, 9, 0.35); }
+/* ★ qa-20261207-002: 底色改回页面浅色体系 (之前硬编码 rgba(15,23,42,.35) 深色半透明 ⇒ 浅字看不清)。
+   取值: 底 var(--bg-1) = #f8fbff; 正文 var(--text-1) = #2c3850; 次要文字 var(--text-2) = #60718a
+   对比度 (WCAG): 底 vs 正文 = 11.7:1, 底 vs 次要 = 4.9:1 (≥4.5) */
 .style-rec-band {
   padding: 10px 16px;
-  border-bottom: 1px solid var(--border-color, rgba(148, 163, 184, 0.18));
-  background: rgba(15, 23, 42, 0.35);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--text-1);
 }
+/* ★ band 作用域内局部覆盖: 全局 .dim 是 var(--text-3) #8fa0b8, 浅底上不够读 ⇒ band 内改 var(--text-2)
+   (不动全局 .dim —— 那是全页取值, 改它会影响所有页面) */
+.style-rec-band .dim { color: var(--text-2); }
 .style-rec-band-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .style-rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .style-rec-item { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
@@ -7420,12 +7439,16 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
   aspect-ratio: 16 / 9;
   object-fit: cover;
   border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
 }
+/* 占位底用 --bg-1 (与 band 同色) + 虚线边框: 文字 --text-2 ⇒ 4.79:1 (≥4.5);
+   用 --bg-2 (#eef3f9) 时只有 4.45:1, 差一点点不够 */
 .style-rec-thumb-ph {
   display: flex; align-items: center; justify-content: center;
-  font-size: 11px; color: rgba(148, 163, 184, 0.75);
+  font-size: 11px; color: var(--text-2);
+  background: var(--bg-1);
+  border: 1px dashed var(--border-strong);
 }
 .style-gate-warn {
   padding: 8px 16px;
