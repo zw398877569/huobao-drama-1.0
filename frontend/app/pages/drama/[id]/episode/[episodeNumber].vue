@@ -15,6 +15,23 @@
             <span class="studio-meta-pill">{{ currentSubStageLabel }}</span>
             <span class="studio-meta-pill is-progress">{{ pipelineProgress }}/11</span>
             <span class="studio-meta-inline">{{ chars?.length ?? 0 }} 角色 · {{ sbs?.length ?? 0 }} 镜头</span>
+            <!-- ★ msg-20261207-026 A: 顶栏「按剧本推荐画风」入口 (任何 tab 可见可点) + 当前画风状态 -->
+            <span
+              class="studio-meta-pill"
+              :class="{ 'is-warn': !styleSelected }"
+              :title="styleSelected ? ('当前画风: ' + currentStyleLabel) : (styleClearedAfterSplit ? STYLE_CLEARED_HINT : STYLE_GATE_HINT)"
+            >
+              {{ styleSelected ? ('画风: ' + currentStyleLabel) : '未选画风' }}
+            </span>
+            <button
+              class="btn btn-sm"
+              :disabled="recommendingStyle || !epId"
+              :title="'读这一集的剧本 → 推荐 3~5 种画风 (只给建议, 点一下才会改剧集画风)'"
+              @click="recommendStyle"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 5.4L19.5 10l-5.4 1.6L12 17l-2.1-5.4L4.5 10l5.4-1.6z"/></svg>
+              {{ recommendingStyle ? '推荐中…' : '按剧本推荐画风' }}
+            </button>
           </div>
         </div>
       </div>
@@ -36,6 +53,42 @@
         </div>
       </div>
     </header>
+
+    <!-- ★ msg-20261207-026: 推荐候选面板 (整幅带子 —— 任何 tab 都看得见; 门禁拦住拆解时会自动弹出) -->
+    <div v-if="stylePanelOpen" class="style-rec-band">
+      <div class="style-rec-band-head">
+        <span class="dim" style="font-size:11px">★ 推荐只是建议 —— 点一下才会改剧集画风:</span>
+        <button class="btn btn-sm" @click="stylePanelOpen = false">收起</button>
+      </div>
+      <div v-if="recommendingStyle" class="dim" style="font-size:11px">推荐中…</div>
+      <div v-else-if="!styleCandidates.length" class="dim" style="font-size:11px">
+        没拿到候选 —— 去剧集页「编辑风格」也能直接选一个画风。
+      </div>
+      <div v-else class="style-rec-grid">
+        <div v-for="c in styleCandidates" :key="c.slug" class="style-rec-item">
+          <!-- ★ 026 C1: 每个候选配该画风的样例图 (缺图/外链失效 → 占位, 不报错) -->
+          <img
+            v-if="thumbFor(c.slug)"
+            :src="thumbFor(c.slug)"
+            class="style-rec-thumb"
+            :alt="(c.label || c.slug) + ' 画风样例图'"
+            @error="markThumbFailed(c.slug)"
+          />
+          <div v-else class="style-rec-thumb style-rec-thumb-ph">暂无样例图</div>
+          <button class="btn btn-sm" :title="'用这个画风: ' + (c.look || '')" @click="applyRecommendedStyle(c.slug)">
+            {{ c.rank }}. {{ c.label }}
+          </button>
+          <span class="dim" style="font-size:11px">{{ c.reason }}</span>
+          <span class="dim" style="font-size:11px">适合: {{ c.genre }}</span>
+          <span class="dim" style="font-size:11px">{{ c.look }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ★ msg-20261207-026 B4: 已拆解完成的集, 画风事后被清空 → 不拦任何操作, 只提示 -->
+    <div v-if="styleClearedAfterSplit" class="style-gate-warn">
+      ★ {{ STYLE_CLEARED_HINT }}
+    </div>
 
     <div class="studio-body">
     <!-- ========== LEFT SIDEBAR ========== -->
@@ -1363,18 +1416,6 @@
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 5.4L19.5 10l-5.4 1.6L12 17l-2.1-5.4L4.5 10l5.4-1.6z"/></svg>
                 {{ recommendingStyle ? '推荐中…' : '按剧本推荐画风' }}
               </button>
-              <!-- ★ msg-20261207-024 组 C: 推荐结果【只展示不写入】—— 必须点一下才改剧集画风 -->
-              <div v-if="styleCandidates.length" class="style-rec-panel">
-                <div class="dim" style="font-size:11px">★ 推荐只是建议 —— 点一下才会改剧集画风:</div>
-                <div v-for="c in styleCandidates" :key="c.slug" class="style-rec-item">
-                  <button class="btn btn-sm" :title="'用这个画风: ' + (c.look || '')" @click="applyRecommendedStyle(c.slug)">
-                    {{ c.rank }}. {{ c.label }}
-                  </button>
-                  <span class="dim" style="font-size:11px">{{ c.reason }}</span>
-                  <span class="dim" style="font-size:11px">适合: {{ c.genre }}</span>
-                  <span class="dim" style="font-size:11px">{{ c.look }}</span>
-                </div>
-              </div>
               <span class="tag mono">{{  shotImgCount  }}/{{  sbs?.length ?? 0  }} 已有帧图</span>
               <button class="btn btn-sm model-btn" @click="modelPopoverTab = modelPopoverTab === 'shots' ? null : 'shots'" :title="'切换图片模型: ' + currentModelLabel">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -2960,6 +3001,9 @@ import { isTransitionShot, transitionKindOf } from '~/utils/transition'
 import { showShotTailCell, transitionTailDetailLabel } from '~/utils/transition-tail-frame'
 import { useEpisodePipeline } from '~/composables/useEpisodePipeline'
 import { useStoryboardPlanner } from '~/composables/useStoryboardPlanner'
+import { isStyleUnselected, STYLE_GATE_HINT, STYLE_CLEARED_HINT } from '~/utils/style-gate'
+import { useStyleThumbs } from '~/composables/useStyleThumbs'
+import { useStylePresets } from '~/composables/useStylePresets'
 import { useConfigLoading } from '~/composables/useConfigLoading'
 import { useShotTTS } from '~/composables/useShotTTS'
 import { useEpisodeAgents } from '~/composables/useEpisodeAgents'
@@ -3645,7 +3689,7 @@ async function backfillDramaticFunction() {
 // Script-stage + production agents (rewrite / extract / voice / breakdown / samples / add shot)
 const {
   doRewrite, skipRewrite, doExtract, doVoice,
-  batchGenSamples, doBreakdown, genSample, updateCharVoice, addShot,
+  batchGenSamples, doBreakdown: doBreakdownRaw, genSample, updateCharVoice, addShot,
 } = useEpisodeAgents({
   ctx: { chars, sbs, epId, localRaw, localScript, rawContent, scriptStep, charsVoiced },
   dramaId,
@@ -3768,7 +3812,7 @@ const {
   wizardOpen, currentStep, step1Plan, step2Details, wizardLoading, stepStatus,
   error,
   totalDuration: wizardTotalDuration,
-  openWizard, closeWizard, reopenWizard, runStep1, runStep2, runStep3,
+  openWizard: openWizardRaw, closeWizard, reopenWizard: reopenWizardRaw, runStep1: runStep1Raw, runStep2, runStep3,
   updateShotDuration, removeShot: wizardRemoveShot, addShot: wizardAddShot,
   updateDetailPrompt,
   // Sprint 23 Task D: prompt 模板选择
@@ -4060,6 +4104,56 @@ async function refreshImagePrompts() {
   }
 }
 
+// ★ msg-20261207-026: 画风门禁 —— 未选画风不许启动拆解 (只拦「启动拆解」这一动作)
+const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
+const { styleLabel, load: loadStylePresets } = useStylePresets()
+const stylePanelOpen = ref(false)
+/** 画风是否已选 (判据与后端 backend/src/services/style-gate.ts 同口径) */
+const styleSelected = computed(() => !isStyleUnselected(drama.value?.style))
+const currentStyleLabel = computed(() => styleLabel(drama.value?.style))
+/** 已拆解完成的集, 画风事后被清空 ⇒ 只提示, 不拦 (PM B4) */
+const styleClearedAfterSplit = computed(() => !styleSelected.value && ((sbs?.value?.length ?? 0) > 0))
+
+/**
+ * 拆解前的门禁: 没选画风 → 弹提示 + 顺手把推荐候选面板弹出来 (用户一步就能选定后继续),
+ * 返回 false 表示【不要启动拆解】。已拆解过的集不拦 (只提示「建议重新拆解」)。
+ */
+function ensureStyleSelected(): boolean {
+  if (styleSelected.value) return true
+  if (styleClearedAfterSplit.value) {
+    toast.warning(STYLE_CLEARED_HINT)
+    return true
+  }
+  toast.warning(STYLE_GATE_HINT)
+  stylePanelOpen.value = true
+  void recommendStyle()
+  return false
+}
+
+// ★ 拆解入口全部过门禁 (拆解 / 重新拆解 / 分步拆解 / 重新分步拆解 / wizard 的 step1)
+async function doBreakdown() {
+  if (!ensureStyleSelected()) return
+  await doBreakdownRaw()
+}
+async function openWizard() {
+  if (!ensureStyleSelected()) return
+  await openWizardRaw()
+}
+async function reopenWizard() {
+  if (!ensureStyleSelected()) return
+  await reopenWizardRaw()
+}
+async function runStep1() {
+  if (!ensureStyleSelected()) return
+  await runStep1Raw()
+}
+
+onMounted(() => {
+  // 画风预设 / 样例图加载失败都不该影响页面 ⇒ 各自吞掉错误
+  void loadStylePresets().catch(() => {})
+  void loadStyleThumbs()
+})
+
 // ★ msg-20261207-024 组 C —— 按这个剧本推荐画风 (只调文本模型; ★ 只展示不写入, 必须人点选)
 const recommendingStyle = ref(false)
 const styleCandidates = ref<any[]>([])
@@ -4067,6 +4161,7 @@ async function recommendStyle() {
   if (recommendingStyle.value) return
   recommendingStyle.value = true
   styleCandidates.value = []
+  stylePanelOpen.value = true
   try {
     const res: any = await $fetch(`/api/v1/episodes/${epId}/recommend-style`, { method: 'POST', body: {} })
     if (res?.ok === false) { toast.error(res?.message || '推荐画风失败 (可手动选画风, 不影响拆解)'); return }
@@ -4083,6 +4178,7 @@ async function applyRecommendedStyle(slug: string) {
     await dramaAPI.update(dramaId, { style: slug })
     toast.success('已按你选中的画风更新剧集')
     styleCandidates.value = []
+    stylePanelOpen.value = false
     await refresh()
   } catch (err: any) {
     toast.error(err?.message || '更新画风失败')
@@ -7304,5 +7400,35 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
   border-radius: 6px;
   background: var(--bg-1, rgba(255, 255, 255, 0.05));
   font-size: 11px;
+}
+
+/* ★ msg-20261207-026: 画风门禁 + 推荐候选带 + 样例图 */
+.studio-meta-pill.is-warn { color: #d97706; border-color: rgba(217, 119, 6, 0.45); }
+.style-rec-band {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-color, rgba(148, 163, 184, 0.18));
+  background: rgba(15, 23, 42, 0.35);
+}
+.style-rec-band-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.style-rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.style-rec-item { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.style-rec-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.08);
+}
+.style-rec-thumb-ph {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; color: rgba(148, 163, 184, 0.75);
+}
+.style-gate-warn {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.28);
 }
 </style>

@@ -233,14 +233,34 @@
           <label class="field">
             <span class="field-label">视觉风格</span>
             <BaseSelect v-model="editForm.style" :options="styleSelectOptions" placeholder="选择风格" searchable />
-            <!-- ★ msg-20261207-024 组 E: 画风样例图 (image_type='style_thumbnail' + style=<slug>) -->
+            <!-- ★ msg-20261207-024 组 E + msg-20261207-026 C2: 当前选中画风的样例图 -->
             <img
               v-if="styleThumbUrl"
               :src="styleThumbUrl"
               class="style-thumb"
               alt="画风样例"
+              @error="markThumbFailed(editForm.style)"
             />
-            <p v-else class="dim" style="font-size:11px; margin:4px 0 0">该画风暂无样例图</p>
+            <p v-else-if="editForm.style" class="dim" style="font-size:11px; margin:4px 0 0">该画风暂无样例图</p>
+            <!-- ★ msg-20261207-026 C2: 全部画风样例图并排对照 (外链失效 → 该张降级占位) -->
+            <div class="style-gallery">
+              <div
+                v-for="p in stylePresets"
+                :key="p.slug"
+                class="style-gallery-item"
+                :class="{ 'is-current': p.slug === editForm.style }"
+              >
+                <img
+                  v-if="thumbFor(p.slug)"
+                  :src="thumbFor(p.slug)"
+                  class="style-gallery-img"
+                  :alt="(p.label || p.slug) + ' 画风样例图'"
+                  @error="markThumbFailed(p.slug)"
+                />
+                <div v-else class="style-gallery-ph">暂无样例图</div>
+                <div class="style-gallery-name">{{ p.label }}</div>
+              </div>
+            </div>
           </label>
           <label class="field">
             <span class="field-label">角色美学</span>
@@ -261,6 +281,7 @@
 import { toast } from 'vue-sonner'
 import { useStylePresets } from '~/composables/useStylePresets'
 import { CHARACTER_AESTHETIC_OPTIONS, characterAestheticLabel } from '~/composables/useCharacterAesthetics'
+import { useStyleThumbs } from '~/composables/useStyleThumbs'
 
 const route = useRoute()
 const drama = ref(null)
@@ -269,19 +290,9 @@ const drama = ref(null)
 const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 // ★ msg-20261207-024 组 E: 画风样例图 —— 生图记录里 image_type='style_thumbnail' + style=<slug>
 //   (零 schema 变更: 这两列本来就存在, 全库原本为空)。样例图缺失时不报错, 只是不显示。
-const styleThumbs = ref({})
-async function loadStyleThumbs() {
-  try {
-    const rows = await $fetch('/api/v1/images', { query: { image_type: 'style_thumbnail' } })
-    const map = {}
-    for (const r of rows || []) {
-      const slug = r?.style || r?.styleSlug
-      const url = r?.image_url || r?.imageUrl
-      if (slug && url && !map[slug]) map[slug] = url
-    }
-    styleThumbs.value = map
-  } catch { /* 样例图可有可无 —— 拿不到就不显示, 不影响选画风 */ }
-}
+// ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
+//   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
+const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
 onMounted(() => { loadStylePresets(); loadStyleThumbs() })
 
 const dramaId = Number(route.params.id)
@@ -292,7 +303,7 @@ const editStyle = ref(false)
 const savingStyle = ref(false)
 const editForm = ref({ style: '', character_aesthetic: 'neutral' })
 // ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
-const styleThumbUrl = computed(() => (editForm.value.style ? styleThumbs.value[editForm.value.style] || '' : ''))
+const styleThumbUrl = computed(() => thumbFor(editForm.value.style))
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
 const styleSelectOptions = computed(() =>
   stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
@@ -811,4 +822,33 @@ onMounted(() => { load(); loadConfigs() })
   border: 1px solid var(--border, #2a2f3a);
   border-radius: 8px;
 }
+
+/* ★ msg-20261207-026 C2: 全部画风样例图对照网格 */
+.style-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 300px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.style-gallery-item { display: flex; flex-direction: column; gap: 3px; }
+.style-gallery-item.is-current { outline: 2px solid rgba(59, 130, 246, 0.75); outline-offset: 1px; border-radius: 6px; }
+.style-gallery-img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.style-gallery-ph {
+  display: flex; align-items: center; justify-content: center;
+  aspect-ratio: 16 / 9;
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.75);
+  background: rgba(148, 163, 184, 0.08);
+  border-radius: 4px;
+}
+.style-gallery-name { font-size: 10px; line-height: 1.3; opacity: 0.85; }
 </style>

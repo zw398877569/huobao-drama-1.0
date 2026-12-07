@@ -45,6 +45,29 @@
 
 ---
 
+## 1b. 拆解前置门：未选画风不许启动拆解（msg-20261207-026）
+
+**规则**：画风 = 剧集级字段 `dramas.style`。**未选画风** = 该字段为 `null` / 空串 / 空数组（含只含空白的数组）。
+未选画风时，**任何会启动拆解的入口都不许启动**：
+
+| 入口 | 端点 | 未选画风时 |
+|---|---|---|
+| 一键拆解 / 重新拆解 | `POST /agent/storyboard_breaker/planning` | 4xx |
+| 分步拆解 step1 | `POST /agent/storyboard_breaker/planning/step1` | 4xx |
+| 分步拆解 step2 | `POST /agent/storyboard_breaker/planning/step2` | 4xx |
+| 分步拆解 step3 | `POST /agent/storyboard_breaker/planning/step3` | 4xx |
+| 分步拆解落库 | `POST /agent/storyboard_breaker/execute` | 4xx |
+| 增量拆镜 | `POST /agent/storyboard_breaker/storyboard/:id` | 4xx |
+| 通用 agent 对话（拆解 agent） | `POST /agent/storyboard_breaker/chat` | 4xx |
+
+- 4xx 响应体带 `style_code: 'STYLE_NOT_SELECTED'`，`message` 写明「未选画风」—— 调用方能分辨是门禁而不是参数错误。
+- 判定用的画风取 **episode → drama 的外键**（不信请求体里的 `drama_id`）；实现：`backend/src/services/style-gate.ts`（查库）+ `backend/src/utils/style-gate.ts`（纯判定，零 import、可离线断言）。
+- **只拦「启动拆解」这一个动作**。以下**一律不拦**：`POST /episodes/:id/refresh-image-prompts`（按画风重刷提示词）、生图 / 配音 / 视频合成 / 成片合并、镜头编辑（含 `POST /storyboards/:id/split` 拆超长镜）、剧本 AI 改写（`POST /agent/:type/chat` 里 `type` = `script_rewriter` / `extractor` / `voice_assigner`）、以及任何只读接口。
+  ★ 注意：同一条 `POST /agent/:type/chat` 路由，当 `type=storyboard_breaker`（该 agent 带 `saveStoryboards` 写库工具 = 真拆解）时**要拦**；其余 type 不拦。
+- **边界**：已拆解完成（该集已有镜头）的集，画风事后被清空 ⇒ **不拦任何操作**，只在页面提示「画风已清空，建议重新拆解」。前端与后端同口径（后端查该集是否已有 storyboard）。
+- 前端同口径：`frontend/app/utils/style-gate.ts`；被拦时弹提示 + **自动打开「按剧本推荐画风」候选面板**（推荐只建议，必须人点候选才写 `dramas.style`）。
+- **为什么**：画风为空时拆解，产物每个镜头的 `image_prompt` 会带写实兜底 token ⇒ 用户后面还得用「按画风重刷提示词」洗一遍（零扣费但多一道手工活）。
+
 ## 2. 步骤 [1] 切镜信号清单
 
 镜头边界**只**由以下事件触发（满足其一即切）：

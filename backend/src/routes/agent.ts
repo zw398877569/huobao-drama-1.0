@@ -14,6 +14,7 @@ import { runStep1, runStep2, runStep3, runAllStepsLegacy, getPlanningState, clea
 import { success, badRequest } from '../utils/response.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { db, schema } from '../db/index.js'
+import { checkSplitStyleGate, STYLE_GATE_STATUS } from '../services/style-gate.js'
 import { eq } from 'drizzle-orm'
 // Sprint 19 (PM msg-20261025-082) Task C: prompt 模板选择
 import {
@@ -90,6 +91,14 @@ app.post('/storyboard_breaker/storyboard/:id', async (c) => {
   if (!episode_id || !drama_id) {
     logTaskError('Agent', 'storyboard_breaker-incremental', { reason: 'missing drama_id or episode_id' })
     return badRequest(c, 'drama_id and episode_id are required')
+  }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
   }
 
   logTaskStart('Agent', 'storyboard_breaker-incremental', {
@@ -187,6 +196,17 @@ app.post('/:type/chat', async (c) => {
   if (!episode_id || !drama_id) {
     logTaskError('Agent', agentType, { reason: 'missing drama_id or episode_id' })
     return badRequest(c, 'drama_id and episode_id are required')
+  }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解。
+  //   这条通用 chat 路由里只有 storyboard_breaker 带写库工具 (saveStoryboards) = 真拆解 ⇒ 只拦它;
+  //   script_rewriter (剧本改写) / extractor (抽取) / voice_assigner (音色) 一律不拦 (PM AC6)。
+  if (agentType === 'storyboard_breaker') {
+    const styleGate = checkSplitStyleGate(Number(episode_id))
+    if (styleGate.blocked) {
+      logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+      return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
+    }
   }
 
   const agent = createAgent(agentType, episode_id, drama_id)
@@ -335,6 +355,14 @@ app.post('/storyboard_breaker/planning', async (c) => {
     return badRequest(c, 'drama_id and episode_id are required')
   }
 
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
+  }
+
   // Sprint 6 PM msg-20260930-001 Task B — text_config_id 可选 (用户测 DeepSeek 分镜)
   // 复合格式 "configId:modelName" 或纯数字 configId; null 时走 getActiveConfig('text') fallback
   const parsed = parseConfigIdWithModel(body.text_config_id)
@@ -432,6 +460,14 @@ app.post('/storyboard_breaker/planning/step1', async (c) => {
   if (!episode_id || !drama_id) {
     return badRequest(c, 'drama_id and episode_id are required')
   }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
+  }
   const parsed = parseConfigIdWithModel(body.text_config_id)
   const opts: { textConfigId?: number; modelOverride?: string; templateId?: string } = {}
   if (parsed.configId) opts.textConfigId = parsed.configId
@@ -467,6 +503,14 @@ app.post('/storyboard_breaker/planning/step2', async (c) => {
   if (!episode_id || !drama_id) {
     return badRequest(c, 'drama_id and episode_id are required')
   }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
+  }
   const parsed = parseConfigIdWithModel(body.text_config_id)
   const opts: { textConfigId?: number; modelOverride?: string; shotPlanOverride?: any[]; templateId?: string } = {}
   if (parsed.configId) opts.textConfigId = parsed.configId
@@ -498,6 +542,14 @@ app.post('/storyboard_breaker/planning/step3', async (c) => {
   const { drama_id, episode_id, shot_details } = body
   if (!episode_id || !drama_id) {
     return badRequest(c, 'drama_id and episode_id are required')
+  }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
   }
   const opts: { shotDetailsOverride?: any[]; templateId?: string } = {}
   if (Array.isArray(shot_details)) opts.shotDetailsOverride = shot_details
@@ -546,6 +598,14 @@ app.post('/storyboard_breaker/execute', async (c) => {
   const { drama_id, episode_id, shot_plan, replace } = body
   if (!episode_id || !drama_id || !shot_plan) {
     return badRequest(c, 'drama_id, episode_id, and shot_plan are required')
+  }
+
+  // ★ msg-20261207-026: 拆解前置门 —— 未选画风不许启动拆解 (只拦「启动拆解」这一个动作;
+  //   重刷提示词 / 生图 / 配音 / 合成 / 剧本改写 / 只读接口 一律不受影响)
+  const styleGate = checkSplitStyleGate(Number(episode_id))
+  if (styleGate.blocked) {
+    logTaskWarn('Agent', 'storyboard_breaker-style-gate', { dramaId: drama_id, episodeId: episode_id })
+    return c.json({ code: styleGate.status, message: styleGate.message, error: styleGate.message, style_code: styleGate.code }, STYLE_GATE_STATUS)
   }
 
   logTaskStart('Agent', 'storyboard_breaker-execute', { dramaId: drama_id, episodeId: episode_id, shotCount: shot_plan.length })
