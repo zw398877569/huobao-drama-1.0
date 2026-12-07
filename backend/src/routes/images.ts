@@ -3,6 +3,8 @@ import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, now, badRequest } from '../utils/response.js'
 import { generateImage } from '../services/image-generation.js'
+// ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词) —— 只作用图片链路
+import { buildNegativePrompt } from '../services/negative-prompt-presets.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护 (引号内容 → <screen_text>)
@@ -239,6 +241,9 @@ app.post('/', async (c) => {
       sceneId: body.scene_id,
       characterId: body.character_id,
       prompt: safePrompt,
+      // ★ msg-20261207-027: 负面词通道 —— 按剧集画风取 negative preset + 灵异/猎奇追加拦截词。
+      //   ★ provider 不支持这个字段时服务端会【静默忽略】(照常出图), 不会报错。
+      negativePrompt: buildNegativePrompt(dramaStyle),
       model: body.model || explicitModel,
       size: body.size,
       referenceImages: body.reference_images,

@@ -89,6 +89,8 @@ export interface ImageGenerationRecord {
   id: number
   model?: string | null
   prompt?: string | null
+  /** ★ msg-20261207-027: 反向提示词 —— 只有 providerSupportsNegativePrompt() 为真的 provider 才会带上 */
+  negativePrompt?: string | null
   size?: string | null
   frameType?: string | null
   referenceImages?: string | null

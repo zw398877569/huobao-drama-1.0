@@ -727,3 +727,25 @@ PM 原稿没意识到这一层。
 + `services/shot-duration.ts` / `services/shot-duration-rules.ts`（时长结算）
 + `utils/transition-shot.ts`（过渡镜）+ `utils/storyboard-rules.ts`（character_ids 判定）
 这四条链路的**规则化改造**，属分镜拆解链路优化。
+
+## 关联 spec · 生图内容审核（msg-20261207-027）
+
+拆解出来的 `storyboards.image_prompt` 会送去生图；上游【内容审核】误判时生图会 failed。
+2026-12-07 实测（drama 32 道具『人皮』）：`scars` 这类**伤疤痕迹词**会触发审核，
+`human skin` / `ghost` / `horror` 本身**不触发**；被拒后若用**没变过的 prompt** 重跑 = 白跑一次。
+
+三条口径（跨线程复用）：
+
+1. **判定口径** —— `isModerationRejection({ status, text })`
+   （`backend/src/utils/image-moderation-soften.ts`）：纯**文案特征**，不看 HTTP 状态码
+   （grsai 是『提交成功、轮询时判 violation』）；网络/扣费/参数错误**不命中** ⇒ 不触发软化重试。
+2. **软化重试上限 = 1**（写死，防扣费放大）：被拒后用**软化后的 prompt** 再试 1 次；
+   仍被拒 ⇒ `image_generations.status = 'moderation_blocked'`（现有列）+ 明确提示，
+   **不**硬失败、**不**无限重试。
+3. **替换表在哪** —— `backend/src/utils/image-moderation-soften.ts` 的
+   `DAMAGE_TRAIL_SOFTEN_RULES`（主表·伤害痕迹）/ `HORROR_CONCEPT_SOFTEN_RULES`（兜底·恐怖概念）；
+   **加词 = 往数组里加一个对象**，判定逻辑不用改。
+   ★ 只换**直白词**、不换物件（`human skin` / `skin` 受保护）；作用点 = **最终送给模型的英文 prompt**，
+   **不改写库里任何原文字段**。
+
+完整内容（含负面词通道、provider 兼容、查库 SQL）见 `docs/image-prompt-moderation.md`。

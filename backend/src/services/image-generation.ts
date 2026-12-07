@@ -6,11 +6,22 @@ import { getActiveConfig, getConfigById, getGlobalDefaultModel, hasNonEnglishCha
 import { now } from '../utils/response.js'
 import { downloadFile, readImageAsCompressedDataUrl, saveBase64Image } from '../utils/storage.js'
 import { getImageAdapter } from './adapters/registry'
-import type { AIConfig } from './adapters/types'
+import type { AIConfig, ImageProviderAdapter } from './adapters/types'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn, redactUrl, truncateForLog } from '../utils/task-logger.js'
 // ★ Sprint 41 T1: provider 错误的可重试分类 (生图/配音共用这一份关键词表)
 import { classifyProviderError, markRetryable } from './provider-error-classify.js'
-import { sanitizeImagePromptAggressive } from '../utils/prompt-sanitizer.js'
+// ★ msg-20261207-027: 内容审核 —— 软化替换表 + 审核拒绝判定 + 软化重试状态机 (纯函数层, 离线可断言)
+import {
+  softenImagePrompt,
+  isModerationRejection,
+  runImageGenerationAttempts,
+  MODERATION_BLOCKED_STATUS,
+  MODERATION_BLOCKED_MESSAGE,
+  type ImageAttemptOutcome,
+} from '../utils/image-moderation-soften.js'
+// ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词)
+import { buildNegativePrompt } from './negative-prompt-presets.js'
+import { providerSupportsNegativePrompt } from './adapters/negative-prompt-support.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护 (mask / restore / 去标签)
 import { maskScreenText, restoreScreenText, stripScreenTextTags } from '../utils/screen-text.js'
 // ★ msg-20261207-023: 画风层 —— 固定尾巴按剧集画风走 (单一事实源在 utils/visual-style-prompt.ts)
@@ -70,6 +81,12 @@ export async function generateImage(params: GenerateImageParams): Promise<number
   const resolvedDramaId = params.dramaId ?? lookupDramaIdByStoryboardId(params.storyboardId) ?? undefined
   const effectiveSize = params.size || imageSizeForAspect(getDramaAspectRatio(resolvedDramaId))
 
+  // ★ msg-20261207-027: 负面词通道 —— 按剧集画风取 negative preset + 灵异/猎奇追加拦截词。
+  //   路由侧可以显式传 (routes/images.ts); 没传就在这里按 drama.style 兜底算一份 ⇒
+  //   所有图片入口 (角色/场景/道具/镜头/宫格) 的 image_generations.negative_prompt 都非空。
+  const effectiveNegativePrompt =
+    (params.negativePrompt || '').trim() || buildNegativePrompt(getDramaStyle(resolvedDramaId))
+
   const res = db.insert(schema.imageGenerations).values({
     storyboardId: params.storyboardId,
     dramaId: params.dramaId,
@@ -77,6 +94,7 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     characterId: params.characterId,
     propId: params.propId,
     prompt: params.prompt,
+    negativePrompt: effectiveNegativePrompt,
     model: effectiveModel,
     provider: config.provider,
     size: effectiveSize,
@@ -124,203 +142,33 @@ async function processImageGeneration(id: number, config: AIConfig) {
     const record = rows[0]
     if (!record) return
 
-    // 最多重试 1 次(用于 content_policy_violation 的 aggressive 清洗重试)
-    let retryCount = 0
-    const MAX_RETRIES = 3
+    // ★ msg-20261207-027: 内容审核拒绝 → 【软化后重试 1 次】(上限写死, 防扣费放大)。
+    //   状态机是纯函数 runImageGenerationAttempts —— 服务端与离线断言共用同一个实现 (AC7 / AC8 / AC13)。
+    //   ★ 现状 (id=847 → id=850): 被拒后重试用的是【没变过的 prompt】⇒ 白跑一次 92 秒 + 扣了又退。
+    const attemptResult = await runImageGenerationAttempts(
+      (ctx) => runSingleImageAttempt(id, config, adapter, ctx),
+    )
 
-    for (let attempt = 0; attempt < MAX_RETRIES || (attempt === MAX_RETRIES && retryCount === 0); attempt++) {
-      // 首次循环(MAX_RETRIES 次) + 可选的 aggressive 重试(1 次)
-      const isAggressiveRetry = attempt === MAX_RETRIES && retryCount === 0
-      if (isAggressiveRetry) {
-        logTaskWarn('ImageTask', 'policy-violation-retry', { id, attempt: 1 })
-      }
+    const outcome = attemptResult.outcome
+    if (outcome.ok) return // 成功路径自己已经把状态写成 completed 了
 
-      try {
-        const genRows = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
-        const genRecord = genRows[0]
-        if (!genRecord) return
-        logTaskProgress('ImageTask', 'build-request', {
-          id,
-          provider: config.provider,
-          storyboardId: genRecord.storyboardId,
-          sceneId: genRecord.sceneId,
-          characterId: genRecord.characterId,
-          propId: genRecord.propId,
-          frameType: genRecord.frameType,
-        })
-
-        // 提示词翻译兜底: 非英文 prompt 先翻译成英文再发给上游(nano-banana/Agnes 等)。
-        // 中文/日文等非英文 prompt 在大多数 diffusion 模型上效果差,翻译成英文提升出图质量。
-        // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
-        let finalPrompt = genRecord.prompt
-        if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
-          // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
-          //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
-          const maskedScreen = maskScreenText(finalPrompt)
-          try {
-            logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
-            finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
-            finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
-            logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
-          } catch (err: any) {
-            logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
-            // translation failure is non-fatal, fall through with original prompt
-          }
-        }
-        // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)
-        if (finalPrompt) finalPrompt = stripScreenTextTags(finalPrompt)
-
-        const resolvedReferenceImages = await normalizeReferenceImages(genRecord.referenceImages)
-        const { url, method, headers, body } = adapter.buildGenerateRequest(config, {
-          id: genRecord.id,
-          model: genRecord.model,
-          prompt: finalPrompt,
-          size: genRecord.size,
-          frameType: genRecord.frameType,
-          referenceImages: resolvedReferenceImages ? JSON.stringify(resolvedReferenceImages) : null,
-        })
-        logTaskProgress('ImageTask', 'request', {
-          id,
-          provider: config.provider,
-          method,
-          url: redactUrl(url),
-          model: genRecord.model,
-        })
-        // ★ Sprint 28 Task A (PM msg-20261028-128): 参考图清单单独记一条 —— 接力参考是
-        //   『上一镜的末帧』, QA 要能从 flow-log 看出本次用了哪几张图 (拿 URL 对 storyboards 的
-        //   last_frame_image 就能认出哪张是接力图)。原来只有 request payload 里的一大坨 body。
-        logTaskProgress('ImageTask', 'reference-images', {
-          id,
-          count: resolvedReferenceImages?.length ?? 0,
-          images: resolvedReferenceImages || [],
-        })
-        logTaskPayload('ImageTask', 'request payload', {
-          id,
-          method,
-          url,
-          headers,
-          body,
-        })
-
-        const resp = await fetch(url, {
-          method,
-          headers,
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(600_000),
-        })
-
-        if (resp.ok) {
-          const respText = await resp.text()
-          let result: any = null
-          try {
-            result = JSON.parse(respText)
-          } catch (parseErr: any) {
-            // JSON 解析失败(空 body / 非 JSON / 截断)— 记 body 帮后续诊断
-            logTaskPayload('ImageTask', 'non-json-response', {
-              id,
-              status: resp.status,
-              contentType: resp.headers.get('content-type'),
-              body: respText.slice(0, 800),
-              error: parseErr.message,
-            })
-            throw new Error(`Provider returned non-JSON (status ${resp.status}, content-type=${resp.headers.get('content-type')}): ${respText.slice(0, 200)}`)
-          }
-          logTaskPayload('ImageTask', 'response payload', { id, provider: config.provider, result })
-          const { isAsync, taskId, imageUrl } = adapter.parseGenerateResponse(result)
-
-          if (!isAsync && imageUrl) {
-            db.update(schema.imageGenerations)
-              .set({ imageUrl, status: 'processing', updatedAt: now() })
-              .where(eq(schema.imageGenerations.id, id))
-              .run()
-            logTaskProgress('ImageTask', 'sync-complete', { id, imageUrl })
-            await handleImageComplete(id, config.provider, imageUrl)
-            return
-          }
-
-          if (!isAsync && !imageUrl) {
-            const b64 = adapter.extractImageBase64(result)
-            if (b64) {
-              logTaskProgress('ImageTask', 'sync-base64-complete', { id, mimeType: b64.mimeType })
-              await handleImageCompleteBase64(id, config.provider, b64.data, b64.mimeType)
-              return
-            }
-            throw new Error('No image URL or base64 data in response')
-          }
-
-          // 异步模式
-          db.update(schema.imageGenerations)
-            .set({ taskId, status: 'processing', updatedAt: now() })
-            .where(eq(schema.imageGenerations.id, id))
-            .run()
-          logTaskProgress('ImageTask', 'poll-start', { id, taskId, provider: config.provider })
-          if (adapter.provider === 'vidu') {
-            logTaskProgress('ImageTask', 'webhook-wait', { id, taskId, provider: adapter.provider })
-            return
-          }
-          pollImageTask(id, config, taskId!)
-          return
-        }
-
-        // 非 2xx 响应
-        const errText = await resp.text().catch(() => '')
-        const isPolicyViolation = resp.status === 400 && errText.includes('content_policy_violation')
-
-        if (isPolicyViolation) {
-          // 策略违规: 用更激进的清洗重试一次
-          if (retryCount === 0) {
-            retryCount++
-            const originalPrompt = genRecord.prompt || ''
-            // ★ msg-20261207-023: 传 drama.style —— 重试用的提示词也按剧集画风走尾巴,
-            //   不会把"cinematic still..."这句无条件塞回非写实画风的剧集。
-            const aggressivePrompt = sanitizeImagePromptAggressive(originalPrompt, {
-              style: getDramaStyle(genRecord.dramaId),
-            })
-            logTaskWarn('ImageTask', 'policy-violation-retrying-with-aggressive', {
-              id,
-              originalPreview: originalPrompt.slice(0, 80),
-              aggressivePreview: aggressivePrompt.slice(0, 80),
-            })
-            // 更新 DB 中的 prompt 为 aggressive 清洗后的版本
-            db.update(schema.imageGenerations)
-              .set({ prompt: aggressivePrompt, updatedAt: now() })
-              .where(eq(schema.imageGenerations.id, id))
-              .run()
-            continue // 重试循环
-          }
-          // 已经重试过,直接失败
-          throw new Error(`API error ${resp.status}: ${errText}`)
-        }
-
-        // ★ Sprint 41 T1 (PM msg-20261113-175): 临时性判定 = 状态码 OR 文本形式
-        //   (『模型维护中』这类 provider 业务错误不在状态码表里 → 以前直接判死)
-        const cls = classifyProviderError(errText, resp.status)
-        if (!cls.retryable) {
-          throw new Error(`API error ${resp.status}: ${errText}`)
-        }
-
-        logTaskWarn('ImageTask', 'transient-error-retry', {
-          id,
-          attempt: attempt + 1,
-          status: resp.status,
-          body: errText.slice(0, 240),
-          reason: cls.reason,
-          matched: cls.matched,
-        })
-        if (attempt < MAX_RETRIES - 1) {
-          await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)))
-        }
-      } catch (err: any) {
-        // 网络层异常也重试
-        const lastErrText = err?.message || String(err)
-        logTaskWarn('ImageTask', 'fetch-network-retry', { id, attempt: attempt + 1, error: lastErrText })
-        if (attempt < MAX_RETRIES - 1) {
-          await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)))
-          continue
-        }
-        throw err
-      }
-    }
+    // 失败落库: 内容审核 ⇒ moderation_blocked (前端给明确提示, 不是一句『生成失败』); 其它 ⇒ failed
+    const isModeration = outcome.moderationRejected === true
+    const errorMsg = isModeration ? MODERATION_BLOCKED_MESSAGE : (outcome.error || 'Generation failed')
+    const failureStatus = isModeration ? MODERATION_BLOCKED_STATUS : 'failed'
+    logTaskError('ImageTask', 'process', {
+      id,
+      provider: config.provider,
+      error: errorMsg,
+      moderationBlocked: isModeration,
+      requestCount: attemptResult.requestCount,
+      moderationRetries: attemptResult.moderationRetries,
+    })
+    db.update(schema.imageGenerations)
+      .set({ status: failureStatus, errorMsg, updatedAt: now() })
+      .where(eq(schema.imageGenerations.id, id))
+      .run()
+    markRelatedTablesFailed(record, errorMsg, failureStatus)
   } catch (err: any) {
     logTaskError('ImageTask', 'process', { id, provider: config.provider, error: err.message })
     const rows = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
@@ -333,13 +181,240 @@ async function processImageGeneration(id: number, config: AIConfig) {
   }
 }
 
+/**
+ * ★ msg-20261207-027: 一次【完整的生图尝试】(提交 + 轮询)。
+ *
+ * ctx.moderationRetry = true ⇒ 这次是【内容审核软化重试】, 出参提示词走替换表软化 (只改送给模型的这份, 不写回库里的原文)。
+ * 返回的 outcome 只描述【这一次的结局】, 要不要再试由外层 runImageGenerationAttempts 决定。
+ */
+async function runSingleImageAttempt(
+  id: number,
+  config: AIConfig,
+  adapter: ImageProviderAdapter,
+  ctx: { attemptIndex: number; moderationRetry: boolean },
+): Promise<ImageAttemptOutcome> {
+  // ★ 上游临时错误 (网络抖动 / 模型维护中) 的重试次数 —— 与内容审核软化重试是两套机制, 别混
+  const MAX_TRANSIENT_RETRIES = 3
+
+  for (let attempt = 0; attempt < MAX_TRANSIENT_RETRIES; attempt++) {
+    const genRows = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
+    const genRecord = genRows[0]
+    if (!genRecord) return { moderationRejected: false, ok: true }
+    logTaskProgress('ImageTask', 'build-request', {
+      id,
+      provider: config.provider,
+      storyboardId: genRecord.storyboardId,
+      sceneId: genRecord.sceneId,
+      characterId: genRecord.characterId,
+      propId: genRecord.propId,
+      frameType: genRecord.frameType,
+      attemptIndex: ctx.attemptIndex,
+    })
+
+    try {
+      // 提示词翻译兜底: 非英文 prompt 先翻译成英文再发给上游(nano-banana/Agnes 等)。
+      // 中文/日文等非英文 prompt 在大多数 diffusion 模型上效果差,翻译成英文提升出图质量。
+      // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
+      let finalPrompt = genRecord.prompt
+      if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
+        // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
+        //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
+        const maskedScreen = maskScreenText(finalPrompt)
+        try {
+          logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
+          finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
+          finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
+          logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
+        } catch (err: any) {
+          logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
+          // translation failure is non-fatal, fall through with original prompt
+        }
+      }
+      // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)
+      if (finalPrompt) finalPrompt = stripScreenTextTags(finalPrompt)
+
+      // ★ msg-20261207-027: 软化替换 —— 只作用【这一次送给模型的提示词】, 不改写库里的任何原文字段。
+      //   第 1 次请求用原始 prompt; 第 2 次 (软化重试) 才用替换表处理过的 prompt。
+      if (ctx.moderationRetry && finalPrompt) {
+        const softened = softenImagePrompt(finalPrompt)
+        finalPrompt = softened.text
+        logTaskWarn('ImageTask', 'moderation-soften-applied', {
+          id,
+          attemptIndex: ctx.attemptIndex,
+          applied: softened.applied.map(a => ({ ruleId: a.ruleId, term: a.term, category: a.category })),
+          softenedPreview: truncateForLog(softened.text),
+        })
+      }
+
+      const resolvedReferenceImages = await normalizeReferenceImages(genRecord.referenceImages)
+      // ★ msg-20261207-027: 负面词 —— provider 不接受这个字段时【静默忽略】(不塞进请求体), 照常出图。
+      //   落库那列照旧写 (QA 只读查 image_generations.negative_prompt)。
+      const negativeForProvider = providerSupportsNegativePrompt(config.provider)
+        ? (genRecord.negativePrompt || null)
+        : null
+      const { url, method, headers, body } = adapter.buildGenerateRequest(config, {
+        id: genRecord.id,
+        model: genRecord.model,
+        prompt: finalPrompt,
+        negativePrompt: negativeForProvider,
+        size: genRecord.size,
+        frameType: genRecord.frameType,
+        referenceImages: resolvedReferenceImages ? JSON.stringify(resolvedReferenceImages) : null,
+      })
+      logTaskProgress('ImageTask', 'request', {
+        id,
+        provider: config.provider,
+        method,
+        url: redactUrl(url),
+        model: genRecord.model,
+      })
+      // ★ Sprint 28 Task A (PM msg-20261028-128): 参考图清单单独记一条 —— 接力参考是
+      //   『上一镜的末帧』, QA 要能从 flow-log 看出本次用了哪几张图 (拿 URL 对 storyboards 的
+      //   last_frame_image 就能认出是接力图)。原来只有 request payload 里的一大坨 body。
+      logTaskProgress('ImageTask', 'reference-images', {
+        id,
+        count: resolvedReferenceImages?.length ?? 0,
+        images: resolvedReferenceImages || [],
+      })
+      logTaskPayload('ImageTask', 'request payload', {
+        id,
+        method,
+        url,
+        headers,
+        body,
+      })
+
+      const resp = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(600_000),
+      })
+
+      if (resp.ok) {
+        const respText = await resp.text()
+        let result: any = null
+        try {
+          result = JSON.parse(respText)
+        } catch (parseErr: any) {
+          // JSON 解析失败(空 body / 非 JSON / 截断)— 记 body 帮后续诊断
+          logTaskPayload('ImageTask', 'non-json-response', {
+            id,
+            status: resp.status,
+            contentType: resp.headers.get('content-type'),
+            body: respText.slice(0, 800),
+            error: parseErr.message,
+          })
+          throw new Error(`Provider returned non-JSON (status ${resp.status}, content-type=${resp.headers.get('content-type')}): ${respText.slice(0, 200)}`)
+        }
+        logTaskPayload('ImageTask', 'response payload', { id, provider: config.provider, result })
+        const { isAsync, taskId, imageUrl } = adapter.parseGenerateResponse(result)
+
+        if (!isAsync && imageUrl) {
+          db.update(schema.imageGenerations)
+            .set({ imageUrl, status: 'processing', updatedAt: now() })
+            .where(eq(schema.imageGenerations.id, id))
+            .run()
+          logTaskProgress('ImageTask', 'sync-complete', { id, imageUrl })
+          await handleImageComplete(id, config.provider, imageUrl)
+          return { moderationRejected: false, ok: true }
+        }
+
+        if (!isAsync && !imageUrl) {
+          const b64 = adapter.extractImageBase64(result)
+          if (b64) {
+            logTaskProgress('ImageTask', 'sync-base64-complete', { id, mimeType: b64.mimeType })
+            await handleImageCompleteBase64(id, config.provider, b64.data, b64.mimeType)
+            return { moderationRejected: false, ok: true }
+          }
+          throw new Error('No image URL or base64 data in response')
+        }
+
+        // 异步模式
+        db.update(schema.imageGenerations)
+          .set({ taskId, status: 'processing', updatedAt: now() })
+          .where(eq(schema.imageGenerations.id, id))
+          .run()
+        logTaskProgress('ImageTask', 'poll-start', { id, taskId, provider: config.provider })
+        if (adapter.provider === 'vidu') {
+          logTaskProgress('ImageTask', 'webhook-wait', { id, taskId, provider: adapter.provider })
+          return { moderationRejected: false, ok: true }
+        }
+        const pollOutcome = await pollImageTask(id, config, taskId!)
+        if (pollOutcome?.moderationRejected) {
+          // ★ 内容审核拒绝 (grsai 之类是『提交成功、轮询时判 violation』) —— 交外层决定要不要软化重试
+          return { moderationRejected: true, error: pollOutcome.error }
+        }
+        if (pollOutcome?.failed) {
+          return { moderationRejected: false, error: pollOutcome.error }
+        }
+        return { moderationRejected: false, ok: true }
+      }
+
+      // 非 2xx 响应
+      const errText = await resp.text().catch(() => '')
+
+      // ★ msg-20261207-027: 内容审核拒绝 —— 交外层状态机 (用软化后的 prompt 再试 1 次)。
+      //   与网络/扣费/参数错误分开: 只有这一类才走软化重试 (AC10)。
+      if (isModerationRejection({ status: resp.status, text: errText })) {
+        logTaskWarn('ImageTask', 'moderation-rejected', {
+          id,
+          attemptIndex: ctx.attemptIndex,
+          status: resp.status,
+          error: errText.slice(0, 240),
+          dramaId: genRecord.dramaId,
+          storyboardId: genRecord.storyboardId,
+          sceneId: genRecord.sceneId,
+          propId: genRecord.propId,
+          characterId: genRecord.characterId,
+        })
+        return { moderationRejected: true, error: errText }
+      }
+
+      // ★ Sprint 41 T1 (PM msg-20261113-175): 临时性判定 = 状态码 OR 文本形式
+      //   (『模型维护中』这类 provider 业务错误不在状态码表里 → 以前直接判死)
+      const cls = classifyProviderError(errText, resp.status)
+      if (!cls.retryable) {
+        return { moderationRejected: false, error: `API error ${resp.status}: ${errText}` }
+      }
+
+      logTaskWarn('ImageTask', 'transient-error-retry', {
+        id,
+        attempt: attempt + 1,
+        status: resp.status,
+        body: errText.slice(0, 240),
+        reason: cls.reason,
+        matched: cls.matched,
+      })
+      if (attempt < MAX_TRANSIENT_RETRIES - 1) {
+        await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)))
+      }
+    } catch (err: any) {
+      // 网络层异常也重试
+      const lastErrText = err?.message || String(err)
+      logTaskWarn('ImageTask', 'fetch-network-retry', { id, attempt: attempt + 1, error: lastErrText })
+      if (attempt < MAX_TRANSIENT_RETRIES - 1) {
+        await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)))
+        continue
+      }
+      return { moderationRejected: false, error: lastErrText }
+    }
+  }
+  // 临时错误重试用尽 —— 旧行为会卡在 processing (前端一直转圈, 直到自己的超时); 现在明确落终态
+  return {
+    moderationRejected: false,
+    error: `Provider kept returning temporary errors after ${MAX_TRANSIENT_RETRIES} attempts`,
+  }
+}
+
 // 统一失败回写：当 image_generation 标记 failed 时，同步回写关联主表(status=failed)，
 // 让前端 watchAsyncResult 能正确识别终态并停止轮询。
 // 注意：scenes 有 status 但无 errorMsg，characters 两列都没有，storyboards 有 status 无 errorMsg。
-function markRelatedTablesFailed(record: any, errorMsg: string) {
+function markRelatedTablesFailed(record: any, errorMsg: string, failureStatus: 'failed' | 'moderation_blocked' = 'failed') {
   const ts = now()
   if (record?.sceneId) {
-    db.update(schema.scenes).set({ status: 'failed', updatedAt: ts })
+    // ★ msg-20261207-027: 内容审核拦下时写 moderation_blocked —— 前端据此给明确提示 (不是泛泛的『生成失败』)
+    db.update(schema.scenes).set({ status: failureStatus, updatedAt: ts })
       .where(eq(schema.scenes.id, record.sceneId)).run()
     logTaskProgress('ImageTask', 'failed-backfill-scene', { sceneId: record.sceneId })
   }
@@ -350,7 +425,7 @@ function markRelatedTablesFailed(record: any, errorMsg: string) {
   }
   if (record?.storyboardId) {
     // storyboards 有 status，无 errorMsg
-    const sbUpdate: Record<string, any> = { status: 'failed', updatedAt: ts }
+    const sbUpdate: Record<string, any> = { status: failureStatus, updatedAt: ts }
     if (record.frameType === 'first_frame') sbUpdate.firstFrameImage = null
     else if (record.frameType === 'last_frame') sbUpdate.lastFrameImage = null
     else sbUpdate.composedImage = null
@@ -417,7 +492,11 @@ async function normalizeReferenceImages(raw: string | null | undefined): Promise
   return normalized.filter((item): item is string => !!item).slice(0, 6)
 }
 
-async function pollImageTask(id: number, config: AIConfig, taskId: string) {
+async function pollImageTask(
+  id: number,
+  config: AIConfig,
+  taskId: string,
+): Promise<{ moderationRejected?: boolean; failed?: boolean; error?: string } | void> {
   const adapter = getImageAdapter(config.provider)
   const startedAt = Date.now()
   const maxDurationMs = 600_000
@@ -437,12 +516,8 @@ async function pollImageTask(id: number, config: AIConfig, taskId: string) {
     if (Date.now() - startedAt >= maxDurationMs) {
       logTaskError('ImageTask', 'poll-timeout', { id, taskId, error: 'Polling exceeded 10 minutes' })
       const failMsg = 'Timeout: Polling exceeded 10 minutes'
-      db.update(schema.imageGenerations)
-        .set({ status: 'failed', errorMsg: failMsg, updatedAt: now() })
-        .where(eq(schema.imageGenerations.id, id))
-        .run()
-      markRelatedTablesFailed(imageRecord, failMsg)
-      return
+      // ★ msg-20261207-027: 终态统一由上层落库 (内容审核那类还要先决定要不要软化重试)
+      return { failed: true, error: failMsg }
     }
     try {
       const { url, method, headers } = adapter.buildPollRequest(config, taskId)
@@ -500,6 +575,14 @@ async function pollImageTask(id: number, config: AIConfig, taskId: string) {
       }
       if (pollResp.status === 'failed') {
         const rawErr = pollResp.error || 'Generation failed'
+        // ★ msg-20261207-027: 内容审核拒绝 (grsai 之类是【提交成功、轮询时判 violation】, 拿不到 4xx) ——
+        //   这里【不落终态】, 交上层用【软化后的 prompt】再试 1 次; 仍被拒才落 moderation_blocked。
+        if (isModerationRejection({ text: rawErr })) {
+          logTaskWarn('ImageTask', 'poll-moderation-rejected', {
+            id, taskId, error: rawErr.slice(0, 240),
+          })
+          return { moderationRejected: true, error: rawErr }
+        }
         // ★ Sprint 41 T1: 文本形式的临时错误 (『模型维护中』/『The model load is too high』)
         //   → 判成【可重试】并打标记 → 前端批量层会退避重试这一张 (而不是连锁缺帧)
         const cls = classifyProviderError(rawErr)
@@ -508,24 +591,15 @@ async function pollImageTask(id: number, config: AIConfig, taskId: string) {
           id, taskId, error: errorMsg,
           retryable: cls.retryable, reason: cls.reason, matched: cls.matched,
         })
-        // 上游明确失败:直接标记 failed + 回写主表,避免被 catch 块当网络错误重试
-        db.update(schema.imageGenerations)
-          .set({ status: 'failed', errorMsg, updatedAt: now() })
-          .where(eq(schema.imageGenerations.id, id))
-          .run()
-        markRelatedTablesFailed(imageRecord, errorMsg)
-        return
+        // 上游明确失败:终态由上层统一落库 (避免被 catch 块当网络错误重试)
+        return { failed: true, error: errorMsg }
       }
     } catch (err: any) {
       if (Date.now() - startedAt >= maxDurationMs) {
         logTaskError('ImageTask', 'poll-timeout', { id, taskId, error: err.message })
         const failMsg = `Timeout: ${err.message}`
-        db.update(schema.imageGenerations)
-          .set({ status: 'failed', errorMsg: failMsg, updatedAt: now() })
-          .where(eq(schema.imageGenerations.id, id))
-          .run()
-        markRelatedTablesFailed(imageRecord, failMsg)
-        return
+        // ★ msg-20261207-027: 终态统一由上层落库
+        return { failed: true, error: failMsg }
       }
       logTaskWarn('ImageTask', 'poll-retry', { id, taskId, attempt: i + 1, error: err.message })
     }

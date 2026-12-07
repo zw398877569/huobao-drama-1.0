@@ -41,7 +41,9 @@ export class AliImageAdapter implements ImageProviderAdapter {
       parameters: {
         size,
         n: 1,
-        negative_prompt: '',
+        // ★ msg-20261207-027: 负面词通道 —— dashscope 认 negative_prompt 字段。
+        //   只有 providerSupportsNegativePrompt() 为真的 provider 才会把值带到这里 (见 services/image-generation.ts)。
+        negative_prompt: record.negativePrompt || '',
         prompt_extend: true,
         watermark: false,
         seed: record.referenceImages ? undefined : Math.floor(Math.random() * 2147483647),

@@ -3,6 +3,8 @@ import { gridAPI, imageAPI } from '~/composables/useApi'
 import type { Ref, ComputedRef } from 'vue'
 // ★ msg-20261203-003: 过渡镜的尾帧 = 后一镜首帧 (自动桥接) → 不提供为过渡镜单独生成尾帧的入口
 import { isTransitionShot } from '~/utils/transition'
+// ★ msg-20261207-027: 生图失败终态判定 (含『内容审核拦下』的明确提示)
+import { isImageGenerationFailedStatus, imageGenerationErrorMessage } from '~/utils/image-generation-status'
 
 type Deps = {
   ctx: {
@@ -474,8 +476,9 @@ export function useGridTool(deps: Deps) {
           gridStep.value = 3
           return
         }
-        if (res.status === 'failed') {
-          toast.error(res.error_msg || '生成失败')
+        // ★ msg-20261207-027: 'moderation_blocked' 也是失败终态 —— 明确提示是审核问题
+        if (isImageGenerationFailedStatus(res.status)) {
+          toast.error(imageGenerationErrorMessage(res, '生成失败'))
           gridStep.value = 0
           return
         }

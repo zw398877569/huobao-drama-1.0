@@ -159,3 +159,48 @@ export function getPresetByStyle(style?: string | null): NegativePromptPreset {
 export function getPresetById(id: string): NegativePromptPreset | undefined {
   return NEGATIVE_PROMPT_PRESETS.find((p) => p.id === id)
 }
+
+/**
+ * ★ msg-20261207-027: 灵异 / 恐怖 / 猎奇类内容的【追加拦截词】。
+ *   跟画风 preset 的 negative 词【并集】使用 —— 画风词负责『别跑偏成别的画风』,
+ *   这组负责『别画出血腥猎奇』, 两者都进同一条 negative prompt。
+ *   ★ 加词 = 往这个数组里追加, 其它地方不用改。
+ */
+export const HORROR_GUARD_NEGATIVE_TERMS: string[] = [
+  'photorealistic horror',
+  'gore',
+  'blood',
+  'corpse',
+  'dismemberment',
+  'jump scare',
+  'disturbing',
+  'mutilation',
+  'realistic wounds',
+  'graphic violence',
+]
+
+/**
+ * ★ msg-20261207-027: 组装最终送给图片 provider 的 negative prompt。
+ *
+ * = 按剧集画风取对应 preset 的 negative 词 + 灵异/猎奇类追加拦截词
+ *   (去重、保持顺序; style 为空 → 走 generic 兜底 preset)。
+ *
+ * ★ 【只作用图片生成链路】—— 视频链路 (AutoDL / H3) 没有 negative prompt 参数, 一律不碰。
+ * ★ 【provider 不支持时静默忽略】: 落库照旧存, 但只有 IMAGE_PROVIDERS_SUPPORTING_NEGATIVE_PROMPT
+ *   里的 provider 才会把它塞进请求体 (见 services/adapters/negative-prompt-support.ts)。
+ */
+export function buildNegativePrompt(style?: string | null): string {
+  const preset = getPresetByStyle(style)
+  const parts = [preset.prompt, ...HORROR_GUARD_NEGATIVE_TERMS]
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of parts) {
+    const p = String(raw || '').trim()
+    if (!p) continue
+    const key = p.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(p)
+  }
+  return out.join(', ')
+}

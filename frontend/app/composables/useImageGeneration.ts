@@ -1,6 +1,8 @@
 import { toast } from 'vue-sonner'
 // ★ Sprint 33 T5 (PM msg-20261103-140): 过渡镜工具 (接力跳过 / 首帧参考图规则)
 import { isTransitionShot, isCharacterEntryTransition } from '~/utils/transition'
+// ★ msg-20261207-027: 生图失败终态判定 (含『内容审核拦下』的明确提示)
+import { isImageGenerationFailedStatus, isModerationBlockedStatus, imageGenerationErrorMessage } from '~/utils/image-generation-status'
 // ★ msg-20261203-003: 『上一镜尾帧』的指代口径 —— 同场景上一镜 (已跳过过渡镜), 镜号可能不是数字相邻那镜
 import {
   relayTailBatchDependencyHint,
@@ -579,9 +581,10 @@ export function useImageGeneration(deps: Deps) {
           pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== charId)
           return
         }
-        if (res?.status === 'failed') {
+        // ★ msg-20261207-027: 'moderation_blocked' 也是失败终态 —— 退出轮询 + 给明确提示
+        if (isImageGenerationFailedStatus(res?.status)) {
           pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== charId)
-          toast.error(res?.error_msg || res?.errorMsg || '图片生成失败')
+          toast.error(imageGenerationErrorMessage(res, '图片生成失败'))
           return
         }
       } catch (e: any) {
@@ -596,6 +599,7 @@ export function useImageGeneration(deps: Deps) {
   async function pollBatchImageGeneration(genIds: (number | null)[], charIds: number[]) {
     // ★ msg-20261206-022: 返回【本轮有没有失败项】→ 批次终态更准 (成功/失败都解锁, 但状态可读)
     let sawFailure = false
+    let anyModeration = false
     for (let i = 0; i < 30; i++) {
       await sleep(8000)
       try {
@@ -609,14 +613,19 @@ export function useImageGeneration(deps: Deps) {
           const charId = charIds[j]
           if (res?.status === 'completed' || res?.status === 'succeeded') {
             pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== charId)
-          } else if (res?.status === 'failed') {
+          } else if (isImageGenerationFailedStatus(res?.status)) {
             pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== charId)
             anyFailed = true
+            // ★ msg-20261207-027: 批量里若有被内容审核拦下的, 明确说清是审核问题
+            if (isModerationBlockedStatus(res?.status)) anyModeration = true
           } else {
             allDone = false
           }
         }
-        if (anyFailed) { sawFailure = true; toast.error('部分图片生成失败') }
+        if (anyFailed) {
+          sawFailure = true
+          toast.error(anyModeration ? imageGenerationErrorMessage({ status: 'moderation_blocked' }, '部分图片生成失败') : '部分图片生成失败')
+        }
         if (allDone) {
           await refresh()
           return sawFailure
@@ -724,12 +733,12 @@ export function useImageGeneration(deps: Deps) {
       await watchAsyncResult(() => {
         const scene = ctx.scenes.value.find(s => s.id === id)
         // 成功: 图片 URL 变了; 失败: 明确标记 failed — 两种终态都要退出轮询
-        const isFailed = scene?.status === 'failed'
+        const isFailed = isImageGenerationFailedStatus(scene?.status)
         const nowUrl = imageUrlOf(scene)
         const done = (!!nowUrl && nowUrl !== beforeUrl) || isFailed
         if (done) {
           pendingSceneImageIds.value = pendingSceneImageIds.value.filter(item => item !== id)
-          if (isFailed) toast.error(scene?.error_msg || scene?.errorMsg || '场景图片生成失败')
+          if (isFailed) toast.error(imageGenerationErrorMessage(scene, '场景图片生成失败'))
           return true
         }
         return false
@@ -759,15 +768,18 @@ export function useImageGeneration(deps: Deps) {
     void watchAsyncResult(() => {
       const scenes = ids.map(id => ctx.scenes.value.find(s => s.id === id))
       const allDone = scenes.every(s =>
-        !!(s?.image_url || s?.imageUrl) || s?.status === 'failed'
+        !!(s?.image_url || s?.imageUrl) || isImageGenerationFailedStatus(s?.status)
       )
       if (!allDone) return false
       pendingSceneImageIds.value = pendingSceneImageIds.value.filter(item => !ids.includes(item))
-      const failedCount = (scenes?.filter(s => s?.status === 'failed') || []).length
+      const failedCount = (scenes?.filter(s => isImageGenerationFailedStatus(s?.status)) || []).length
       // ★ msg-20261206-022: 批次终态 (成功/失败都解锁)
       markBatchImageState('scene', failedCount > 0 ? 'failed' : 'succeeded')
       if (failedCount > 0) {
-        toast.error(`${failedCount} 个场景图片生成失败`)
+        const moderation = (scenes || []).some(s => isModerationBlockedStatus(s?.status))
+        toast.error(moderation
+          ? imageGenerationErrorMessage({ status: 'moderation_blocked' }, `${failedCount} 个场景图片生成失败`)
+          : `${failedCount} 个场景图片生成失败`)
       } else {
         toast.success('所有场景图片生成完成')
       }
@@ -798,11 +810,11 @@ export function useImageGeneration(deps: Deps) {
         tick++
         const prop = ctx.keyProps.value.find(s => s.id === id)
         const nowUrl = imageUrlOf(prop)
-        const isFailed = genStatus?.status === 'failed'
+        const isFailed = isImageGenerationFailedStatus(genStatus?.status)
         const done = (!!nowUrl && nowUrl !== beforeUrl) || isFailed
         if (done) {
           pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== id)
-          if (isFailed) toast.error(genStatus?.error_msg || genStatus?.errorMsg || '道具图片生成失败')
+          if (isFailed) toast.error(imageGenerationErrorMessage(genStatus, '道具图片生成失败'))
           return true
         }
         return false
@@ -855,15 +867,18 @@ export function useImageGeneration(deps: Deps) {
           )
           let stillPending = 0
           let failedCount = 0
+          let moderationCount = 0
           for (let j = 0; j < ids.length; j++) {
             // 已经出过终态的 (成功 / 请求直接失败) 不用再看
             if (!pendingPropImageIds.value.includes(ids[j])) continue
             const res = results[j]
             if (res?.status === 'completed' || res?.status === 'succeeded') {
               pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
-            } else if (res?.status === 'failed') {
+            } else if (isImageGenerationFailedStatus(res?.status)) {
               pendingPropImageIds.value = pendingPropImageIds.value.filter(item => item !== ids[j])
               failedCount++
+              // ★ msg-20261207-027: 批量里若有被内容审核拦下的, 明确说清是审核问题
+              if (isModerationBlockedStatus(res?.status)) moderationCount++
             } else {
               stillPending++
             }
@@ -872,8 +887,11 @@ export function useImageGeneration(deps: Deps) {
             await refresh()
             // ★ msg-20261206-022: 批次终态 (成功/失败都解锁)
             markBatchImageState('prop', failedCount > 0 ? 'failed' : 'succeeded')
-            if (failedCount > 0) toast.error(`${failedCount} 个道具图片生成失败`)
-            else toast.success('所有道具图片生成完成')
+            if (failedCount > 0) {
+              toast.error(moderationCount > 0
+                ? imageGenerationErrorMessage({ status: 'moderation_blocked' }, `${failedCount} 个道具图片生成失败`)
+                : `${failedCount} 个道具图片生成失败`)
+            } else toast.success('所有道具图片生成完成')
             return
           }
           await refresh()
@@ -1003,16 +1021,22 @@ export function useImageGeneration(deps: Deps) {
         const target = ctx.sbs.value.find(s => s.id === sb.id)
         // 成功: 帧 URL 变了 (重新生成时旧图本来就在, 必须比 URL 而不是看有没有图);
         // 失败: storyboard.status=failed — 两种终态都退出轮询
-        const isFailed = target?.status === 'failed'
+        const isFailed = isImageGenerationFailedStatus(target?.status)
         const nowUrl = frameType === 'first_frame' ? getFirstFrame(target) : getLastFrame(target)
         const done = (!!nowUrl && nowUrl !== beforeUrl) || isFailed
         if (done) {
           pendingShotFrameKeys.value = pendingShotFrameKeys.value.filter(item => item !== key)
           if (isFailed) {
             failed = true
-            // ★ Sprint 41: 留住 provider 的原始错误文本 (失败明细要显示它, 不能只写『生成失败』)
-            rawErr = target?.error_msg || target?.errorMsg || '首尾帧生成失败'
-            toast.error(stripRetryableMarker(rawErr) || '首尾帧生成失败')
+            // ★ msg-20261207-027: 被内容审核拦下时给明确提示 (不是泛泛的『生成失败』)
+            if (isModerationBlockedStatus(target?.status)) {
+              rawErr = imageGenerationErrorMessage(target, '首尾帧生成失败')
+              toast.error(rawErr)
+            } else {
+              // ★ Sprint 41: 留住 provider 的原始错误文本 (失败明细要显示它, 不能只写『生成失败』)
+              rawErr = target?.error_msg || target?.errorMsg || '首尾帧生成失败'
+              toast.error(stripRetryableMarker(rawErr) || '首尾帧生成失败')
+            }
           }
         }
         return done
