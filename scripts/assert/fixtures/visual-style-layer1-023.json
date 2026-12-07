@@ -1,0 +1,63 @@
+{
+  "_note": "msg-20261207-023 画风层离线断言用的生产快照 (drama 31《聊斋》, style=watercolor)。只读导出, 不含任何图片字节。",
+  "drama": {
+    "id": 31,
+    "title": "聊斋",
+    "style": "watercolor"
+  },
+  "storyboard": {
+    "id": 1269,
+    "episode_id": 35,
+    "image_prompt": "二十二三岁 | 鹅蛋脸，柳叶眉，丹凤眼，唇色偏红 | 乌黑长发披肩，发丝顺滑 | 纤细高挑，身形修长 | 青砖色细布长裙，素色布鞋，腕上一只旧银镯。黄昏暖金逆侧光与薄雾 土黄与灰绿写实乡土电影风格。中景。平视。推。女子保持侧身警戒的姿势，回头越过肩头望向柳树后方，平静地开口试探。。女子半侧身站在垂柳旁，回头凝视树后，嘴唇刚刚结束试探性的发言，神情平静而警觉。",
+    "image_prompt_permanent": {
+      "character_traits": [
+        {
+          "category": "age",
+          "value": "二十二三岁"
+        },
+        {
+          "category": "face",
+          "value": "鹅蛋脸，柳叶眉，丹凤眼，唇色偏红"
+        },
+        {
+          "category": "hair",
+          "value": "乌黑长发披肩，发丝顺滑"
+        },
+        {
+          "category": "body",
+          "value": "纤细高挑，身形修长"
+        },
+        {
+          "category": "outfit",
+          "value": "青砖色细布长裙，素色布鞋，腕上一只旧银镯"
+        }
+      ],
+      "scene_aesthetic": [
+        "黄昏暖金逆侧光与薄雾",
+        "土黄与灰绿写实乡土电影风格"
+      ],
+      "shot_type_ref": "中景",
+      "angle": "平视",
+      "movement": "推"
+    },
+    "assembled_prompt": "镜头标题：暮色归人；画面描述：二十二三岁 | 鹅蛋脸，柳叶眉，丹凤眼，唇色偏红 | 乌黑长发披肩，发丝顺滑 | 纤细高挑，身形修长 | 青砖色细布长裙，素色布鞋，腕上一只旧银镯。黄昏暖金逆侧光与薄雾 土黄与灰绿写实乡土电影风格。中景。平视。推。女子保持侧身警戒的姿势，回头越过肩头望向柳树后方，平静地开口试探。。女子半侧身站在垂柳旁，回头凝视树后，嘴唇刚刚结束试探性的发言，神情平静而警觉。；景别：中景；机位：平视；运镜：推；角色：女子；地点：郊野土路；时间：黄昏；动作：回头越过肩头望向柳树后方，平静地开口试探；氛围：静谧；生成这个镜头的起始关键帧，突出建立关系和动作开始瞬间；参考图: 图片1=场景参考(郊野土路)；图片2=女子外貌参考；角色一致性: 图片2 是 女子 的形象参考,首帧中必须严格保持其脸部特征、发型、年龄、衣着,不要换脸或改变体型。",
+    "_assembled_prompt_note": "= 改动前前端 buildShotImagePrompt 的产物 (最后一段 '# 风格: ...' 已按本单改动移除, 故此处不含画风 token)。",
+    "subject_after_rewrite": "Shot #2, 22-23-year-old woman, oval face, willow-leaf eyebrows, phoenix eyes, reddish lips, long black hair draped over her shoulders with smooth strands, slender tall figure with a light brisk gait, blue-gray fine-cloth long dress with a mud-stained hem and mud speckles, plain cloth shoes, one old silver bracelet on her wrist, suburban dirt road at dusk, roadside weeping willow, warm golden back-side light, light mist, muted ochre and gray-green palette, medium shot, eye-level angle, slow dolly-in, half-turned stance beside the drooping willow, looks back over her shoulder toward the area behind the tree, calmly finishes a tentative remark, calm and watchful expression, starting keyframe emphasizing the spatial relationship and the onset of action, Image 1 as the scene reference, Image 2 as the character appearance reference, strictly preserve facial features, hairstyle, age, clothing, and body shape in the first frame",
+    "_subject_after_rewrite_note": "= 本单改动后 LLM 改写环节的产物 (模拟): 旧输出 (image_generations.id=807) 里的 'realistic rural cinematic mood' 来自 scene_aesthetic 第二条 '土黄与灰绿写实乡土电影风格' —— 新链路在【喂 LLM 之前】就把这条风格位里的画风词剥掉了, 模型看不到 ⇒ 输出里也不会有。★ 只是模拟, 不是实跑 (本单零 LLM 调用)。",
+    "legacy_prompt": "Shot #2, 22-23-year-old woman, oval face, willow-leaf eyebrows, phoenix eyes, reddish lips, long black hair draped over her shoulders with smooth strands, slender tall figure with a light brisk gait, blue-gray fine-cloth long dress with a mud-stained hem and mud speckles, plain cloth shoes, one old silver bracelet on her wrist, suburban dirt road at dusk, roadside weeping willow, warm golden back-side light, light mist, muted ochre and gray-green palette, realistic rural cinematic mood, medium shot, eye-level angle, slow dolly-in, half-turned stance beside the drooping willow, looks back over her shoulder toward the area behind the tree, calmly finishes a tentative remark, calm and watchful expression, starting keyframe emphasizing the spatial relationship and the onset of action, Image 1 as the final frame of preceding Shot #1 in the same scene with the transition shot omitted, continuity of the same space, camera height, light direction, character position, and gaze direction without copying its composition content or character action, Image 2 as the character appearance reference, strictly preserve facial features, hairstyle, age, clothing, and body shape in the first frame, Image 3 as the suburban dirt road at dusk scene reference, Image 4 as the roadside willow prop reference with the tree matching it exactly, watercolor painting style, soft washes, paper texture, hand-painted illustration, cinematic still, dramatic tension, artistic composition"
+  },
+  "production_evidence": {
+    "image_generations_total": 816,
+    "drama31_rows": 34,
+    "drama31_shot_rows": 16,
+    "drama31_shot_rows_with_watercolor_token": 14,
+    "drama31_scene_rows": 5,
+    "drama31_scene_rows_with_watercolor_token": 0,
+    "drama31_prop_rows": 7,
+    "drama31_prop_rows_with_watercolor_token": 0,
+    "drama31_character_rows": 6,
+    "drama31_character_rows_with_watercolor_token": 6,
+    "drama31_rows_with_legacy_tail": 34,
+    "negative_prompt_nonempty_rows": 0
+  }
+}

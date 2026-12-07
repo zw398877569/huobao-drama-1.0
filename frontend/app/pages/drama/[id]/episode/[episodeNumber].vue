@@ -3073,12 +3073,9 @@ async function savePropAssign() {
   }
 }
 
-// Drama 风格正向 token — 来自 useStylePresets 解析, 注入 buildShotImagePrompt
-// 跟后端 9 宫格 (runGenerateShotPrompts) 同步, 保证同部剧 9 宫格 vs 首尾帧风格一致
-const { stylePresets: stylesForShot, load: loadStylesForShot } = useStylePresets()
-const positiveShotTokens = computed(() =>
-  stylesForShot.value.find(s => s.slug === drama.value?.style)?.positiveShotTokens || ''
-)
+// ★ msg-20261207-023: 画风 token 不再由前端拼进生图 prompt ——
+//   原来前端把画风 token 挂在 prompt【最后】, 模型先被前面那大段内容描述带跑
+//   (用户选『水彩』, 出来还是写实电影感)。现在统一由后端画风层注入: token 前置 + 尾巴按风格走。
 // ★ Sprint 57 T3 (PM msg-20261123-225): 构建版本一致性 ——
 //   2026-11-23 事故的根因之一 = 用户在一个【一直没关的旧标签页】里操作 (跑的是旧 bundle)
 //   → 页面显示自己的构建号, 服务返回自己的构建号; 不一致 = 当前页面是旧版本。
@@ -3172,7 +3169,7 @@ async function switchAudioConfig() {
   }
 }
 
-onMounted(() => { loadStylesForShot(); checkBuildVersion(); loadGlobalDefaults() })
+onMounted(() => { checkBuildVersion(); loadGlobalDefaults() })
 
 // 视频/图片 config 显式 override 的 computed — 顶层 const, 模板 click handler 可访问
 // (放到 useImageGeneration deps 里的话只在 composable 闭包内, template scope 拿不到 → click 时传 undefined → config_id 漏)
@@ -3266,7 +3263,6 @@ const {
   watchAsyncResult,
   sleep,
   videoConfigLabel: lockedVideoConfigLabel.value,
-  positiveShotTokens,
   // imageConfigId / videoConfigId 在 setup 顶层定义 (见下面), 模板直接访问
   imageConfigIdRef: imageConfigId,
   videoConfigIdRef: videoConfigId,

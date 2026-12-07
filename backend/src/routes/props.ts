@@ -29,7 +29,10 @@ app.post('/:id/generate-image', async (c) => {
   //   ★ 只有【判定为道具表面文字】的引号内容才注入 (人名 / 台词引用那类不注入 —— 印到道具上就脏了)。
   const screenTexts = extractPropScreenText(prop.description || '')
   // Sprint 21: 接上 kind 机制 (prop 暂不改行为 —— QA fix_3 要求先调查影响面)
-  let prompt = await sanitizeImagePrompt(rawPrompt, { kind: 'prop' })
+  // ★ msg-20261207-023: 道具图接【与镜头图同一套】剧集画风 token (AC5)
+  const [drama] = db.select({ style: schema.dramas.style })
+    .from(schema.dramas).where(eq(schema.dramas.id, prop.dramaId)).all()
+  let prompt = await sanitizeImagePrompt(rawPrompt, { kind: 'prop', style: drama?.style ?? null })
   if (screenTexts.length) {
     // ★ 追加在 sanitize 【之后】—— 指令不该再过一遍 LLM 改写 (rule F 是 'comma-separated short phrases',
     //   会把指令改没了), 而 <screen_text> 块内容是画面上的字, 必须原样保留。

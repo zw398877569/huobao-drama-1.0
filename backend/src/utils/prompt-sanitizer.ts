@@ -20,6 +20,13 @@ import { joinProviderUrl } from '../services/adapters/url.js'
 import { logTaskError, logTaskProgress, logTaskWarn } from './task-logger.js'
 import { DEFAULT_IMAGE_SAFETY_SUFFIX } from '../services/image-generation.js'
 import { stripReasoningBlocks, hasNonEnglishChars } from '../services/ai.js'
+// ★ msg-20261207-023: 画风层 (层 0 纯函数) —— 固定尾巴按风格走 / 画风 token 前置 / 风格位兜底剥词
+import {
+  composeFinalImagePrompt,
+  isPhotorealStyle,
+  prepareStyleSlot,
+  resolveVisualStyle,
+} from './visual-style-prompt.js'
 
 // 2026-10-17 Sprint 045 QA msg-20261017-069: 8s → 30s
 //   修前: LLM_TIMEOUT_MS = 8_000, MiniMax 官方 API (id=18, M3 / M3.1-Flash-Preview)
@@ -307,13 +314,13 @@ export type ImagePromptKind = 'character' | 'scene' | 'prop' | 'shot' | 'grid'
  */
 const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
   scene: [
-    'H. 这是一条【纯场景/环境】描述: 输出里【绝对不能出现人物、角色、人影、剪影、面孔、手脚、身体部位】.',
+    'J. 这是一条【纯场景/环境】描述: 输出里【绝对不能出现人物、角色、人影、剪影、面孔、手脚、身体部位】.',
     '   只描述空间结构/光线/材质/陈设. 陈设用【静物】措辞 (例: a bowl of noodles on the old wooden table),',
     '   不要用暗示"有人正在使用/正在吃/刚坐过"的措辞 (热气腾腾刚出锅、吃了一半、椅子被拉开 等) ——',
     '   生图模型会把这些读成"画面里有人". 也不要为了凑字数编造人物活动.',
   ],
   character: [
-    'H. 这是一条【角色设定稿】描述: 背景必须是【中性纯色/渐变影棚背景】,',
+    'J. 这是一条【角色设定稿】描述: 背景必须是【中性纯色/渐变影棚背景】,',
     '   不得出现任何环境元素 (房间/街道/院子/灯笼/盆栽/家具/窗景).',
     '   元素优先级: 角色本人外貌/年龄/体态/服装 > 中性背景 > 版式说明;',
     '   长度不够时先砍版式说明, 背景约束和角色外貌不能砍.',
@@ -368,7 +375,7 @@ export function applyKindConstraint(prompt: string, kind: ImagePromptKind): stri
 
 const SYSTEM_INSTRUCTION_BASE = [
   '你是一名视觉概念设计师,任务是把"可能触发图像生成 API 内容审核"的描述',
-  '改写成"中性、电影感、更容易被图像 API 接受"的视觉画面。',
+  '改写成"中性、更容易被图像 API 接受"的视觉画面。',
   '',
   '硬性改写规则(必须严格遵守):',
   'A. 直接抹掉所有"武侠/打斗/武器"语义:剑、剑身、剑刃、刀、长剑、刀锋、剑光、刀光、兵器、武林、',
@@ -379,7 +386,9 @@ const SYSTEM_INSTRUCTION_BASE = [
   'C. 血色 / 鲜血 / 血红 / 染血 → 深红 / 绯红。',
   'D. 中毒 / 受伤 / 武器 / 血腥 / 死亡 / 师徒暧昧 / 昏迷 / 濒死 / 窒息 / 自尽 全部要中性化,',
   '   例如:昏迷不醒→安静地闭目养神;毒气攻心、肤色滚烫→面部泛着柔和的红润光晕;刀光剑影→光影交错。',
-  'E. 末尾追加 ", cinematic still, dramatic tension, artistic composition"。',
+  // ★ msg-20261207-023: 原来的规则 E ('末尾追加 ", cinematic still, dramatic tension, artistic composition"')
+  //   被挪进【风格感知的规则块】(buildStyleInstructions) —— 那句尾巴现在由代码层按剧集画风决定加不加,
+  //   模型不再自己加 (否则非写实画风会被模型无脑补一句电影感尾巴)。
   // Sprint 22 (PM msg-20261025-089) Task A: 去掉 240 字符上限, 换成【不压缩不编造】。
   //   修前 'max 240 chars' 在两个方向都不可靠 (实测):
   //     角色模板 2236 → 239  压缩 89% → 'clean light gradient background' /
@@ -410,19 +419,52 @@ const SYSTEM_INSTRUCTION_BASE = [
   'IMPORTANT: Output ONLY the rewritten prompt string. NO thinking, NO explanation, NO analysis. Even if thinking block is forced, the FINAL ANSWER must be a complete rewritten prompt.',
 ]
 
-/** 按 kind 拼 system prompt —— 基础安全规则 + 该 kind 的语义分支规则 */
+/**
+ * ★ msg-20261207-023 (AC4①) —— 【风格感知的模型环节约束】
+ *
+ * 现象: 剧集选『水彩』, 但模型自己写的画风词 (镜 #2 的 "realistic rural cinematic mood")
+ *   和无条件尾巴 "cinematic still, dramatic tension, artistic composition" 一起把画面拽回写实电影感。
+ *
+ * 对策 (两层):
+ *   ① 模型层 (本函数) —— 明确告诉模型「只写内容与动作, 不写画风/风格/质感/影调/写实程度」。
+ *      画风由代码层统一注入 (前端不再自己拼 '# 风格:' 段) ⇒ 模型不需要、也不允许自己写画风词。
+ *   ② 代码层兜底 —— prepareStyleSlot() 只剥【风格位 (scene_aesthetic)】里与所选风格相冲的画风词。
+ *      ★ 绝不整条提示词正则剥词 (会误伤"写实的老街"这类合法内容描述)。
+ */
+// ★ 规则字母只是给模型看的标签: 基础规则 A~G 一字没动 (很多注释和别的文件引用 rule F / rule G),
+//   风格块用 E / H / I (E 原本就是"尾巴"那条规则的位置), 排在基础块之后 —— 字母不连续但每条独立可读。
+function buildStyleInstructions(style?: string | null): string[] {
+  const def = resolveVisualStyle(style)
+  const photoreal = isPhotorealStyle(style)
+  return [
+    // 旧规则 E 的位置 —— 现在只说"别自己加画风词", 不再让模型加那句电影感尾巴
+    'E. 【不要】在末尾追加任何画风/风格/质感/影调/写实程度的词 —— '
+      + `本剧集的画风是「${def.label}」, 画风由调用方在代码层统一注入, 你只写内容与动作。`,
+    'H. 只写画面里的【内容与动作】: 人物 / 物体 / 空间 / 光线 / 色调 / 构图等具体可见要素。'
+      + '**不要输出任何【画风 / 风格 / 质感 / 影调 / 写实程度】的词**'
+      + '(photorealistic / realistic / cinematic / film still / dramatic lighting / watercolor / anime / hand-painted / 写实 / 电影感 / 质感 / 影调 等一律不写)。'
+      + '原文里出现这类词时直接删掉, 不要翻译、也不要用同义词替换。'
+      + '★ 例外: 当这些词修饰的是【画面里真实存在的东西】时 (例:「写实的老街」里的「老街」), '
+      + '保留那个东西本身即可, 只是不要把画风词写出来。',
+    photoreal
+      ? 'I. 整体观感保持中性、具体 —— 画风(写实/电影感)由调用方注入, 你只负责画面内容。'
+      : 'I. 整体观感保持中性、具体 —— **不要**往写实 / 电影感方向带 (本剧集的画风由调用方统一注入)。',
+  ]
+}
+
+/** 按 kind 拼 system prompt —— 基础安全规则 + 风格感知规则 + 该 kind 的语义分支规则 */
 /**
  * ★ Sprint 31 追加 (PM msg-20261102-137): <screen_text> 块是【画面里要显示的文字】,
  *   必须在改写里原样保留 (rule F 'Output IN ENGLISH' 的唯一例外)。
  *   ★ 只有 prompt 里真的有 <screen_text> 块时才追加这条 —— 没块的 prompt
  *     system prompt 逐字不变 (角色图 / 场景图 / 旧数据零回归)。
  */
-const SCREEN_TEXT_INSTRUCTION = 'H. Any [[SCREENTEXTn]] placeholder marks ON-SCREEN TEXT that must appear verbatim in the image. Keep that placeholder token EXACTLY as written — do NOT translate it, do NOT renumber it, do NOT drop it, and do NOT invent replacement text for it. (This is the only exception to rule F.)'
+const SCREEN_TEXT_INSTRUCTION = 'K. Any [[SCREENTEXTn]] placeholder marks ON-SCREEN TEXT that must appear verbatim in the image. Keep that placeholder token EXACTLY as written — do NOT translate it, do NOT renumber it, do NOT drop it, and do NOT invent replacement text for it. (This is the only exception to rule F.)'
 
-function buildSystemInstruction(kind: ImagePromptKind, hasScreenTextBlock = false): string {
+function buildSystemInstruction(kind: ImagePromptKind, hasScreenTextBlock = false, style?: string | null): string {
   const extra = KIND_INSTRUCTIONS[kind] || []
   const screenRule = hasScreenTextBlock ? [SCREEN_TEXT_INSTRUCTION] : []
-  return [...SYSTEM_INSTRUCTION_BASE, ...extra, ...screenRule].join('\n')
+  return [...SYSTEM_INSTRUCTION_BASE, ...buildStyleInstructions(style), ...extra, ...screenRule].join('\n')
 }
 
 function extractPromptFromLLM(raw) {
@@ -784,7 +826,7 @@ export async function runSanitizerCandidates(
   return { ok: false, failures }
 }
 
-async function sanitizeImagePromptLLM(rawPrompt, kind: ImagePromptKind = 'shot') {
+async function sanitizeImagePromptLLM(rawPrompt, kind: ImagePromptKind = 'shot', style?: string | null) {
   const candidates = resolveSanitizerConfigCandidates()
   if (!candidates.length) {
     logTaskWarn('PromptSanitizer', 'no-text-config', { reason: 'no active sanitizer/text AI config' })
@@ -792,7 +834,7 @@ async function sanitizeImagePromptLLM(rawPrompt, kind: ImagePromptKind = 'shot')
   }
   const result = await runSanitizerCandidates(rawPrompt, candidates, attemptSanitizerLLM, {
     // ★ Sprint 31: 只有含 <screen_text> 的 prompt 才追加「原样保留」规则 (其余逐字不变)
-    systemPrompt: buildSystemInstruction(kind, hasScreenText(String(rawPrompt || ''))),
+    systemPrompt: buildSystemInstruction(kind, hasScreenText(String(rawPrompt || '')), style),
   })
   return result.ok ? (result.text as string) : null
 }
@@ -866,20 +908,47 @@ export function stripFaceArchiveTokens(prompt: string): { text: string; removed:
   return { text: text.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]*,\s*,\s*/g, ', ').trim(), removed }
 }
 
-export async function sanitizeImagePrompt(rawPrompt, opts?: { kind?: ImagePromptKind }) {
+/**
+ * ★ msg-20261207-023: opts 扩了两个字段
+ *   · style      —— drama.style (画风层据此决定: 画风 token / 固定尾巴 / 相冲词)
+ *   · styleSlot  —— 风格位条目 (storyboards.image_prompt_permanent.scene_aesthetic 数组)
+ *                   ★ 只在这【风格位】里剥与所选风格相冲的画风词, 其它内容一字不动 (AC4②)
+ */
+export async function sanitizeImagePrompt(
+  rawPrompt,
+  opts?: { kind?: ImagePromptKind; style?: string | null; styleSlot?: string[] | null },
+) {
   const kind = opts?.kind || 'shot'
+  const style = opts?.style ?? null
+  // ★ 代码层兜底 (剥词范围 = 风格位 only) —— 必须在 LLM 之前做:
+  //   剥的是拆解阶段的中文原文 (scene_aesthetic 里的"写实乡土电影风格"),
+  //   模型看不到这个词, 就不会翻成 "realistic rural cinematic mood"。
+  const prepared = prepareStyleSlot(String(rawPrompt || ''), opts?.styleSlot, style)
+  if (prepared.removed.length) {
+    logTaskWarn('PromptSanitizer', 'style-slot-conflict-tokens-stripped', {
+      kind,
+      style,
+      removed: prepared.removed,
+      hint: '风格位 (scene_aesthetic) 里与所选画风相冲的画风词已剥掉 —— 只动风格位, 主体/场景/台词一字未改 (PM msg-20261207-023 AC4②)',
+    })
+  }
   try {
-    const llmResult = await sanitizeImagePromptLLM(rawPrompt, kind)
+    const llmResult = await sanitizeImagePromptLLM(prepared.assembled, kind, style)
     if (llmResult) {
       // Sprint 21: LLM 之后追加 kind 硬约束 (场景空场景 / 角色中性背景) —— 放 LLM 后面不会被洗掉
-      return applySafetySuffix(applyKindConstraint(llmResult, kind))
+      // ★ msg-20261207-023: 最后一步走画风层 —— 剥旧尾巴 + 前置画风 token + 按风格决定尾巴
+      return composeFinalImagePrompt({
+        style,
+        assetKind: kind,
+        subject: applyKindConstraint(llmResult, kind),
+      }).prompt
     }
     logTaskWarn('PromptSanitizer', 'fallback-to-local', { reason: 'LLM rewrite unavailable' })
   } catch (err) {
     logTaskError('PromptSanitizer', 'llm-threw', { error: err?.message || String(err) })
   }
   // Sprint 20 P1: 本地兜底时去掉 face-archive 参考块 (见 stripFaceArchiveTokens 的注释)
-  const stripped = stripFaceArchiveTokens(sanitizeImagePromptLocal(rawPrompt))
+  const stripped = stripFaceArchiveTokens(sanitizeImagePromptLocal(prepared.assembled))
   if (stripped.removed > 0) {
     logTaskWarn('PromptSanitizer', 'face-archive-tokens-stripped-on-fallback', {
       removed: stripped.removed,
@@ -894,7 +963,11 @@ export async function sanitizeImagePrompt(rawPrompt, opts?: { kind?: ImagePrompt
       hint: 'LLM 改写失败走本地兜底, 模板尾部的 detailed illustration / professional character art 已去掉 —— 这两句会把画风带成插画/设定稿',
     })
   }
-  return applySafetySuffix(applyKindConstraint(deIllustrated.text, kind))
+  return composeFinalImagePrompt({
+    style,
+    assetKind: kind,
+    subject: applyKindConstraint(deIllustrated.text, kind),
+  }).prompt
 }
 
 /**
@@ -902,7 +975,7 @@ export async function sanitizeImagePrompt(rawPrompt, opts?: { kind?: ImagePrompt
  * 在原有 FALLBACK_REPLACEMENTS 基础上追加更广泛的规则，并对未匹配的
  * 通用敏感词做占位符处理。
  */
-export function sanitizeImagePromptAggressive(rawPrompt) {
+export function sanitizeImagePromptAggressive(rawPrompt, opts?: { style?: string | null }) {
   let out = sanitizeImagePromptLocal(rawPrompt)
   // 第二轮: 对剩余的高危通用词做占位符处理
   out = out.replace(/[一-龥]{2,4}(?:中毒|受伤|武器|血腥|死亡|自杀|谋杀|暗杀|屠杀|虐杀|凌迟|抽筋|剥皮|挖心|剜目|割喉|斩首|碎尸|分尸|焚尸|煮尸|腌尸|泡尸|喂狗|喂狼|喂蛇|喂鱼)/g, '受到<画面>')
@@ -919,5 +992,16 @@ export function sanitizeImagePromptAggressive(rawPrompt) {
   out = out.replace(/[一-龥]{2,4}(?:喷涌|涌出|迸溅|流淌|滴落|渗出|汩汩|潺潺|淅沥|蜿蜒|盘旋|缠绕|翻滚)/g, '流动')
   out = out.replace(/[一-龥]{2,4}(?:焦痕|碳化|灰烬|余烬|焦黑|烧焦|烤焦|熏黑|灼伤|烫伤|烧伤|灼痛|刺痛|剧痛|钻心)/g, '痕迹')
   // 第三轮: 通用安全后缀(确保一定存在)
+  // ★ msg-20261207-023: 图片链路传 style ⇒ 尾巴按剧集画风走 (旧的"cinematic still"尾巴不再无条件残留);
+  //   ★ 不传 style (视频链路 video-generation.ts) ⇒ 逐字保持旧行为, 视频提示词链路不牵动 (AC9)。
+  if (opts && 'style' in opts) {
+    return composeFinalImagePrompt({
+      style: opts.style,
+      assetKind: 'shot',
+      subject: out,
+      // 画风 token 已经在原始 prompt 里 (那是入库前就带上的), 不重复前置
+      prependTokens: false,
+    }).prompt
+  }
   return applySafetySuffix(out)
 }

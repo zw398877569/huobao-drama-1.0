@@ -231,7 +231,9 @@ app.post('/:id/generate-image', async (c) => {
   // Sprint 21 (QA msg-20261025-085) fix_2: 角色形象图的背景必须中性, 不能由模型自由发挥
   //   (实测王秀兰 82104a51 被放到户外院子+灯笼+盆栽, 剧本写的是'约20平米一室一厅室内')。
   //   kind='character' → LLM 分支规则 + LLM 之后追加中性影棚背景硬约束。
-  const sanitizedPrompt = await sanitizeImagePrompt(rawPrompt, { kind: 'character' })
+  // ★ msg-20261207-023: 角色图的【画风 token 不动】(positiveCharacterTokens 仍由上面那段模板内嵌),
+  //   只把"固定尾巴"改成按剧集画风走 —— 角色图不再带非写实画风的"cinematic still..."尾巴。
+  const sanitizedPrompt = await sanitizeImagePrompt(rawPrompt, { kind: 'character', style: drama?.style ?? null })
   // Sprint 12 Task B: 后置保险 — sanitizeImagePrompt 是 LLM 改写环节, 可能把 gender 丢掉
   //   (实际事故: drama 14 林达剧本明确"男" 被改写成 'Linda East Asian woman')。
   //   纯正则校验, 不调 LLM 不增加耗时; 老数据无 gender trait (PM D2 锁定不回填) → 自动跳过。
@@ -308,7 +310,11 @@ app.post('/batch-generate-images', async (c) => {
       'high quality, detailed illustration, professional character art',
     ].filter(Boolean).join(', ')
     // Sprint 21 fix_2: 同单个路径 (kind='character')
-    const sanitizedPrompt = await sanitizeImagePrompt(rawPrompt, { kind: 'character' })
+    // ★ msg-20261207-023: 固定尾巴按剧集画风走 (画风 token 不动 —— 角色图本单不改 token)
+    const sanitizedPrompt = await sanitizeImagePrompt(rawPrompt, {
+      kind: 'character',
+      style: dramaStyleMap.get(char.dramaId)?.slug || null,
+    })
     // Sprint 12 Task B: 同 B1, 每个角色独立校验各自的 gender (批量不能共用一个判断)
     const prompt = ensureGenderInPrompt(sanitizedPrompt, extractGenderTrait(char.permanentTraits), {
       characterId: cid,

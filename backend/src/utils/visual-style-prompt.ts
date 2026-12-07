@@ -1,0 +1,400 @@
+/**
+ * ★ msg-20261207-023 —— 剧集画风 → 图片提示词 的【纯逻辑层】(层 0)
+ *
+ * 【为什么需要它】
+ *   用户把剧集画风选成『水彩』, 产出的图却偏写实电影感。生产库只读核对 (drama_id=31, 34 行):
+ *     · 34/34 行最终 prompt 都带同一句无条件尾巴 "cinematic still, dramatic tension, artistic composition"
+ *     · 镜头图 16 张 → 14 张带 watercolor token (但排在【最后】, 主体写完了才轮到它)
+ *     · 场景图 5 张 / 道具图 7 张 → watercolor token 各 0 张 (这两类根本没接画风)
+ *   镜 #2 首帧 (image_generations.id=807) 一条 prompt 里三处画风打架:
+ *     ① 中段 "realistic rural cinematic mood"   ← 模型自己写的 (源头: scene_aesthetic 里"写实乡土电影风格")
+ *     ② 末尾 "watercolor painting style, ..."    ← 用户选的水彩, 但排在最后
+ *     ③ 尾巴 "cinematic still, dramatic tension, artistic composition" ← 无条件拼上去
+ *
+ * 【本模块解决什么】
+ *   把"剧集画风 → 最终发给图片 provider 的那条提示词"做成【零 import 纯函数】:
+ *     · 画风 token 前置 (在主体描述之前, 不许只挂末尾)
+ *     · 固定尾巴按风格走 (写实/电影感保留; 动漫/水墨/吉卜力/美式漫画/水彩 不带这句)
+ *     · 风格位 (scene_aesthetic) 里与所选风格相冲的画风词兜底剥除 —— 【只剥风格位, 不整条剥】
+ *   ★ 零 import / 不连生产库 / 不发任何 HTTP ⇒ 断言台可离线机械判定 (AC1)。
+ *   ★ 零 LLM 调用 ⇒ 零扣费。
+ *
+ * 【单一事实源】
+ *   风格 token 原文搬自 services/negative-prompt-presets.ts 的 STYLE_PRESETS (逐字不变),
+ *   本单把那张表倒过来从这里取 —— 两处维护迟早分叉, 分叉 = 画风静默失效。
+ */
+
+export type VisualStyleAssetKind = 'shot' | 'scene' | 'prop' | 'character' | 'grid'
+
+export interface VisualStyleDefinition {
+  slug: string
+  label: string
+  hint?: string
+  /** 与 getStylePreset 逐字一致 (匹配 drama.style 用) */
+  keywords: string[]
+  /** 镜头图 / 场景图 / 道具图 用的画风 token (逐字 = 原 STYLE_PRESETS.positiveShotTokens) */
+  shotTokens: string
+  /** 角色图用的画风 token (逐字 = 原 STYLE_PRESETS.positiveCharacterTokens) */
+  characterTokens: string
+  /** 该风格的固定尾巴 (空串 = 不加) */
+  suffix: string
+  /** 与该风格相冲的画风词 (出现在【风格位】里就要剥) */
+  conflictWords: string[]
+}
+
+/**
+ * 旧的固定电影感尾巴 —— 【无条件追加】是本单要治的病根。
+ * 保留它逐字不变: 写实/电影感两种风格继续用它 (零回归), 其它风格不用它。
+ */
+export const LEGACY_CINEMATIC_TAIL = 'cinematic still, dramatic tension, artistic composition'
+
+/** 旧尾巴的三个 marker —— 判"旧尾巴是否已注入"用 (与改动前 SUFFIX_MARKERS 一致) */
+export const LEGACY_TAIL_MARKERS = ['cinematic still', 'artistic composition', 'dramatic tension']
+
+/**
+ * 写实/摄影/电影感 家族的画风词。
+ *
+ * ⚠️ 收窄原则 (PM msg-20261207-023 AC4②): 只收【画风词】, 不收"质感/影调"这类
+ *   常常修饰真实物体的中性词 (例: "棉布的质感") —— 收了会误伤合法内容描述。
+ *   ★ "质感/影调" 只写进【模型环节的约束】(那里有上下文可判断), 不进代码层剥词表。
+ */
+const PHOTOREAL_CONFLICT_WORDS = [
+  // ── 英文 ──
+  'photorealistic', 'photorealism', 'photographic', 'photography', 'photorealistic render',
+  'realistic', 'realism', 'lifelike', 'hyperrealistic',
+  'cinematic', 'cinematography', 'film still', 'movie still', 'film grain', 'anamorphic',
+  'dramatic lighting', 'cinematic lighting', 'studio photography', 'candid photography',
+  '3d render', '3d-rendered', 'digital art', 'dslr', 'hdr photo', 'octane render',
+  // ── 中文 ──
+  '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感',
+  '电影感', '电影风格', '电影剧照', '剧照', '摄影感', '实景拍摄', '高清摄影',
+]
+
+/**
+ * 插画/二次元 家族的画风词 —— 写实/电影感两种风格的相冲词。
+ */
+const ILLUSTRATED_CONFLICT_WORDS = [
+  // ── 英文 ──
+  'anime', 'manga', 'cel-shaded', 'cel shading', 'cartoon', 'comic book', 'halftone',
+  'watercolor', 'watercolour', 'ink wash', 'traditional chinese painting', 'xieyi',
+  'hand-painted illustration', 'hand painted illustration', 'oil painting', 'gouache',
+  'line art', 'storyboard art', 'picture book illustration',
+  // ── 中文 ──
+  '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意',
+  '手绘', '插画风', '绘本', '工笔画', '油画',
+]
+
+export const VISUAL_STYLES: VisualStyleDefinition[] = [
+  {
+    slug: 'realistic',
+    label: '写实',
+    hint: '都市写实 / 职场情感 / 家庭伦理',
+    keywords: ['realistic', '写实', '真人', 'photorealistic'],
+    shotTokens: 'photorealistic cinematography, natural lighting, realistic film still',
+    characterTokens: 'photorealistic character portrait, natural skin texture, candid photography, realistic proportions',
+    // 写实/电影感 = 保留旧尾巴 (零回归)
+    suffix: LEGACY_CINEMATIC_TAIL,
+    conflictWords: ILLUSTRATED_CONFLICT_WORDS,
+  },
+  {
+    slug: 'cinematic',
+    label: '电影感',
+    hint: '电影感 / 悬疑 / 犯罪 / 谍战',
+    keywords: ['cinematic', '电影感', 'film', 'cinematography'],
+    shotTokens: 'film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade',
+    characterTokens: 'film still character portrait, anamorphic look, atmospheric practical lighting, shallow depth of field',
+    suffix: LEGACY_CINEMATIC_TAIL,
+    conflictWords: ILLUSTRATED_CONFLICT_WORDS,
+  },
+  {
+    slug: 'anime',
+    label: '动漫',
+    hint: '日系热血 / 校园 / 奇幻 / 轻改',
+    keywords: ['anime', '动漫', '二次元', '漫画', 'manga', 'cartoon'],
+    shotTokens: 'anime scene illustration, cel-shaded, vibrant color palette, anime key visual style',
+    characterTokens: 'anime key visual, cel shading, vibrant color, official anime art style',
+    suffix: '',
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '手绘', 'hand-painted illustration'],
+  },
+  {
+    slug: 'ink',
+    label: '水墨',
+    hint: '国风 / 仙侠 / 江湖 / 古装',
+    keywords: ['ink', '水墨', '国画', '写意', 'xieyi', 'chinese painting'],
+    shotTokens: 'ink wash background, traditional Chinese painting composition, soft brush stroke texture, generous negative space',
+    characterTokens: 'traditional Chinese ink painting, brush stroke aesthetic, monochrome with selective color wash, xieyi freehand style',
+    suffix: '',
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '二次元', 'anime', '动漫', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
+  },
+  {
+    slug: 'ghibli',
+    label: '吉卜力',
+    hint: '吉卜力 / 治愈 / 童话 / 自然',
+    keywords: ['ghibli', '吉卜力', '宫崎骏', 'studio ghibli'],
+    shotTokens: 'Studio Ghibli background art, watercolor texture, soft pastel, dreamy atmosphere',
+    characterTokens: 'Studio Ghibli style, watercolor texture, soft pastel colors, Hayao Miyazaki art style',
+    suffix: '',
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '赛博朋克', 'cyberpunk', '恐怖片', 'horror'],
+  },
+  {
+    slug: 'comic',
+    label: '美式漫画',
+    hint: '欧美图像小说 / 超级英雄 / 暗黑',
+    keywords: ['comic', '漫画', '美式', 'superhero', 'comic book'],
+    shotTokens: 'comic book panel, bold ink lines, halftone shading, dynamic comic composition',
+    characterTokens: 'American comic book art, ink linework, halftone shading, superhero comic aesthetic',
+    suffix: '',
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'anime', '二次元', '手绘', 'hand-painted illustration'],
+  },
+  {
+    slug: 'watercolor',
+    label: '水彩',
+    hint: '水彩插画 / 文艺 / 民国 / 江南',
+    keywords: ['watercolor', '水彩', 'hand-painted', 'painting'],
+    shotTokens: 'watercolor painting style, soft washes, paper texture, hand-painted illustration',
+    characterTokens: 'watercolor illustration, soft washes, paper texture, hand-painted watercolor style',
+    suffix: '',
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, 'anime', '二次元', '动漫', '赛博朋克', 'cyberpunk'],
+  },
+]
+
+/**
+ * 按 drama.style 解析画风。
+ * ★ 匹配口径与 services/negative-prompt-presets.ts 的 getStylePreset 逐字一致
+ *   (同样的 keywords、同样的顺序、同样的 fallback) —— 解析结果不能因为搬了家而变。
+ */
+export function resolveVisualStyle(style?: string | null): VisualStyleDefinition {
+  if (!style) return VISUAL_STYLES[0]
+  const lower = String(style).toLowerCase()
+  for (const preset of VISUAL_STYLES) {
+    if (preset.keywords.some((kw) => lower.includes(kw.toLowerCase()))) return preset
+  }
+  return VISUAL_STYLES[0]
+}
+
+/** 是不是"写实/电影感"家族 (保留旧电影感尾巴的那两个) */
+export function isPhotorealStyle(style?: string | null): boolean {
+  const slug = resolveVisualStyle(style).slug
+  return slug === 'realistic' || slug === 'cinematic'
+}
+
+/** 把 'a, b, c' 拆成 token 数组 (顺序不变) */
+export function splitStyleTokens(tokenStr: string): string[] {
+  return String(tokenStr || '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function isAsciiWord(w: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9 \-']*$/.test(w)
+}
+
+/**
+ * 从一段文本里剥掉给定的一批画风词。
+ *
+ * ⚠️ 【只允许作用在风格位上】(PM msg-20261207-023 AC4②) ——
+ *   对整条提示词做这件事会误伤合法内容描述 (例: 场景本身就是"写实的老街")。
+ *   调用方负责保证传进来的 text 就是风格位那一段。
+ *
+ * ★ 英文按词边界匹配 (避免 'anime' 命中 'animate' 之类), 中文按子串匹配。
+ * ★ 长词优先 (先剥 'photorealistic' 再剥 'realistic' —— 否则 'realistic' 会把
+ *   'photorealistic' 劈成 'photo' + 残留)。
+ */
+export function stripConflictingStyleWords(text: string, conflictWords: string[]): { text: string; removed: string[] } {
+  const src = String(text || '')
+  if (!src || !conflictWords?.length) return { text: src, removed: [] }
+  const removed: string[] = []
+  let out = src
+  const sorted = [...conflictWords].filter(Boolean).sort((a, b) => b.length - a.length)
+  for (const word of sorted) {
+    // ⚠️ 两条路径的 replace 回调【参数含义不同】, 不能共用一个回调:
+    //   · 英文词用带捕获组的正则 → (match, lead, trail)
+    //   · 中文词用无捕获组的正则 → (match, offset, wholeString) ← p1 是【偏移量】不是 lead!
+    //   共用回调会把 offset 当成 lead 拼回去 (实测把 "写实的老街" 变成 "0写实的老街的老街")。
+    let next: string
+    if (isAsciiWord(word)) {
+      const re = new RegExp(`(^|[^A-Za-z0-9])${escapeRegExp(word)}([^A-Za-z0-9]|$)`, 'gi')
+      next = out.replace(re, (_m: string, p1: string, p2: string) => `${p1 ?? ''}${p2 ?? ''}`)
+    } else {
+      const re = new RegExp(escapeRegExp(word), 'g')
+      next = out.replace(re, '')
+    }
+    if (next === out) continue
+    removed.push(word)
+    out = next
+  }
+  out = out
+    .replace(/[,，]\s*(?=[,，])/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s*[,，]\s*$/, '')
+    .trim()
+  return { text: out, removed }
+}
+
+/**
+ * 剥掉【旧电影感尾巴】(整句 + 只剩单个 marker 的残骸)。
+ *
+ * 为什么必须剥而不是直接跳过追加: AC2 要求"任何风格下都不得出现旧尾巴残留" ——
+ *   旧尾巴有三个来源: ① applySafetySuffix 无条件追加 ② SYSTEM_INSTRUCTION 规则 E 让 LLM 自己加
+ *   ③ 模型自己写的。只处理 ① 的话, ② ③ 照样会漏进来。
+ */
+export function removeLegacyTail(text: string): { text: string; removed: string[] } {
+  const src = String(text || '')
+  if (!src) return { text: src, removed: [] }
+  const removed: string[] = []
+  let out = src
+  // ① 整句 (含前后可能有的逗号)
+  const phraseRe = new RegExp(`\\s*[,，]?\\s*${escapeRegExp(LEGACY_CINEMATIC_TAIL)}\\s*[,，]?`, 'gi')
+  if (phraseRe.test(out)) {
+    removed.push(LEGACY_CINEMATIC_TAIL)
+    out = out.replace(phraseRe, ', ')
+  }
+  // ② 只剩单个 marker 的残骸 (模型可能只写了其中一句)
+  for (const marker of LEGACY_TAIL_MARKERS) {
+    const re = new RegExp(`\\s*[,，]?\\s*${escapeRegExp(marker)}\\s*[,，]?`, 'gi')
+    if (!re.test(out)) continue
+    removed.push(marker)
+    out = out.replace(re, ', ')
+  }
+  out = out
+    .replace(/([,，]\s*){2,}/g, ', ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^\s*[,，]\s*/, '')
+    .replace(/\s*[,，]\s*$/, '')
+    .trim()
+  return { text: out, removed }
+}
+
+/** 文本里是否已经带旧尾巴 (三个 marker 全在) */
+export function hasLegacyTail(text: string): boolean {
+  const src = String(text || '')
+  return LEGACY_TAIL_MARKERS.every((m) => src.includes(m))
+}
+
+/**
+ * 【代码层兜底】只剥【风格位】(scene_aesthetic) 里与所选风格相冲的画风词。
+ *
+ * @param assembled   已组装好的那段提示词 (镜头图 = 前端拼好的中文 prompt)
+ * @param styleSlot   风格位条目 (storyboards.image_prompt_permanent.scene_aesthetic 数组)
+ * @param style       drama.style
+ *
+ * ★ 只替换【风格位那几条】在 assembled 里的原文 —— 其它内容一字不动
+ *   (主体描述 / 场景描述 / 台词 一律不碰)。这就是 AC4②「禁止整条提示词正则剥词」的落地形态。
+ * ★ 剥的是【中文原文】(拆解阶段 scene_aesthetic 就是中文) —— 剥完再喂 LLM,
+ *   模型就看不到"写实乡土电影风格"这种词, 自然不会再翻成 "realistic rural cinematic mood"。
+ */
+export function prepareStyleSlot(
+  assembled: string,
+  styleSlot?: string[] | null,
+  style?: string | null,
+): { assembled: string; removed: string[] } {
+  const src = String(assembled || '')
+  const entries = (styleSlot || []).map((e) => String(e || '').trim()).filter(Boolean)
+  if (!src || !entries.length) return { assembled: src, removed: [] }
+  const def = resolveVisualStyle(style)
+  const removed: string[] = []
+  let out = src
+  for (const entry of entries) {
+    const cleaned = stripConflictingStyleWords(entry, def.conflictWords)
+    if (!cleaned.removed.length) continue
+    removed.push(...cleaned.removed)
+    // 字面替换 (不走正则) —— 只动风格位那【第一处】出现:
+    //   风格位在 image_prompt 里的位置 = permanentToText 拼出来的 character_traits 之后、
+    //   description 之前 (见 services/llm-schema-validator.ts permanentToText) ⇒
+    //   同一个词若主体描述里也出现 (例: "写实的老街"), 那处是【合法内容描述】, 不能动。
+    const at = out.indexOf(entry)
+    if (at < 0) continue
+    out = out.slice(0, at) + cleaned.text + out.slice(at + entry.length)
+  }
+  return { assembled: out, removed }
+}
+
+export interface ComposeFinalImagePromptInput {
+  /** drama.style */
+  style?: string | null
+  /** 产物类型 —— 决定用哪套画风 token + 要不要前置 */
+  assetKind: VisualStyleAssetKind
+  /** 主体/场景/道具描述 (已经过 LLM 改写或本地兜底) */
+  subject: string
+  /** 必须原样保留的其它段 (参考图说明 / 连续性 / 画面文字) */
+  extra?: string
+  /** 画风 token 是否前置 (默认 true) */
+  prependTokens?: boolean
+}
+
+export interface ComposeFinalImagePromptResult {
+  prompt: string
+  styleSlug: string
+  styleLabel: string
+  /** 实际前置的画风 token */
+  tokens: string[]
+  /** 实际追加的固定尾巴 ('' = 没加) */
+  suffix: string
+  /** 被剥掉的旧尾巴残骸 */
+  removedLegacyTail: string[]
+}
+
+/**
+ * ★ 层 0 的主入口 —— 「给定剧集风格 + 组装产物 → 最终发给图片 provider 的那条提示词」。
+ *
+ * 步骤 (顺序固定, 断言台按这个顺序判定):
+ *   ① 剥旧电影感尾巴 (含残骸) —— 保证"新尾巴没加、旧尾巴还在"不可能发生
+ *   ② 前置画风 token (在主体描述之前)
+ *   ③ 按风格追加固定尾巴 (写实/电影感才有)
+ *
+ * ★ character / grid 不前置 token:
+ *   角色图的画风 token 由 routes/characters.ts 内嵌在角色模板里 (本单不动角色图);
+ *   宫格的画风 token 由拆解期的宫格模板内嵌 —— 再前置一遍就是重复。
+ */
+export function composeFinalImagePrompt(input: ComposeFinalImagePromptInput): ComposeFinalImagePromptResult {
+  const def = resolveVisualStyle(input.style)
+  const assetKind = input.assetKind
+  const shouldPrepend = input.prependTokens !== false && (assetKind === 'shot' || assetKind === 'scene' || assetKind === 'prop')
+
+  const cleaned = removeLegacyTail(String(input.subject || ''))
+  const tokens = shouldPrepend ? splitStyleTokens(def.shotTokens) : []
+
+  const parts: string[] = []
+  if (tokens.length) parts.push(tokens.join(', '))
+  const subject = cleaned.text.trim()
+  if (subject) parts.push(subject)
+  const extra = String(input.extra || '').trim()
+  if (extra) parts.push(extra)
+
+  let prompt = parts.join(', ')
+  let suffix = ''
+  if (def.suffix) {
+    // 幂等: 已经带旧尾巴的 (剥完就没有了) —— 这里只防"重复追加同一个尾巴"
+    if (!hasLegacyTail(prompt)) {
+      suffix = def.suffix
+      prompt = prompt ? `${prompt}, ${suffix}` : suffix
+    }
+  }
+  return {
+    prompt,
+    styleSlug: def.slug,
+    styleLabel: def.label,
+    tokens,
+    suffix,
+    removedLegacyTail: cleaned.removed,
+  }
+}
+
+/**
+ * 画风词表 (断言台用): 所有风格 token + 旧尾巴 marker 的合集。
+ * AC1(d)「最终提示词里的画风 token 集合 == 风格预设定义的集合(不多不少)」用它来判"有没有多出来的画风词"。
+ */
+export function styleVocabulary(): string[] {
+  const out: string[] = []
+  for (const s of VISUAL_STYLES) {
+    out.push(...splitStyleTokens(s.shotTokens))
+    out.push(...splitStyleTokens(s.characterTokens))
+  }
+  out.push(...LEGACY_TAIL_MARKERS)
+  return Array.from(new Set(out.map((t) => t.toLowerCase())))
+}

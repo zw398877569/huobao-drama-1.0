@@ -8,6 +8,11 @@
  * fallback：通用预设（适用于任何场景）
  */
 
+// ★ msg-20261207-023: 画风 token 的【单一事实源】挪到 utils/visual-style-prompt.ts (层 0 纯函数层)。
+//   这里改成从那边取 —— 两处维护迟早分叉, 分叉 = 画风静默失效。
+//   ★ token 字符串逐字不变 ⇒ /style-presets 接口输出不变 ⇒ 前端零回归。
+import { VISUAL_STYLES } from '../utils/visual-style-prompt.js'
+
 export interface NegativePromptPreset {
   /** 预设 ID（前端 chip 按钮的 key） */
   id: string
@@ -45,68 +50,14 @@ export interface StylePreset {
   keywords: string[]
 }
 
-export const STYLE_PRESETS: StylePreset[] = [
-  {
-    slug: 'realistic',
-    label: '写实',
-    hint: '都市写实 / 职场情感 / 家庭伦理',
-    // 2026-09-23 PM msg-20260923-002 fix #2: 回退 93e3e81 — realistic preset 不再硬绑东亚脸
-    //   角色美学 (east-asian / western / neutral) 改由 drama.characterAesthetic 独立维度控制
-    //   candidate CHARACTER_AESTHETICS 注入点见 routes/characters.ts + storyboard-tools.ts
-    positiveCharacterTokens: 'photorealistic character portrait, natural skin texture, candid photography, realistic proportions',
-    positiveShotTokens: 'photorealistic cinematography, natural lighting, realistic film still',
-    keywords: ['realistic', '写实', '真人', 'photorealistic'],
-  },
-  {
-    slug: 'cinematic',
-    label: '电影感',
-    hint: '电影感 / 悬疑 / 犯罪 / 谍战',
-    // 不用 'cinematic' / 'dramatic lighting' —— 会被 applyQualityChecklist 剥成空串
-    positiveCharacterTokens: 'film still character portrait, anamorphic look, atmospheric practical lighting, shallow depth of field',
-    positiveShotTokens: 'film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade',
-    keywords: ['cinematic', '电影感', 'film', 'cinematography'],
-  },
-  {
-    slug: 'anime',
-    label: '动漫',
-    hint: '日系热血 / 校园 / 奇幻 / 轻改',
-    positiveCharacterTokens: 'anime key visual, cel shading, vibrant color, official anime art style',
-    positiveShotTokens: 'anime scene illustration, cel-shaded, vibrant color palette, anime key visual style',
-    keywords: ['anime', '动漫', '二次元', '漫画', 'manga', 'cartoon'],
-  },
-  {
-    slug: 'ink',
-    label: '水墨',
-    hint: '国风 / 仙侠 / 江湖 / 古装',
-    positiveCharacterTokens: 'traditional Chinese ink painting, brush stroke aesthetic, monochrome with selective color wash, xieyi freehand style',
-    positiveShotTokens: 'ink wash background, traditional Chinese painting composition, soft brush stroke texture, generous negative space',
-    keywords: ['ink', '水墨', '国画', '写意', 'xieyi', 'chinese painting'],
-  },
-  {
-    slug: 'ghibli',
-    label: '吉卜力',
-    hint: '吉卜力 / 治愈 / 童话 / 自然',
-    positiveCharacterTokens: 'Studio Ghibli style, watercolor texture, soft pastel colors, Hayao Miyazaki art style',
-    positiveShotTokens: 'Studio Ghibli background art, watercolor texture, soft pastel, dreamy atmosphere',
-    keywords: ['ghibli', '吉卜力', '宫崎骏', 'studio ghibli'],
-  },
-  {
-    slug: 'comic',
-    label: '美式漫画',
-    hint: '欧美图像小说 / 超级英雄 / 暗黑',
-    positiveCharacterTokens: 'American comic book art, ink linework, halftone shading, superhero comic aesthetic',
-    positiveShotTokens: 'comic book panel, bold ink lines, halftone shading, dynamic comic composition',
-    keywords: ['comic', '漫画', '美式', 'superhero', 'comic book'],
-  },
-  {
-    slug: 'watercolor',
-    label: '水彩',
-    hint: '水彩插画 / 文艺 / 民国 / 江南',
-    positiveCharacterTokens: 'watercolor illustration, soft washes, paper texture, hand-painted watercolor style',
-    positiveShotTokens: 'watercolor painting style, soft washes, paper texture, hand-painted illustration',
-    keywords: ['watercolor', '水彩', 'hand-painted', 'painting'],
-  },
-]
+export const STYLE_PRESETS: StylePreset[] = VISUAL_STYLES.map((s) => ({
+  slug: s.slug,
+  label: s.label,
+  hint: s.hint,
+  positiveCharacterTokens: s.characterTokens,
+  positiveShotTokens: s.shotTokens,
+  keywords: s.keywords,
+}))
 
 /**
  * 根据 drama.style 字符串匹配风格预设

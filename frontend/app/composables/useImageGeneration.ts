@@ -55,8 +55,10 @@ type Deps = {
   watchAsyncResult: (check: () => boolean, attempts?: number, delay?: number) => Promise<void>,
   sleep: (ms: number) => Promise<void>,
   videoConfigLabel?: string,
-  /** Drama 风格的正向 token (来自 useStylePresets 解析 drama.style) — 注入 buildShotImagePrompt */
-  positiveShotTokens?: Ref<string>,
+  // ★ msg-20261207-023: 画风 token 不再由前端拼进 prompt ——
+  //   原来前端把 drama 的画风 token 挂在 prompt【最后】(主体写完了才轮到它),
+  //   模型先被前面那一大段内容描述带跑 ⇒ 用户选了『水彩』出来还是写实电影感。
+  //   现在画风层统一在后端 (utils/visual-style-prompt.ts) 注入: token 前置 + 固定尾巴按风格走。
   /** 制作 tab 临时覆盖的图片配置 id，null 时回退到 episode 锁定配置 */
   imageConfigIdRef?: Ref<string | number | null>,
 }
@@ -90,7 +92,7 @@ export interface BatchShotFailure {
 }
 
 export function useImageGeneration(deps: Deps) {
-  const { ctx, refresh, getFirstFrame, getLastFrame, getRefs, getStoryboardCharacterNames, getSceneName, watchAsyncResult, sleep, videoConfigLabel, positiveShotTokens, imageConfigIdRef } = deps
+  const { ctx, refresh, getFirstFrame, getLastFrame, getRefs, getStoryboardCharacterNames, getSceneName, watchAsyncResult, sleep, videoConfigLabel, imageConfigIdRef } = deps
 
   const pendingCharImageIds = ref<number[]>([])
   const pendingSceneImageIds = ref<number[]>([])
@@ -553,12 +555,9 @@ export function useImageGeneration(deps: Deps) {
       )
     }
 
-    // Drama 风格正向 token (来自 useStylePresets 解析 drama.style)
-    // — 跟后端 9 宫格 (runGenerateShotPrompts) 注入的 positiveShotTokens 同步,
-    //   保证同一部剧的 9 宫格预览和首尾帧视觉一致
-    if (positiveShotTokens?.value) {
-      sections.push('# 风格: ' + positiveShotTokens.value)
-    }
+    // ★ msg-20261207-023: 这里【不再】拼 '# 风格: ...' 段 ——
+    //   画风 token 由后端画风层统一前置注入 (镜头图/场景图/道具图同一套取法),
+    //   前端拼在末尾既压不住模型, 又会和后端注入的重复。
 
     return sections.filter(Boolean).join('；')
   }

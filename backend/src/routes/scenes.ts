@@ -49,11 +49,17 @@ app.post('/:id/generate-image', async (c) => {
   const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, Number(body.episode_id))).all()
   if (!ep) return badRequest(c, 'Episode not found')
 
-  const rawPrompt = scene.prompt || (scene.location + ', ' + (scene.time || '') + ', 高质量场景, 电影感')
+  // ★ msg-20261207-023: fallback 模板里的 '电影感' 是【画风词】—— 剧集选水彩/动漫等画风时,
+  //   它会让场景图往写实电影感跑 (实测 drama 31 场景图 5 张全部带这句)。画风由代码层按
+  //   drama.style 统一注入 (下面这一行), 模板里不该再硬塞一个画风词 ⇒ 去掉。
+  const rawPrompt = scene.prompt || (scene.location + ', ' + (scene.time || '') + ', 高质量场景')
   // Sprint 21 (QA msg-20261025-085) fix_1: 场景图必须是【空场景】——
   //   场景图会作为镜头图的参考图, 里面多一个人 → 镜头里也多一个人 (而且经常跟角色设定冲突)。
   //   kind='scene' 让 LLM 知道只写环境, 并在 LLM 之后追加 no-people 硬约束 (不被洗掉)。
-  const prompt = await sanitizeImagePrompt(rawPrompt, { kind: 'scene' })
+  // ★ msg-20261207-023: 场景图接【与镜头图同一套】剧集画风 token (AC5)
+  const [drama] = db.select({ style: schema.dramas.style })
+    .from(schema.dramas).where(eq(schema.dramas.id, scene.dramaId)).all()
+  const prompt = await sanitizeImagePrompt(rawPrompt, { kind: 'scene', style: drama?.style ?? null })
   try {
     logTaskStart('SceneImage', 'generate', { sceneId: id, episodeId: ep.id, dramaId: scene.dramaId, location: scene.location })
     db.update(schema.scenes).set({ status: 'processing', updatedAt: now() }).where(eq(schema.scenes.id, id)).run()

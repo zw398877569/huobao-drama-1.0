@@ -12,8 +12,40 @@ import { buildPropScreenTextInjection, SCREEN_TEXT_VERBATIM_SUFFIX } from '../ut
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 // ★ msg-20261203-003 (AC4): 过渡镜的尾帧 = 后一镜首帧 (自动桥接) → 不为过渡镜单独生成尾帧
 import { isTransitionTailShot } from '../services/transition-tail-frame.js'
+// ★ msg-20261207-023: 剧集画风 —— 镜头图的画风 token / 固定尾巴按 drama.style 走
+import { lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
 
 const app = new Hono()
+
+/** ★ msg-20261207-023: 取该图的剧集画风 (body.drama_id 优先, 否则按 storyboard 反查) */
+function resolveDramaStyle(body: any): string | null {
+  const dramaId = body?.drama_id ?? lookupDramaIdByStoryboardId(body?.storyboard_id) ?? null
+  if (!dramaId) return null
+  const [drama] = db.select({ style: schema.dramas.style })
+    .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
+  return drama?.style ?? null
+}
+
+/**
+ * ★ msg-20261207-023: 取本镜的【风格位】(image_prompt_permanent.scene_aesthetic)。
+ *   ★ 只读, 不改库; 解析失败/老数据没有 → 返回 null (不剥任何词, 行为同改动前)。
+ */
+function resolveStoryboardStyleSlot(storyboardId: number): string[] | null {
+  if (!storyboardId || Number.isNaN(storyboardId)) return null
+  const [sb] = db.select({ permanent: schema.storyboards.imagePromptPermanent })
+    .from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+  const raw = sb?.permanent
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    const arr = parsed?.scene_aesthetic
+    if (!Array.isArray(arr) || !arr.length) return null
+    const entries = arr.map((x: any) => String(x ?? '').trim()).filter(Boolean)
+    return entries.length ? entries : null
+  } catch {
+    return null
+  }
+}
 
 // POST /images — Generate image
 app.post('/', async (c) => {
@@ -128,13 +160,20 @@ app.post('/', async (c) => {
 
     //   ★ 用【占位符】而不是标签去过 sanitizer —— LLM 改写时保住一个短 ASCII token
     //     比保住整个 <screen_text>…</screen_text> 块稳得多; 改写完再还原成标签存库。
+    // ★ msg-20261207-023: 画风层 ——
+    //   · dramaStyle   —— 剧集画风 (决定画风 token + 固定尾巴 + 相冲词)
+    //   · styleSlot    —— 本镜的风格位 (image_prompt_permanent.scene_aesthetic)
+    //                    只有这一段会被剥相冲的画风词, 主体/场景/台词一字不动 (AC4②)
+    const dramaStyle = resolveDramaStyle(body)
+    const styleSlot = body.storyboard_id ? resolveStoryboardStyleSlot(Number(body.storyboard_id)) : null
+
     let safePrompt: string
     if (isShotFrame) {
       const masked = maskScreenText(wrapQuotedAsScreenText(promptInput))
-      const sanitized = await sanitizeImagePrompt(masked.text, { kind: imageKind })
+      const sanitized = await sanitizeImagePrompt(masked.text, { kind: imageKind, style: dramaStyle, styleSlot })
       safePrompt = restoreScreenText(sanitized, masked.items)
     } else {
-      safePrompt = await sanitizeImagePrompt(promptInput, { kind: imageKind })
+      safePrompt = await sanitizeImagePrompt(promptInput, { kind: imageKind, style: dramaStyle, styleSlot })
     }
     // ★ Sprint 36 追加 (T4): 注入过道具文字 → 在 prompt【尾部】追加肯定式覆盖句, 压住拆解阶段写的禁令
     //   (例: 『不出现可辨识文字』)。用追加不用删除 —— 禁令句措辞千变万化, 匹配删除很脆。

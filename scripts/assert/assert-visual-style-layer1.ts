@@ -1,0 +1,284 @@
+// ★ msg-20261207-023 离线断言脚本 (可复跑):
+//   cd backend && npx tsx ../scripts/assert/assert-visual-style-layer1.ts
+//   ★ 全部是纯函数断言 + 源码静态核对, 不连数据库 / 不调 LLM / 不生成任何图·视频·配音。零扣费。
+//
+// 【覆盖】
+//   AC1  层 0 纯函数: 给定(剧集风格 + 组装产物) → 最终发给图片 provider 的那条提示词; 断言 a~e
+//   AC2  固定尾巴按风格走 (写实/电影感保留; 其余 5 种不得出现), 且旧尾巴不残留
+//   AC3  风格 token 前置到主体描述之前
+//   AC4  禁模型自写画风词: ①模型环节有约束 ②代码层兜底只作用于风格位 ③与质量清单那套不混
+//   AC5  场景图/道具图接同一套风格 token (与镜头图同一取法)
+//   AC7  零扣费/零副作用 (静态: 画风层零 import / 零网络 / 零库)
+//   AC9  改动范围 (静态: 视频链路未牵动 / 工作流 JSON 未动 / 四个路由都接了画风)
+//
+// 【数据】
+//   fixtures/visual-style-layer1-023.json = drama 31《聊斋》(style=watercolor) 的生产快照 (只读导出)。
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import {
+  VISUAL_STYLES,
+  LEGACY_CINEMATIC_TAIL,
+  LEGACY_TAIL_MARKERS,
+  composeFinalImagePrompt,
+  prepareStyleSlot,
+  removeLegacyTail,
+  resolveVisualStyle,
+  splitStyleTokens,
+  stripConflictingStyleWords,
+  styleVocabulary,
+} from '../../backend/src/utils/visual-style-prompt.ts'
+
+let pass = 0
+let fail = 0
+function check(name: string, cond: boolean, extra?: unknown) {
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
+}
+function group(name: string) { console.log(`\n[${name}]`) }
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+const fx = JSON.parse(readFileSync(`${here}fixtures/visual-style-layer1-023.json`, 'utf8'))
+const sb = fx.storyboard
+const slotEntries: string[] = sb.image_prompt_permanent.scene_aesthetic
+
+const readSrc = (rel: string) => readFileSync(`${repoRoot}${rel}`, 'utf8')
+
+// ══════════════════════════════════════════════════════════════════════
+// [fixture] 生产快照
+// ══════════════════════════════════════════════════════════════════════
+group('fixture (drama 31 生产快照)')
+check('drama 31 = 聊斋 / style=watercolor', fx.drama.style === 'watercolor' && fx.drama.id === 31)
+check('风格位 2 条 (scene_aesthetic)', slotEntries.length === 2, slotEntries)
+check('风格位含相冲画风词 "写实乡土电影风格"', /写实/.test(slotEntries[1]) && /电影风格/.test(slotEntries[1]), slotEntries[1])
+check('旧链路证据: 34/34 行都带那句固定电影感尾巴', fx.production_evidence.drama31_rows_with_legacy_tail === 34)
+check('旧链路证据: 场景图/道具图带水彩 token 各 0 张',
+  fx.production_evidence.drama31_scene_rows_with_watercolor_token === 0
+  && fx.production_evidence.drama31_prop_rows_with_watercolor_token === 0)
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC1] 层 0 纯函数 (a~e)
+// ══════════════════════════════════════════════════════════════════════
+group('AC1 层 0 纯函数 (给定剧集风格 + 组装产物 → 最终提示词)')
+
+const styleSrc = readSrc('backend/src/utils/visual-style-prompt.ts')
+check('画风层模块零 import (⇒ 零网络 / 零库 / 零 LLM)',
+  !/^\s*import\s/m.test(styleSrc)
+  && !/require\(/.test(styleSrc)
+  && !/\bfetch\s*\(/.test(styleSrc)
+  && !/\baxios\b/.test(styleSrc)
+  && !/\bdb\./.test(styleSrc))
+
+const watercolor = resolveVisualStyle(fx.drama.style)
+const wcTokens = splitStyleTokens(watercolor.shotTokens)
+
+// ① 代码层兜底: 风格位清洗 (剥相冲画风词) —— 这一步在【喂 LLM 之前】做
+const prepared = prepareStyleSlot(sb.assembled_prompt, slotEntries, fx.drama.style)
+const slotIn = slotEntries.join(' | ')
+const slotOut = prepared.assembled.includes('土黄与灰绿乡土') ? '土黄与灰绿乡土' : '(未命中)'
+check('风格位里 "写实" 被剥掉', !/写实/.test(slotOut), slotOut)
+check('风格位里 "电影风格" 被剥掉', !/电影风格/.test(slotOut), slotOut)
+check('风格位里 "乡土" 等内容描述一字不少', slotOut.includes('土黄与灰绿') && slotOut.includes('乡土'), slotOut)
+check('剥的范围只有风格位那一条 —— 主体其它内容一字不动',
+  prepared.assembled.replace('土黄与灰绿乡土', '土黄与灰绿写实乡土电影风格') === sb.assembled_prompt
+  || prepared.assembled === sb.assembled_prompt,
+  { before: sb.assembled_prompt.length, after: prepared.assembled.length })
+
+// ② 最终提示词 = 纯函数算出来的那条
+const finalWatercolor = composeFinalImagePrompt({
+  style: fx.drama.style,
+  assetKind: 'shot',
+  subject: sb.subject_after_rewrite,
+})
+const finalPrompt = finalWatercolor.prompt
+
+// (a) 含该剧集风格的镜头风格 token
+check('(a) 最终提示词含该剧集风格的镜头风格 token (4/4)',
+  wcTokens.every((t) => finalPrompt.includes(t)), wcTokens.filter((t) => !finalPrompt.includes(t)))
+
+// (b) 风格 token 出现在主体描述之前
+const firstSubjectIdx = finalPrompt.indexOf('Shot #2')
+const lastTokenIdx = Math.max(...wcTokens.map((t) => finalPrompt.indexOf(t)))
+check('(b) 风格 token 全部位于主体描述之前',
+  firstSubjectIdx > 0 && wcTokens.every((t) => finalPrompt.indexOf(t) < firstSubjectIdx),
+  { firstSubjectIdx, lastTokenIdx })
+
+// (c) 风格位内不出现与所选风格相冲的画风词
+const wcDef = resolveVisualStyle('watercolor')
+const conflictHits = wcDef.conflictWords.filter((w) => prepared.assembled.includes(w))
+check('(c) 风格位内不出现相冲画风词 (realistic/cinematic/film still/photorealistic/dramatic lighting 等)',
+  conflictHits.length === 0, conflictHits)
+
+// (d) 最终提示词里的画风 token 集合 == 风格预设定义的集合 (不多不少)
+const vocab = styleVocabulary()
+const expectedSet = new Set<string>([
+  ...splitStyleTokens(watercolor.shotTokens).map((t) => t.toLowerCase()),
+  ...splitStyleTokens(watercolor.suffix).map((t) => t.toLowerCase()),
+])
+const actualSet = new Set<string>()
+for (const v of vocab) if (finalPrompt.toLowerCase().includes(v)) actualSet.add(v)
+const extraTokens = [...actualSet].filter((t) => !expectedSet.has(t))
+const missingTokens = [...expectedSet].filter((t) => !actualSet.has(t))
+check('(d) 最终提示词里的画风 token 集合 == 预设定义 (不多不少)',
+  extraTokens.length === 0 && missingTokens.length === 0, { extraTokens, missingTokens })
+
+// (e) 非写实/非电影感风格 → 不含那句固定电影感尾巴
+check('(e) 水彩风格最终提示词不含那句固定电影感尾巴',
+  !LEGACY_TAIL_MARKERS.some((m) => finalPrompt.includes(m))
+  && !finalPrompt.includes(LEGACY_CINEMATIC_TAIL))
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC2] 固定尾巴按风格走 + 旧尾巴不残留
+// ══════════════════════════════════════════════════════════════════════
+group('AC2 固定尾巴按风格走 (写实/电影感保留; 其余 5 种不得出现)')
+
+for (const def of VISUAL_STYLES) {
+  const out = composeFinalImagePrompt({ style: def.slug, assetKind: 'shot', subject: sb.subject_after_rewrite })
+  const hasTail = LEGACY_TAIL_MARKERS.some((m) => out.prompt.includes(m))
+  const photoreal = def.slug === 'realistic' || def.slug === 'cinematic'
+  check(`${def.label}(${def.slug}): ${photoreal ? '保留' : '不带'}那句电影感尾巴`,
+    hasTail === photoreal, { hasTail, expected: photoreal })
+}
+
+// 旧尾巴不残留: ① LLM 自己加了旧尾巴 → 水彩下必须被剥掉; ② 写实下不许出现两条
+const withLegacy = composeFinalImagePrompt({
+  style: 'watercolor', assetKind: 'shot',
+  subject: `${sb.subject_after_rewrite}, ${LEGACY_CINEMATIC_TAIL}`,
+})
+check('旧尾巴不残留 (水彩): LLM 自带的旧尾巴被剥干净',
+  !withLegacy.prompt.includes('cinematic still') && !withLegacy.prompt.includes('dramatic tension')
+  && !withLegacy.prompt.includes('artistic composition'),
+  withLegacy.prompt.slice(-120))
+
+const photorealTwice = composeFinalImagePrompt({
+  style: 'cinematic', assetKind: 'shot',
+  subject: `${sb.subject_after_rewrite}, ${LEGACY_CINEMATIC_TAIL}`,
+})
+const tailCount = LEGACY_TAIL_MARKERS.reduce((n, m) => n + (photorealTwice.prompt.split(m).length - 1), 0)
+check('旧尾巴不残留 (电影感): 尾巴只出现一次 (不重复追加)', tailCount === 3, { tailCount })
+
+const removedOnly = removeLegacyTail(`a, b, ${LEGACY_CINEMATIC_TAIL}`)
+check('removeLegacyTail: 整句旧尾巴被剥', removedOnly.text === 'a, b', removedOnly)
+const removedPartial = removeLegacyTail('a, cinematic still, b')
+check('removeLegacyTail: 只剩单个 marker 的残骸也被剥', !removedPartial.text.includes('cinematic still'), removedPartial)
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC3] 风格 token 前置
+// ══════════════════════════════════════════════════════════════════════
+group('AC3 风格 token 前置到主体描述之前 (7 种风格逐个)')
+
+for (const def of VISUAL_STYLES) {
+  const out = composeFinalImagePrompt({ style: def.slug, assetKind: 'shot', subject: sb.subject_after_rewrite })
+  const tokens = splitStyleTokens(def.shotTokens)
+  const subjectAt = out.prompt.indexOf('Shot #2')
+  const allBefore = tokens.every((t) => out.prompt.indexOf(t) < subjectAt)
+  check(`${def.label}(${def.slug}): 画风 token 全在主体之前`, allBefore && subjectAt > 0)
+  check(`${def.label}(${def.slug}): 提示词开头就是画风 token`,
+    out.prompt.startsWith(tokens[0]), out.prompt.slice(0, 60))
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC4] 禁模型自写画风词
+// ══════════════════════════════════════════════════════════════════════
+group('AC4 禁模型自写画风词 (①模型环节约束 ②代码层兜底只作用风格位 ③与质量清单不混)')
+
+const sanitizerSrc = readSrc('backend/src/utils/prompt-sanitizer.ts')
+check('① 模型环节有明确约束 (只写内容与动作, 不写画风/风格/质感/影调/写实程度)',
+  sanitizerSrc.includes('不要输出任何【画风 / 风格 / 质感 / 影调 / 写实程度】的词'))
+check('① 旧的规则 E ("末尾追加 cinematic still...") 已从模型指令里删掉',
+  !sanitizerSrc.includes('E. 末尾追加')
+  && !/^\s*'E\. 末尾追加/m.test(sanitizerSrc))
+check('① 旧的"改写成中性、电影感"整句已从模型指令里删掉',
+  !sanitizerSrc.includes('改写成"中性、电影感、更容易被图像 API 接受"的视觉画面'))
+
+// ② 代码层兜底只作用风格位 —— 合法内容描述里的画风词不能被剥
+const legit = '写实的老街在黄昏的雾气里, 写实的老街砖缝里透出暖光, 电影感很强'
+const legitPrepared = prepareStyleSlot(`风格位: 写实的老街 | 主体: ${legit}`, ['写实的老街'], 'watercolor')
+check('② 风格位里的 "写实" 被剥', legitPrepared.assembled.includes('风格位: 的老街'), legitPrepared.assembled)
+check('② 主体描述里的 "写实的老街" 一字不动 (不整条剥词)',
+  legitPrepared.assembled.includes('主体: 写实的老街在黄昏的雾气里')
+  && legitPrepared.assembled.includes('写实的老街砖缝里透出暖光')
+  && legitPrepared.assembled.includes('电影感很强'),
+  legitPrepared.assembled)
+
+// 只有风格位会被剥 —— 纯函数层面再确认一次
+const stripOnly = stripConflictingStyleWords('写实的老街', resolveVisualStyle('watercolor').conflictWords)
+check('② stripConflictingStyleWords 单独调用也只作用于传进来的那一段',
+  stripOnly.text === '的老街' && stripOnly.removed.includes('写实'), stripOnly)
+
+// ③ 与"质量清单"(prompt-quality.ts) 那套剥词逻辑不混
+const qualitySrc = readSrc('backend/src/services/prompt-quality.ts')
+check('③ 质量清单那套 (applyQualityChecklist) 没被画风层改动 / 没混进来',
+  !qualitySrc.includes('visual-style-prompt') && !qualitySrc.includes('scene_aesthetic')
+  && qualitySrc.includes('applyQualityChecklist'))
+const storyboardToolsSrc = readSrc('backend/src/agents/tools/storyboard-tools.ts')
+check('③ 质量清单仍在【拆解期】调用 (阶段不同, 不叠加在同一段文本上)',
+  storyboardToolsSrc.includes('applyQualityChecklist'))
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC5] 场景图/道具图接同一套风格 token
+// ══════════════════════════════════════════════════════════════════════
+group('AC5 场景图 / 道具图接同一套风格 token (与镜头图同一取法)')
+
+const shotOut = composeFinalImagePrompt({ style: fx.drama.style, assetKind: 'shot', subject: 'a subject' })
+const sceneOut = composeFinalImagePrompt({ style: fx.drama.style, assetKind: 'scene', subject: 'an empty room' })
+const propOut = composeFinalImagePrompt({ style: fx.drama.style, assetKind: 'prop', subject: 'a chipped bowl' })
+check('镜头图 / 场景图 / 道具图 用的是同一套 token',
+  shotOut.tokens.join('|') === sceneOut.tokens.join('|')
+  && sceneOut.tokens.join('|') === propOut.tokens.join('|'),
+  { shot: shotOut.tokens, scene: sceneOut.tokens, prop: propOut.tokens })
+check('场景图最终提示词含画风 token 且在主体之前',
+  sceneOut.prompt.includes(wcTokens[0]) && sceneOut.prompt.indexOf(wcTokens[0]) < sceneOut.prompt.indexOf('an empty room'))
+check('道具图最终提示词含画风 token 且在主体之前',
+  propOut.prompt.includes(wcTokens[0]) && propOut.prompt.indexOf(wcTokens[0]) < propOut.prompt.indexOf('a chipped bowl'))
+check('角色图不前置 (角色 token 由角色模板内嵌, 本单不动角色图)',
+  composeFinalImagePrompt({ style: fx.drama.style, assetKind: 'character', subject: 'a woman' }).tokens.length === 0)
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC7] 零扣费 / 零副作用 (静态)
+// ══════════════════════════════════════════════════════════════════════
+group('AC7 零扣费 / 零副作用 (静态核对)')
+
+check('画风层零 import ⇒ 不可能连库 / 发 HTTP / 调 LLM',
+  !/^\s*import\s/m.test(styleSrc) && !/\bfetch\s*\(/.test(styleSrc) && !/\bdb\./.test(styleSrc))
+const imageGenSrc = readSrc('backend/src/services/image-generation.ts')
+// 基线 = 2 处 (下载/轮询各一), 本单不得新增
+const httpCalls = (imageGenSrc.match(/await fetch\(/g) || []).length
+check('生图链路没新增任何 HTTP 调用 (基线 2 处)',
+  httpCalls <= 2, { httpCalls })
+
+// ══════════════════════════════════════════════════════════════════════
+// [AC9] 改动范围
+// ══════════════════════════════════════════════════════════════════════
+group('AC9 改动范围 (静态核对)')
+
+const frontendSrc = readSrc('frontend/app/composables/useImageGeneration.ts')
+check('前端不再把画风 token 拼在 prompt 末尾', !frontendSrc.includes("'# 风格: '"))
+const videoGenSrc = readSrc('backend/src/services/video-generation.ts')
+check('视频提示词链路未被牵动 (没给 sanitizeImagePromptAggressive 传 style)',
+  !/sanitizeImagePromptAggressive\([^)]*,\s*\{/.test(videoGenSrc))
+for (const [file, marker] of [
+  ['backend/src/routes/images.ts', 'style: dramaStyle'],
+  ['backend/src/routes/scenes.ts', "style: drama?.style ?? null"],
+  ['backend/src/routes/props.ts', "style: drama?.style ?? null"],
+  ['backend/src/routes/characters.ts', "style: drama?.style ?? null"],
+  ['backend/src/routes/grid.ts', 'style: dramaStyle || null'],
+] as const) {
+  check(`${file} 接上了剧集画风`, readSrc(file).includes(marker))
+}
+const workflowsSrc = readSrc('backend/src/services/adapters/autodl-comfyui-workflow.ts')
+check('工作流 JSON 未动 (没有引入画风层)', !workflowsSrc.includes('visual-style-prompt'))
+
+// ══════════════════════════════════════════════════════════════════════
+// [样例] 水彩 vs 电影感 —— 同一镜头的最终提示词全文
+// ══════════════════════════════════════════════════════════════════════
+group('样例: 同一镜头 (drama 31 镜 #2) 两种风格的最终提示词全文')
+const cinematicOut = composeFinalImagePrompt({ style: 'cinematic', assetKind: 'shot', subject: sb.subject_after_rewrite })
+console.log('\n--- 水彩 (watercolor) ---')
+console.log(finalPrompt)
+console.log('\n--- 电影感 (cinematic) ---')
+console.log(cinematicOut.prompt)
+console.log('')
+
+console.log(`\n断言组 (msg-20261207-023 剧集画风不生效 · 层 0 + 层 1): ${pass} 通过 / ${fail} 失败`)
+if (fail > 0) process.exit(1)

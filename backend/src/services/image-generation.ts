@@ -13,13 +13,15 @@ import { classifyProviderError, markRetryable } from './provider-error-classify.
 import { sanitizeImagePromptAggressive } from '../utils/prompt-sanitizer.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护 (mask / restore / 去标签)
 import { maskScreenText, restoreScreenText, stripScreenTextTags } from '../utils/screen-text.js'
+// ★ msg-20261207-023: 画风层 —— 固定尾巴按剧集画风走 (单一事实源在 utils/visual-style-prompt.ts)
+import { LEGACY_CINEMATIC_TAIL } from '../utils/visual-style-prompt.js'
 
 // 默认图片生成安全后缀：把"角色/场景"提示词从"剧情重现"重新框架为"电影概念艺术"，
 // 以降低 Agnes 等内容审核服务的命中率。后缀里的关键词都是正向艺术语言，
 // 避免直接说"no weapons / no blood"（这种否定式有时候反而会强化主题词）。
 // 真正的根治仍需要 LLM 改写器（按敏感词动态重写 prompt），
 // 那是后话 — 至少这个 suffix 把"血腥/医疗/武打"类 false positive 概率压下来。
-export const DEFAULT_IMAGE_SAFETY_SUFFIX = ', cinematic still, dramatic tension, artistic composition'
+export const DEFAULT_IMAGE_SAFETY_SUFFIX = `, ${LEGACY_CINEMATIC_TAIL}`
 
 interface GenerateImageParams {
   storyboardId?: number
@@ -263,7 +265,11 @@ async function processImageGeneration(id: number, config: AIConfig) {
           if (retryCount === 0) {
             retryCount++
             const originalPrompt = genRecord.prompt || ''
-            const aggressivePrompt = sanitizeImagePromptAggressive(originalPrompt)
+            // ★ msg-20261207-023: 传 drama.style —— 重试用的提示词也按剧集画风走尾巴,
+            //   不会把"cinematic still..."这句无条件塞回非写实画风的剧集。
+            const aggressivePrompt = sanitizeImagePromptAggressive(originalPrompt, {
+              style: getDramaStyle(genRecord.dramaId),
+            })
             logTaskWarn('ImageTask', 'policy-violation-retrying-with-aggressive', {
               id,
               originalPreview: originalPrompt.slice(0, 80),
@@ -349,6 +355,21 @@ function markRelatedTablesFailed(record: any, errorMsg: string) {
   // 角色图片失败时前端靠 imageAPI.get(genId) 的 pollImageGeneration 检测，不走 watchAsyncResult。
   if (record?.characterId) {
     logTaskProgress('ImageTask', 'skip-backfill-character', { characterId: record.characterId, reason: 'characters table has no status/errorMsg columns' })
+  }
+}
+
+/**
+ * ★ msg-20261207-023: 读该剧集的画风 (只读, 查不到就当没有 → 旧行为)。
+ *   只在 content_policy_violation 的激进重试路径上用一次。
+ */
+function getDramaStyle(dramaId?: number | null): string | null {
+  if (!dramaId) return null
+  try {
+    const [drama] = db.select({ style: schema.dramas.style })
+      .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
+    return drama?.style ?? null
+  } catch {
+    return null
   }
 }
 
