@@ -230,19 +230,41 @@ check('AC11 本单不碰生图链路 (后端 agent.ts 不出现生图调用)',
 check('AC11 新增前端代码零生成请求 (新 composable 只读 GET /images)',
   !/generateImage/.test(thumbsComp) && !/method:\s*['"]POST['"]/.test(thumbsComp)
   && !/\$fetch\([^)]*method/.test(thumbsComp))
-const changedRouteFiles = execSync('git diff --name-only HEAD -- backend/src/routes/', { cwd: ROOT }).toString().trim().split('\n').filter(Boolean)
+/**
+ * ★ 固定基线 commit —— 【不看工作树】。
+ *   本单的改动 = 「新增 backend/src/utils/style-gate.ts」那个 commit (f94efa9f);
+ *   它的父提交 = 改动前的基线 (da32153b)。
+ *   ⇒ 断言在【代码已 commit】之后 / 工作树干净时 / 别人 clone 下来时, 都能复跑出同样结果。
+ *   ★ 之前这组断言用的是 `git diff --name-only HEAD` / `git status --porcelain` (只反映未提交差异)
+ *     ⇒ 代码一 commit 就返回空数组 ⇒ 断言必挂 (QA 2026-12-07 复跑 95/2 就是这个原因)。
+ */
+const styleGateCommit = execSync('git log --format=%H --diff-filter=A -1 -- backend/src/utils/style-gate.ts', { cwd: ROOT }).toString().trim()
+if (!styleGateCommit) {
+  console.log('  ✗ 定位不到本单 commit (backend/src/utils/style-gate.ts 的新增 commit) —— 无法做基线对比')
+  process.exit(1)
+}
+const baseCommit = execSync(`git rev-parse ${styleGateCommit}^`, { cwd: ROOT }).toString().trim()
+const gitAt = (rev: string, path: string) => execSync(`git show ${rev}:${path}`, { cwd: ROOT }).toString()
+const filesBetween = (path: string) =>
+  execSync(`git diff --name-only ${baseCommit}..${styleGateCommit} -- ${path}`, { cwd: ROOT }).toString().trim().split('\n').filter(Boolean)
+const routeFilesAt = (rev: string) =>
+  execSync(`git ls-tree -r --name-only ${rev} -- backend/src/routes/`, { cwd: ROOT }).toString().trim().split('\n').filter(Boolean)
+console.log(`  · 基线对比: ${baseCommit.slice(0, 8)} (改动前) → ${styleGateCommit.slice(0, 8)} (本单 commit)`)
+
+const changedRouteFiles = filesBetween('backend/src/routes/')
 check('AC13 未新增端点: routes/ 下只有 agent.ts 变, 且它自己的端点数没变',
   changedRouteFiles.length === 1 && changedRouteFiles[0].endsWith('routes/agent.ts')
-  && countEndpoints(execSync('git show HEAD:backend/src/routes/agent.ts', { cwd: ROOT }).toString()) === countEndpoints(agentSrc))
-const untrackedRoutes = execSync('git status --porcelain -- backend/src/routes/', { cwd: ROOT }).toString()
-check('AC13 未新增路由文件', !untrackedRoutes.includes('??'))
-const totalEndpoints = routeFiles.reduce((n, f) => n + countEndpoints(read('backend/src/routes/' + f)), 0)
-console.log(`  · 端点总数 (routes/ 全量) = ${totalEndpoints} (agent.ts = ${countEndpoints(agentSrc)})`)
-const agentDiff = execSync('git diff HEAD -- backend/src/routes/agent.ts', { cwd: ROOT }).toString()
+  && countEndpoints(gitAt(baseCommit, 'backend/src/routes/agent.ts')) === countEndpoints(gitAt(styleGateCommit, 'backend/src/routes/agent.ts')))
+const addedRouteFiles = execSync(`git diff --name-only --diff-filter=A ${baseCommit}..${styleGateCommit} -- backend/src/routes/`, { cwd: ROOT }).toString().trim()
+check('AC13 未新增路由文件', addedRouteFiles === '', addedRouteFiles)
+const epBase = routeFilesAt(baseCommit).reduce((n, f) => n + countEndpoints(gitAt(baseCommit, f)), 0)
+const epAfter = routeFilesAt(styleGateCommit).reduce((n, f) => n + countEndpoints(gitAt(styleGateCommit, f)), 0)
+check(`AC13 端点数不变 (基线 ${epBase} → 本单 ${epAfter})`, epBase === epAfter)
+const agentDiff = execSync(`git diff ${baseCommit}..${styleGateCommit} -- backend/src/routes/agent.ts`, { cwd: ROOT }).toString()
 const removedLines = agentDiff.split('\n').filter(l => l.startsWith('-') && !l.startsWith('---'))
 check('AC14 agent.ts 是纯新增 (零删除行) ⇒ 已选画风的存量集链路逐字不变',
   removedLines.length === 0, removedLines.slice(0, 3))
-const changedBackend = execSync('git status --porcelain -- backend/src/', { cwd: ROOT }).toString().trim().split('\n').filter(Boolean)
+const changedBackend = filesBetween('backend/src/')
 check('AC8~AC14 后端只动 3 个文件 (agent.ts + 2 个新增门禁模块)',
   changedBackend.length === 3
   && changedBackend.filter(l => l.includes('routes/agent.ts')).length === 1
@@ -270,6 +292,12 @@ check('本脚本零 HTTP (无 fetch/axios/ofetch)',
   !/\bfetch\(|axios|ofetch/.test(selfBody))
 check('本脚本零扣费 (无生图/生视频/配音调用)',
   !/(generateImage|generateVideo|synthesize|doTTS)\s*\(/.test(selfBody))
+// ★ 只看【代码行】(注释里会引用这些字样, 别自匹配)
+const selfCode = selfBody.split('\n')
+  .filter(l => { const t = l.trim(); return !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*') })
+  .join('\n')
+check('★ 断言脚本本身不依赖【工作树状态】(只用固定基线 commit 对比 —— 否则代码一 commit 复跑就必挂)',
+  !/git diff --name-only HEAD/.test(selfCode) && !/git status --porcelain/.test(selfCode))
 
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
