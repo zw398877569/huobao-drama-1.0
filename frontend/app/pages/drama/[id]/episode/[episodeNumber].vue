@@ -3004,6 +3004,7 @@ import { useStoryboardPlanner } from '~/composables/useStoryboardPlanner'
 import { isStyleUnselected, STYLE_GATE_HINT, STYLE_CLEARED_HINT } from '~/utils/style-gate'
 import { episodeApiUrl, readableErrorMessage } from '~/utils/episode-api-url'
 import { unwrapData } from '~/utils/api-envelope'
+import { imageModelLabel } from '~/utils/image-model-label'
 import { useStyleThumbs } from '~/composables/useStyleThumbs'
 import { useStylePresets } from '~/composables/useStylePresets'
 import { useConfigLoading } from '~/composables/useConfigLoading'
@@ -3941,41 +3942,17 @@ const modelPopoverTab = ref<string | null>(null)
 const gridModelLabel = computed(() => {
   const stored = imageConfigIds.value['grid']
   if (!stored) return globalDefaults.value.image ? imageDefaultTag.value : (lockedImageConfigLabel.value || '未配置')
-  const configId = parseModelValue(stored)
-  if (!configId) return '未配置'
-  const cfg = imageConfigs.value.find(c => c.id === configId)
-  if (!cfg) return '未配置'
-  let modelStr = ''
-  if (Array.isArray(cfg.model)) {
-    modelStr = cfg.model[0] || ''
-  } else {
-    try {
-      const m = JSON.parse(cfg.model || '[]')
-      modelStr = Array.isArray(m) ? (m[0] || '') : (m || '')
-    } catch { modelStr = cfg.model || '' }
-  }
-  return modelStr || cfg.name
+  // ★ qa-20261207-004: 显示【用户实际选中的那个模型】(复合格式 "configId:modelName" 的 model 部分),
+  //   之前只取该 config 清单里的第一个模型 ⇒ 选 nano-banana-pro 却显示 nano-banana-fast
+  return imageModelLabel(stored, imageConfigs.value) || '未配置'
 })
 
 const currentModelLabel = computed(() => {
   const stored = imageConfigIds.value[prodTab.value]
   if (!stored) return globalDefaults.value.image ? imageDefaultTag.value : (lockedImageConfigLabel.value || '未配置')
-  // stored 格式为 "configId:modelName"，解析出 configId
-  const configId = parseModelValue(stored)
-  if (!configId) return '未配置'
-  const cfg = imageConfigs.value.find(c => c.id === configId)
-  if (!cfg) return '未配置'
-  // 解析 model 字段获取模型名
-  let modelStr = ''
-  if (Array.isArray(cfg.model)) {
-    modelStr = cfg.model[0] || ''
-  } else {
-    try {
-      const m = JSON.parse(cfg.model || '[]')
-      modelStr = Array.isArray(m) ? (m[0] || '') : (m || '')
-    } catch { modelStr = cfg.model || '' }
-  }
-  return modelStr || cfg.name
+  // ★ qa-20261207-004: 显示【用户实际选中的那个模型】(复合格式 "configId:modelName" 的 model 部分),
+  //   之前只取该 config 清单里的第一个模型 ⇒ 选 nano-banana-pro 却显示 nano-banana-fast
+  return imageModelLabel(stored, imageConfigs.value) || '未配置'
 })
 
 // 关闭图片模型选择器
