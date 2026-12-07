@@ -205,6 +205,45 @@ for (const [slug, expected] of [
     isPhotorealStyle(slug) === expected, { photoreal: isPhotorealStyle(slug), expected })
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// [AC2 补充] 加新画风时的两条回落口径 (QA 2026-12-07 补充 3 提示, DEV 钉成断言)
+// ══════════════════════════════════════════════════════════════════════
+group('AC2 补充: 加新画风的两条回落口径')
+
+// ① style 值【表里没有】(拼错 / 还没加进 VISUAL_STYLES) ⇒ 回落 VISUAL_STYLES[0] = 写实
+//    ⇒ photorealFamily=true ⇒ 模型规则 I 走【保持中性】(安全方向, 不会把没声明的新风格往反方向压)
+{
+  const 未注册 = resolveVisualStyle('从没注册过的画风')
+  check('回落: 表里没有的 style ⇒ 命中 VISUAL_STYLES[0] (写实)',
+    未注册.slug === VISUAL_STYLES[0].slug, { slug: 未注册.slug })
+  check('回落: 表里没有的 style ⇒ 写实家族判定为 true ⇒ 规则 I 走「保持中性」(安全方向)',
+    isPhotorealStyle('从没注册过的画风') === true, { photoreal: isPhotorealStyle('从没注册过的画风') })
+}
+
+// ② ★ 反向的坑: 【加进 VISUAL_STYLES 却忘了写 photorealFamily】⇒ 该预设被判成【非写实家族】
+//    ⇒ 模型规则 I 变成「不要往写实/电影感方向带」, 正好把电影感新风格 (例: 邵氏) 往反方向压。
+//    ⇒ 加预设时【必须】同时写 photorealFamily —— 这条断言把这个坑钉死。
+{
+  const 漏声明 = {
+    slug: 'noflag', label: '漏声明', keywords: ['noflag', '漏声明'],
+    shotTokens: 'x', characterTokens: 'y', suffix: '', conflictWords: [],
+    // ★ 故意不写 photorealFamily
+  }
+  VISUAL_STYLES.push(漏声明 as (typeof VISUAL_STYLES)[number])
+  try {
+    check('★ 加进表却漏写 photorealFamily ⇒ 被判成【非写实家族】(这正是要防的坑)',
+      isPhotorealStyle('noflag') === false, { photoreal: isPhotorealStyle('noflag') })
+    check('★ 补上 photorealFamily=true 后 ⇒ 同一 slug 判成写实家族 (声明位说了算, 不是 slug)',
+      (() => {
+        const d = VISUAL_STYLES.find(x => x.slug === 'noflag')!
+        d.photorealFamily = true
+        return isPhotorealStyle('noflag') === true
+      })(), { photoreal: isPhotorealStyle('noflag') })
+  } finally {
+    VISUAL_STYLES.pop()
+  }
+}
+
 // ★ 静态核查: 判定代码里不许出现按 slug 写死的白名单 (口径修订的硬要求)
 const slugWhitelistHits = styleSrc.match(/slug\s*===\s*['"][a-z]+['"]/g) || []
 check('判定代码里没有按 slug 写死的白名单 (加新画风不用回来改判定)',
