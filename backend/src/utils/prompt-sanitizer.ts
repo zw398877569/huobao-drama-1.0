@@ -310,7 +310,8 @@ export type ImagePromptKind = 'character' | 'scene' | 'prop' | 'shot' | 'grid'
 /**
  * 各 kind 的 LLM 分支规则 (拼在 SYSTEM_INSTRUCTION 末尾)。
  *
- * ⚠️ prop / shot / grid 暂不加规则 —— QA msg-20261025-085 fix_3 说"先调查不要直接改",
+ * ★ prop 已升级 (msg-20261208-036: 道具参考图带出人物 ⇒ 加『只写道具本体 / 无人无手』分支)。
+ * ⚠️ shot / grid 仍暂不加 —— QA msg-20261025-085 fix_3 说"先调查不要直接改",
  *   等 dev 给影响面结论再决定是否升级为单。character / scene 是 fix_1 / fix_2 的 P0/P1 范围。
  */
 const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
@@ -326,7 +327,18 @@ const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
     '   元素优先级: 角色本人外貌/年龄/体态/服装 > 中性背景 > 版式说明;',
     '   长度不够时先砍版式说明, 背景约束和角色外貌不能砍.',
   ],
-  prop: [],
+  // ★ msg-20261208-036 (AC2): 道具参考图 —— 【干净的单个道具】, 不带人 / 不带手。
+  //   现象 (drama 33 ep40, props 111/112/113): 折扇/更灯/梆子三张道具参考图带出了完整人物
+  //   (prompt 原文: 'gripped tightly in a slender hand' / 'held and struck' / 'swinging on a shoulder pole')
+  //   ⇒ 道具图是【镜级道具关联 → 镜头参考图注入】的上游 ⇒ 带人 = 把一个人带进镜头画面。
+  prop: [
+    'L. 这是一条【道具参考图】描述: 输出里【只描述道具本体】(材质/形制/尺寸/新旧/磨损/特殊标记/表面文字).',
+    '   绝对不能出现持有者角色名; 不能出现【持有/佩戴/挑/敲击/攥/扛/拎】等使用动作;',
+    '   不能出现任何人体部位 (hand / finger / arm / shoulder / face / palm / 手 / 指 / 肩 / 脸).',
+    '   道具自身状态用直述式 (例: "a closed-fold scholar fan, bamboo ribs, worn paper leaf, slightly creased"),',
+    '   不要写 "held by" / "in a hand" / "carried on the shoulder" 这种把人绑在道具上的措辞.',
+    '   ★ 画风 token 由代码层在改写之后前置拼接 —— 你不要自己写画风词, 也不要把画风信息删掉.',
+  ],
   shot: [],
   grid: [],
 }
@@ -334,7 +346,7 @@ const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
 /**
  * 各 kind 在【LLM 之后】追加的硬约束 (不会被 LLM 洗掉)。
  *
- * ⚠️ prop / shot / grid 暂不加 —— 同上, fix_3 先调查。
+ * ★ prop 已升级 (msg-20261208-036: 道具图『无人无手』硬约束)。⚠️ shot / grid 仍暂不加 —— 同上, fix_3 先调查。
  */
 const KIND_CONSTRAINTS: Record<ImagePromptKind, string> = {
   scene: ', empty environment, no people, no characters, no human figures, no silhouettes, no human body parts, no one sitting or standing, architecture and furnishings only, no human activity',
@@ -347,7 +359,10 @@ const KIND_CONSTRAINTS: Record<ImagePromptKind, string> = {
   //      → 只能靠 prompt 里写 no text, 这条是唯一可行的硬手段。
   //   这条约束在【LLM 改写之后】追加 (applyKindConstraint 的位置) → 不会被 LLM 洗掉。
   character: ', plain neutral seamless studio backdrop, even soft lighting, no environment, no room, no street, no outdoor scenery, no furniture in background, character sheet presentation, no text, no letters, no typography, no labels, no captions, no annotations, no signage, no watermark',
-  prop: '',
+  // ★ msg-20261208-036 (AC2): 道具图加『无人无手』硬约束 —— 放在【LLM 改写之后】追加, 不会被洗掉。
+  //   这是 AC2 的最后一道闸: 即使 LLM 改写漏了持有人, 生图模型也会收到这条。
+  //   ★ 画风 token 在【更后面】由 composeFinalImagePrompt 前置拼接 (kind=prop 本来就拼) ⇒ 不会被这条约束挤掉。
+  prop: ', single prop reference image, one isolated prop only, product photography of the object alone, plain neutral seamless studio backdrop, no people, no person, no human figure, no human body parts, no hands, no fingers, no arms, no shoulder, no face, no holder, no one holding it, no one carrying it',
   shot: '',
   grid: '',
 }

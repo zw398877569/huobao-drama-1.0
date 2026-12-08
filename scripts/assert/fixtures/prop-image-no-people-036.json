@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "msg": "msg-20261208-036",
+    "source": "drama 33《聊斋-画皮》ep40 (只读快照: 生产库 GET /api/v1/episodes/40/props + GET /api/v1/images?drama_id=33)",
+    "generated_at": "2026-12-08",
+    "drama_style": "shaw",
+    "note": "★ 真实送模型的 prompt (image_generations.prompt) 已含剧集画风 token 前缀; props 108~113 是本单现象里的六个道具。"
+  },
+  "drama_style": "shaw",
+  "props": [
+    {
+      "id": 108,
+      "name": "羊毫彩笔",
+      "type": "文具",
+      "description": "一支细长的羊毫毛笔，笔杆色泽沉暗，笔尖蘸有未干的墨与一点红。用它一笔一笔在摊平的人皮上描出眉、眼、唇，是画皮女完成画像的核心工具；结尾仍被她握在指尖转过半圈，笔尖朝外指向窗外。",
+      "prompt": "A slender Chinese calligraphy brush with goat hair bristles and a dark aged bamboo shaft, tip loaded with wet black ink and a trace of red pigment, resting on or hovering above a pale sheet of stretched human skin, ink glistening wetly, extreme close-up, shallow depth of field, warm amber oil-lamp lighting, cinematic period horror realism, 35mm film grain",
+      "owner_character_id": 91,
+      "image_generation_id": 879
+    },
+    {
+      "id": 109,
+      "name": "人皮",
+      "type": "关键道具",
+      "description": "一张完整剥下、摊平的整张人皮，四肢摊平如一件旧衣裳，皮面颜色不匀、留着旧痕和几处洗不掉的旧渍，边沿发黄。开场它已被摊在床上，画皮女在其上描出眉、眼、唇，最后从头顶罩下贴身，化为美人皮壳。",
+      "prompt": "A full human skin sheet laid flat and stretched on an old wooden bed, limbs splayed out like a discarded garment, uneven mottled flesh-toned surface with old scars and yellowish stains along the edges, hairline and facial features being drawn on in black ink, sickly amber oil-lamp glow raking across the hide texture, cinematic period folk-horror realism, extreme close-up, heavy grain, unsettling stillness",
+      "owner_character_id": 91,
+      "image_generation_id": 878
+    },
+    {
+      "id": 110,
+      "name": "铜镜",
+      "type": "日常用品",
+      "description": "一面老旧铜镜，镜面发暗带斑驳氧化痕，正对着窗子。画皮女披上皮后对镜端详自己描好的眉眼与唇上一点红，镜面同时映出窗外贴在纸缝上的男子轮廓。",
+      "prompt": "An antique tarnished bronze hand mirror with mottled oxidized patina and darkened reflective surface, resting on a rough wooden table, angled toward a lattice window, dim amber oil-lamp reflections rippling across the metal, cinematic period folk-horror realism, shallow depth of field, warm low-key lighting, fine film grain",
+      "owner_character_id": 91,
+      "image_generation_id": 876
+    },
+    {
+      "id": 111,
+      "name": "折扇",
+      "type": "随身物品",
+      "description": "王生手里一直攥着的一把折扇，竹骨纸面，收拢状态，被他紧紧握住，既是书生身份的标记，也是他在暗处跟踪时的紧张道具。",
+      "prompt": "A closed-fold Chinese scholar's fan with bamboo ribs and pale paper leaf, gripped tightly in a slender hand, dim alley lantern light catching the paper edge, cinematic period wuxia realism, 35mm, shallow focus, cool blue-grey ambient with warm amber accent, film grain",
+      "owner_character_id": 92,
+      "image_generation_id": 881
+    },
+    {
+      "id": 112,
+      "name": "更灯",
+      "type": "照明工具",
+      "description": "更夫肩挑的一盏旧式更灯，灯笼内点着微弱的油灯，光在夜巷里晃过去，扫过湿地面和墙根，是全片唯一的移动光源。",
+      "prompt": "An old-fashioned Chinese night-watch lantern with a wooden frame and translucent paper shade, lit by a small oil flame inside, swinging on a shoulder pole and casting a moving amber beam across wet flagstones, night alley with deep black shadows, cinematic period wuxia-horror realism, 35mm, atmospheric haze, warm amber key against cool blue-grey night",
+      "owner_character_id": 93,
+      "image_generation_id": 877
+    },
+    {
+      "id": 113,
+      "name": "梆子",
+      "type": "报时工具",
+      "description": "更夫手中的梆子，敲击时发出穿透夜巷的脆响。剧本中与更夫的画外报更声一同出现，为\"子时三刻\"这一时间节点提供听觉标识。",
+      "prompt": "A traditional Chinese wooden clapper (bangzi) held and struck, worn dark hardwood surface, suspended motion blur on the strike, dim night alley lantern glow, cinematic period wuxia-horror realism, 35mm, deep shadow, warm amber highlights, film grain",
+      "owner_character_id": 93,
+      "image_generation_id": 880
+    }
+  ],
+  "generated_prompts": [
+    {
+      "id": 879,
+      "prop_id": 108,
+      "prop_name": "羊毫彩笔",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, slender Chinese calligraphy brush, goat hair bristles, dark aged bamboo shaft, tip loaded with wet black ink and a trace of red pigment, resting on or hovering above a pale sheet of stretched human skin, wet ink glistening, extreme close-up, shallow depth of field, warm amber oil-lamp lighting, 35mm film grain, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    },
+    {
+      "id": 878,
+      "prop_id": 109,
+      "prop_name": "人皮",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, a full-body human-shaped sheet laid flat and stretched on an old wooden bed, limbs splayed out, uneven mottled flesh-toned surface with old scars and yellowish stains along the edges, hairline and facial features drawn in black ink, amber oil-lamp glow raking across the surface texture, extreme close-up, heavy grain, still composition, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    },
+    {
+      "id": 876,
+      "prop_id": 110,
+      "prop_name": "铜镜",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, An antique tarnished bronze hand mirror, mottled oxidized patina, darkened reflective surface, resting on a rough wooden table, angled toward a lattice window, dim amber oil-lamp reflections rippling across the metal, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    },
+    {
+      "id": 881,
+      "prop_id": 111,
+      "prop_name": "折扇",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, A closed-fold Chinese scholar's fan with bamboo ribs and pale paper leaf, gripped tightly in a slender hand, dim alley lantern light catching the paper edge, cool blue-grey ambient light, warm amber accent, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    },
+    {
+      "id": 877,
+      "prop_id": 112,
+      "prop_name": "更灯",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, An old-fashioned Chinese night-watch lantern with a wooden frame and translucent paper shade, a small warm light inside, hanging from a shoulder pole and casting a moving amber beam across wet flagstones, a night alley with deep black shadows, light haze, warm amber key against a cool blue-grey night, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    },
+    {
+      "id": 880,
+      "prop_id": 113,
+      "prop_name": "梆子",
+      "prompt": "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, A traditional Chinese wooden clapper held and struck, worn dark hardwood surface, suspended motion blur at the moment of contact, dim night alley, lantern glow, deep shadows, warm amber highlights, cinematic still, dramatic tension, artistic composition",
+      "model": "gpt-image-2.5",
+      "provider": "grsai"
+    }
+  ]
+}

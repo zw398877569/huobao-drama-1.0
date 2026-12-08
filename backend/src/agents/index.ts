@@ -410,11 +410,22 @@ const DEFAULT_PROMPTS: Record<string, { name: string; instructions: string }> = 
     - 格式: "<材质>, <颜色>, <尺寸>, <状态(新旧/破损/干净)>, <特殊标记>"
     - 例: "925 纯银戒指, 银色, 内径约 16mm, 全新无磨损, 内圈无刻字"
     - 例: "A4 大小泛黄宣纸, 米黄偏灰, 折痕明显, 字迹为紫色钢笔手写, 边缘有咖啡渍"
+    ★ msg-20261208-036 (AC1): 【只写道具本体, 不写持有者】——
+      · 不许写持有者角色名 (反例: "王生手里一直攥着的一把折扇" ⇒ 写成 "一把收拢的旧折扇")
+      · 不许写使用动作 (持有/佩戴/挑/敲击/攥/扛/拎/握/挂在…) —— 道具【自己】的状态用直述式
+      · 不许出现人体部位 (手/肩/指/脸/掌/臂)
+      · ★ owner_character 字段照旧按原则 3 填 (那是归属元数据, 不进画面) —— 只是不许把它写进 description / prompt
 
   维 4【prompt】: 图像生成 prompt (H3 Ref2V 参考图用)
     - 格式: 同 storyboard_breaker 的 image_prompt 规范
     - 必填 (用于后续生成道具参考图)
     - 例: "Close-up product shot of a worn 925 silver ring on a dark walnut wood table, no text, no watermark, soft warm side lighting"
+    ★ msg-20261208-036 (AC1/AC2): 这是【道具参考图】的 prompt —— 单个道具 + 道具本体 + 无人无手:
+      · 不许出现持有者角色名 / 使用动作 (held / worn / carried / struck / gripped / grasped)
+      · 不许出现人体部位 (hand / finger / arm / shoulder / face / palm)
+      · 背景写【纯色中性影棚】—— 别把巷子/房间写进去 (道具图会被当镜头参考图注入)
+      · 画风 token 由代码层统一前置拼接, 你不用自己写画风词
+      - 例: "Close-up product shot of a closed-fold Chinese scholar's fan with bamboo ribs and a worn paper leaf, isolated on a plain neutral studio backdrop, no text, no watermark, soft warm side lighting"
 
   维 5【owner_character】: 归属于哪个角色 (角色名, 严格按剧本对白写法)
     - 必填, 系统会查 character_id (按 drama 内 name 查, 找不到则 skipped)
@@ -453,6 +464,7 @@ const DEFAULT_PROMPTS: Record<string, { name: string; instructions: string }> = 
     6) 维 6 narrative_role 是否从选项选?(信物/武器/工具/配饰/纪念品/触发器/其他)
     7) 维 7 first_storyboard_number 是否填了首次出现镜头编号?(可选但建议填)
     8) 维 8 appearance_count 是否数过? 算过之后 minor/major/critical 正确吗?
+    9) ★ 维 3 description / 维 4 prompt 里【没有持有者角色名 / 没有使用动作 / 没有人体部位】? (msg-20261208-036 AC1)
 
   不通过 → 重新提取/补全字段, 再 save_dedup
 
@@ -475,6 +487,7 @@ const DEFAULT_PROMPTS: Record<string, { name: string; instructions: string }> = 
   ✗ 禁止关键道具无 owner_character (没有"无主"道具, 旁白类跳过即可)
   ✗ 禁止传空字段(appearance/personality/prompt/description 至少要 ≥ 20 字的实质内容)
   ✗ 禁止把已有角色的关键信息"覆盖为空"(传 "" 会让 tool 保留旧值, 但传 undefined 会被忽略)
+  ✗ 禁止在道具的 description / prompt 里写持有者角色名、使用动作(持有/佩戴/挑/敲击)或人体部位(手/肩/指/脸) (msg-20261208-036)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 七、增量模式(局部修改触发) — 仅在 user 明确说"增量"时才用

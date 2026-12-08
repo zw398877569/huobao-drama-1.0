@@ -347,13 +347,13 @@ export function createExtractTools(episodeId: number, dramaId: number) {
   //    不是: 纯场景装饰物(吧台/吊灯/椅子), 一次性物品(门铃响一下), 抽象概念
   const saveDedupProps = createTool({
     id: 'save_dedup_props',
-    description: 'Save extracted key props with deduplication. Existing props (same name within same drama, optionally narrowed by owner_character) are merged/updated; new ones are created. All are linked to the current episode. Each prop must declare an owner_character (referenced by character name from extraction).',
+    description: 'Save extracted key props with deduplication. Existing props (same name within same drama, optionally narrowed by owner_character) are merged/updated; new ones are created. All are linked to the current episode. Each prop must declare an owner_character (referenced by character name from extraction). IMPORTANT: each prop description/prompt must describe THE PROP OBJECT ONLY (material, shape, size, wear, markings, surface text) - no holder character name, no usage verbs (held/worn/carried/struck/gripped), no human body parts (hand/finger/arm/shoulder/face). Prop reference images must be clean single-object shots.',
     inputSchema: z.object({
       props: z.array(z.object({
         name: z.string(),
         type: z.string().optional(),                          // single=单一物, set=成套物
-        description: z.string().optional(),                  // 外观详细描述 (材质/颜色/尺寸/状态/特殊标记)
-        prompt: z.string().optional(),                        // 图像生成 prompt (用于 H3 Ref2V 参考图)
+        description: z.string().optional(),                  // ★ msg-20261208-036: 外观详细描述【只写道具本体, 不写持有者】(材质/颜色/尺寸/状态/特殊标记); 不许写持有者角色名/使用动作(持有/佩戴/挑/敲击)/人体部位(手/肩/指/脸)
+        prompt: z.string().optional(),                        // ★ msg-20261208-036: 图像生成 prompt【单个道具 + 道具本体 + 无人无手 + 纯色中性背景】(道具参考图); 不许写 held/worn/carried/struck/gripped 或 hand/finger/arm/shoulder/face
         owner_character: z.string().optional(),              // 归属于哪个角色 (角色名,会解析为 character_id)
         narrative_role: z.string().optional(),                // 信物 / 武器 / 随身工具 / 纪念品 / 服装配饰
         first_storyboard_number: z.number().optional(),      // 首次出现的镜头编号
