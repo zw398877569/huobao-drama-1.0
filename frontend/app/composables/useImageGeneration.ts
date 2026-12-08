@@ -25,7 +25,6 @@ import { stripPropsFromAppearance } from '~/utils/prop-guard'
 import {
   resolveVisibleCategories,
   trimAppearanceTextByVisibility,
-  parseOffScreenSpeakers,
 } from '~/utils/shot-visibility'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
@@ -480,19 +479,13 @@ export function useImageGeneration(deps: Deps) {
   }
 
   /**
-   * ★ msg-20261208-033 (AC4/AC12): 本镜【出镜】角色 id。
-   *   关联角色 − 本镜画外音角色 (storyboards.off_screen_speakers)。
-   *   ★ 既有镜的 off_screen_speakers 是 NULL ⇒ 行为与改动前逐字一致 (零回归)。
+   * ★ msg-20261208-035: 本镜【出镜】角色 id = storyboard_characters 关联表 (唯一事实源)。
+   *   ★ 不再按 storyboards.off_screen_speakers 减角色 —— 「（画外）」只修饰【声音来源】,
+   *     拆解层已按【本镜画面描述】判出镜 (人可以在画面里、声音从画外来)。
    */
   function visibleShotCharacterIds(sb: any): number[] {
     const raw: number[] = sb?.character_ids || sb?.characterIds || []
-    const offScreen = parseOffScreenSpeakers(sb?.off_screen_speakers ?? sb?.offScreenSpeakers ?? null)
-    if (!offScreen.length) return raw
-    return raw.filter((id: number) => {
-      const ch = ctx.chars.value.find(item => item.id === id)
-      const name = String(ch?.name || '').trim()
-      return !(name && offScreen.includes(name))
-    })
+    return raw
   }
 
   // 向后兼容: 保留 getShotReferenceImages,内部走 buildShotReferenceAssets

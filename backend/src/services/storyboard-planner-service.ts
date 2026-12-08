@@ -83,6 +83,9 @@ import {
   serializeOffScreenSpeakers,
   promptSpeakerLabel,
   stripOffScreenMarkersFromDialogue,
+  // ★ msg-20261208-035: 「（画外）」只修饰声音来源 —— 是否出镜按本镜画面描述判
+  resolveShotVisibility,
+  resolveOnScreenLinkPlan,
 } from '../utils/shot-visibility.js'
 // ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
 import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
@@ -1525,14 +1528,28 @@ export async function runStep3(opts: {
         characters: characterNameList,
         allowRecoverWithoutTraits: isSpecTransition,
       })
-    //   ★ msg-20261208-033 (AC4): 画外音角色【不出现在本镜画面】——
-    //     不进 permanent 外貌块 / 不进 storyboard_characters ⇒ 不出现在参考图与生图 prompt 里。
-    //     ★ 只影响出镜判定 —— 台词与配音不受影响 (他还要说话)。
+    //   ★ msg-20261208-033 (AC4) + msg-20261208-035 (用户 2026-12-08 拍板「b 方案」):
+    //     offScreenNames = 台词/剧本里标了「（画外）」的角色 —— 它只修饰【这一句的声音来自画外】,
+    //     ★ 不再修饰【人物是否出镜】(是否出镜一律按本镜画面描述判, 见下面 shotVisibility)。
+    //     ★ 这份名单照常落库 (storyboards.off_screen_speakers) —— 那是【声音来源】的可读记录, 配音照旧要用。
     const offScreenNames = resolveOffScreenSpeakers({
       dialogue: det.dialogue,
       offScreenIndex,
       characterNames: allCharacterNames,
     })
+    //   ★ msg-20261208-035 (AC2): 按【本镜画面描述】判出镜 —— 「（画外）」只修饰声音来源。
+    //     · 描述里【可见形态】提到角色 ⇒ 他在画面里 (关联 + 外貌进 prompt);
+    //     · 描述里【只有声音形态】(「画外王生压低声音发问」/「王生（画外）低声开口」) ⇒ 不在画面里;
+    //     · 标了画外但描述里他【可见】⇒ 以画面为准 (画外标记被推翻, 下面留 WARN 留痕);
+    //     · 标了画外、描述里【完全没提到】他 ⇒ 按不在画面处理 (033 的保护)。
+    const shotVisibility = resolveShotVisibility({
+      description: det.description,
+      action: det.action,
+      characters: characterNameList,
+      offScreenNames,
+    })
+    //   ★ 不出镜的两类 (关联表与外貌块都剔掉): ① 画面描述里只有声音形态 ② 标了画外且描述里完全没提到他。
+    const offScreenExcludeNames = [...new Set([...shotVisibility.voiceOnlyNames, ...shotVisibility.markerOnlyNames])]
     //   ★ msg-20261208-033 (AC6): 本镜【拍得到什么】(局部特写 ⇒ 拍不到的脸/发/身材不填)
     const visibleCategories = resolveVisibleCategories({
       shotType: det.shot_type,
@@ -1542,9 +1559,20 @@ export async function runStep3(opts: {
     const { ids: onScreenIds } = filterOffScreenCharacterIds({
       ids: charIdResult.effectiveIds,
       characters: characterNameList,
-      offScreenNames,
+      offScreenNames: offScreenExcludeNames,
     })
-    const characterIds = onScreenIds
+    // ── ★ msg-20261208-035 (AC4): 落库自检 —— 画面描述里【可见】提到角色却没进关联表 ⇒ 自动补关联 + WARN。
+    //   ★ character_entry 类过渡镜跳过 (015/016 的硬约束: 人物尚未入画, 不能凭空加人)。
+    //   ★ 自动补的证据门槛见 resolveOnScreenLinkPlan: 模型声明过 id, 或本镜 permanent 里有【他本人的】外貌项。
+    const linkPlan = resolveOnScreenLinkPlan({
+      visibility: shotVisibility.visibility,
+      characterIds: onScreenIds,
+      declaredIds: det.character_ids || [],
+      traits: cleaned.imagePromptPermanent?.character_traits || [],
+      appearances: ctx.characters.map(c => ({ id: c.id, name: c.name, appearance: c.appearancePermanent })),
+      skip: isSpecTransition && transitionKind === 'character_entry',
+    })
+    const characterIds = linkPlan.ids
 
     // ── ★ msg-20261208-033: permanent 外貌项按【本镜出镜角色】与【本镜拍得到什么】裁 (AC4/AC6) ──
     //   ① 画外音角色那部分剔掉 (同一条 value 里只剔他那一段, 不整条清空);
@@ -1552,9 +1580,37 @@ export async function runStep3(opts: {
     //   ★ 判不出就【不裁】(visibleCategories=null ⇒ 原样返回) —— 零回归。
     const trimmedPermanent = applyVisibilityAndOffScreenToPermanent(cleaned.imagePromptPermanent, {
       visibleCategories,
-      offScreenNames,
+      // ★ msg-20261208-035: 只剔【真正不在画面里】的那两类 (声音形态 / 标了画外且描述里没提到)。
+      //   标了画外但画面描述里他可见的 (如 shot13 的王生) ⇒ 不剔 —— 以画面为准。
+      offScreenNames: offScreenExcludeNames,
       allCharacterNames,
     })
+    // ── ★ msg-20261208-035 (AC4): 两条落库自检告警 (不静默放过) ──
+    if (linkPlan.added.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'onscreen-character-not-linked', {
+        episodeId,
+        shotNumber: det.shot_number,
+        added: linkPlan.added,
+        traitCount,
+        hint: '★ 本镜画面描述里写了这个角色 (可见形态) 但 character_ids 里没有 ⇒ 已按画面描述自动补关联 (他出镜, 外貌也会进 prompt)',
+      })
+    }
+    if (linkPlan.needReview.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'onscreen-character-mentioned-not-linked', {
+        episodeId,
+        shotNumber: det.shot_number,
+        names: linkPlan.needReview.map(c => c.name),
+        hint: '★ 本镜画面描述里提到了这个角色, 但既没写 character_ids 也没有人物外貌项 ⇒ 未自动补关联 (宁可不补, 不可凭空加人), 需人工确认画面里到底有没有他',
+      })
+    }
+    if (shotVisibility.overriddenOffScreenNames.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'offscreen-marker-overridden', {
+        episodeId,
+        shotNumber: det.shot_number,
+        names: shotVisibility.overriddenOffScreenNames,
+        hint: '★ 台词标了「（画外）」(只修饰声音来源), 但本镜画面描述里这个角色【可见】⇒ 以画面为准: 他在画面里 (保留关联与外貌项)',
+      })
+    }
     // ★ msg-20261205-016 项1: 落库用的 permanent —— 过渡镜剔掉【人物外貌项】(场景/光线/色调一项不动)。
     //   ★ msg-20261208-033 修正: character_entry (人物尚未入画) 一律剔 (015/016 单的保护, AC2);
     //     space 类过渡镜【画面里有人】时保留 (AC1) —— 没人时才剔 (与改动前一致);

@@ -331,14 +331,17 @@ check('前端生图侧接上了裁剪 (useImageGeneration)',
 // ══════════════════════════════════════════════════════════════════════
 group('AC12 生图侧与视频侧同一张关联表、同一套口径')
 
-check('生图侧按 off_screen_speakers 过滤出镜角色 (前端 useImageGeneration)',
-  /parseOffScreenSpeakers\(/.test(IMG_SRC) && /visibleShotCharacterIds/.test(IMG_SRC))
-check('视频侧按同一列过滤 (后端 resolveStoryboardCharacterReferenceImages)',
-  /parseOffScreenSpeakers\(sb\?\.offScreenSpeakers/.test(VIDEO_SRC)
-  && /off-screen-speaker/.test(VIDEO_SRC))
-check('生图侧与视频侧读的是同一列 storyboards.off_screen_speakers',
-  /offScreenSpeakers: schema\.storyboards\.offScreenSpeakers/.test(VIDEO_SRC)
-  && /off_screen_speakers/.test(IMG_SRC))
+// ★ msg-20261208-035 (用户 2026-12-08 拍板「b 方案」): 台词的「（画外）」只修饰【声音来源】,
+//   人物是否出镜改由【本镜画面描述】判 ⇒ 两端消费同一张关联表 (storyboard_characters) 即为唯一事实源,
+//   不再按 off_screen_speakers 减角色 (033 的「画外音 ⇒ 不出镜」结论被本单取代)。
+check('生图侧以关联表为唯一事实源 (不再按 off_screen_speakers 减角色)',
+  !/parseOffScreenSpeakers\(/.test(IMG_SRC) && /visibleShotCharacterIds/.test(IMG_SRC))
+check('视频侧以关联表为唯一事实源 (不再按 off_screen_speakers 减角色)',
+  !/off-screen-speaker/.test(VIDEO_SRC) && /resolveStoryboardCharacterReferenceImages/.test(VIDEO_SRC))
+check('两端读的是同一张关联表 (前端 character_ids / 后端 storyboard_characters)',
+  /character_ids/.test(IMG_SRC) && /schema\.storyboardCharacters\.characterId/.test(VIDEO_SRC))
+check('视频侧仍留痕本镜画外音名单 (只作声音来源记录, 不参与剔图)',
+  /parseOffScreenSpeakers\(sb\?\.offScreenSpeakers/.test(VIDEO_SRC))
 check('前后端判据常量逐字一致 (防漂移)',
   JSON.stringify(FE_CLOSEUP_SHOT_TYPES) === JSON.stringify(CLOSEUP_SHOT_TYPES)
   && JSON.stringify(FE_PERMANENT_TRAIT_CATEGORIES) === JSON.stringify(PERMANENT_TRAIT_CATEGORIES))

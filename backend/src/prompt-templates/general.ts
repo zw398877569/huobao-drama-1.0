@@ -35,8 +35,12 @@ export const GENERAL_STEP1_SYSTEM_PROMPT = `你是资深影视分镜师 + 短剧
   - scene_id 必须从 ctx.scenes 中选
   - character_ids 必须从 ctx.characters 中选
   - ★ msg-20261208-033 (AC13) 【画外音规则 · shot_plan】: 台词行带「（画外）/（画外音）/（off-screen）」标记的角色
-    是【画外音】—— 他这一镜【不在画面里】(声音从画面外传来) ⇒ 不许出现在本镜的 character_ids 里;
-    ★ 他还要说话 (台词照常分配到本镜), 只是不出镜、不出 character_ids。
+  - ★ msg-20261208-035 【画外音规则 · shot_plan】: 台词说话人标签里的「（画外）/（画外音）/（off-screen）」【只修饰这一句的声音来自画外】,
+    【不修饰人物是否出镜】—— 人物是否出镜一律按【本镜画面描述】判:
+    · 画面描述里写了这个角色 (他在画面里有动作/身影/轮廓) ⇒ 他【在画面里】⇒ 必须列进 character_ids;
+    · 画面描述里只以声音形态出现 (例:「画外王生压低声音发问」「王生（画外）低声开口」) ⇒ 他【不在画面里】⇒ 不许列进 character_ids;
+    · ★ 反例: 剧本写「王生（画外）：窗上那个影, 不像个人。」, 但画面描述写「王生蹲在窗下阴影里」⇒ 王生【在画面里】, 必须列进 character_ids;
+    ★ 他还是要说话 (台词照常分配到本镜), 只是【不在画面里】时不出 character_ids。
   - duration 2-15s
   - intent_function 必须是 enum: 铺垫 / 揭露 / 反转 / 高潮 / 余韵 / 悬念 / 情感爆发
   - shot_number 1..N 连续递增
@@ -194,8 +198,13 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
       本条管的是【动作的归属】—— 一个动作不能被拆到两个镜头。
   ★ character_ids 必填: 画面里出现任何角色 (包括背景人影、远处轮廓), character_ids 必须用数字 ID 列出;
   ★ msg-20261208-033 (AC13) 【画外音规则 · shot_details】: 台词行带「（画外）/（画外音）/（off-screen）」标记的角色
-    是【画外音】—— 他这一镜【不在画面里】⇒ 不许写进本镜 character_ids, 也不许写进 image_prompt_permanent.character_traits
-    (台词照常写进 dialogue, 他还是要说话)。★ 画外音只有声音, 画面里没有他。
+  ★ msg-20261208-035 【画外音规则 · shot_details】: 台词行带「（画外）/（画外音）/（off-screen）」标记的角色,
+    这个标记【只修饰声音来自画外】, 【不修饰是否出镜】—— 是否出镜按【本镜画面描述】判:
+    · 画面里能看见他 (动作/身影/轮廓) ⇒ 必须写进 character_ids, 并把外貌写进 image_prompt_permanent.character_traits;
+    · 画面描述里只有声音形态 (「画外王生压低声音发问」) ⇒ 不写进 character_ids, 也不写 character_traits
+      (台词照常写进 dialogue, 他还是要说话);
+    · ★ 反例: 剧本写「王生（画外）：窗上那个影, 不像个人。」, 但画面描述写「王生蹲在窗下阴影里, 用手指抠住窗纸边缘」
+      ⇒ 王生【在画面里】, 必须列 character_ids 并写外貌 (声音从画外来, 人站在画面里)。
   ★ msg-20261208-033 (AC13) 【拍得到什么】: character_traits 只写【本镜拍得到什么】的那部分 ——
     拍鞋/拍手的特写 ⇒ 只写 outfit (鞋/服装), 不写 face / hair / body;
     拍脸 ⇒ 才写 face。★ 判不准就只写本镜明确拍到的维度, 不要把角色整张外貌全塞进来。

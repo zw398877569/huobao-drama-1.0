@@ -485,3 +485,190 @@ export function stripOffScreenMarkersFromDialogue(dialogue: string | null | unde
     })
     .join('\n')
 }
+
+// ─── ⑧ 画外音判定口径 v2 (msg-20261208-035) ──────────────────────────────────
+
+/**
+ * ★ msg-20261208-035 (用户 2026-12-08 拍板「b 方案」):
+ *   台词说话人标签里的「（画外）/（画外音）/（off-screen）」【只修饰这一句的声音来自画外】,
+ *   【不修饰人物是否出镜】—— 人物是否出镜一律按【本镜画面描述】判。
+ *
+ *   实测现场 (drama 33 / ep40 shot13): 台词写「王生（画外）：窗上那个影, 不像个人。」
+ *   但画面描述写「王生蹲在窗下阴影里, 用手指抠住窗纸边缘」⇒ 人【在画面里】, 声音来自画外。
+ *   旧口径 (033) 一律按「不在画面里」处理 ⇒ permanent 里存着他的 5 项外貌、关联表却是空的 ⇒
+ *   生图 prompt 里没有他 ⇒ 模型凭空编一张脸 (用户实机看到的「AI 编出来的角色」)。
+ *
+ *   判据 (本文件, 纯函数 / 零 import / 零 DB / 零网络 / 零 LLM):
+ *     ① 画面描述里【可见形态】提到角色 ⇒ 他在画面里 (进 character_ids 关联 + 外貌进 prompt);
+ *     ② 画面描述里【只有声音形态】(「画外王生压低声音发问」/「王生（画外）低声开口」) ⇒ 他不在画面里;
+ *     ③ 台词标了画外、但画面描述里他【可见】⇒ 以画面为准 (画外标记被推翻) + WARN 留痕;
+ *     ④ 台词标了画外、画面描述里【完全没提到】他 ⇒ 按不在画面处理 (033 的保护), 名单单独可查。
+ */
+
+/** 声音形态 · 前缀形: 「画外王生压低声音发问」/「画外音的王生」 */
+export const VOICE_ONLY_MENTION_BEFORE_PATTERN = /画外(?:音)?(?:的)?\s*$/
+/** 声音形态 · 后缀形 (带括号): 「王生（画外）低声开口」/「王生(画外音)」 */
+export const VOICE_ONLY_MENTION_AFTER_PATTERN = /^[（(]\s*画外(?:音)?\s*[)）]/
+/** 声音形态 · 后缀形 (无括号): 「王生画外说」/「王生画外的声音」 */
+export const VOICE_ONLY_MENTION_AFTER_BARE_PATTERN = /^画外(?:音)?(?:的)?\s*(?:声音|说|问|答|道|开口|低语|喊|呼|念|讲)/
+
+export interface CharacterVisibility {
+  id: number
+  name: string
+  /** 本镜画面描述/动作里提到了这个角色 */
+  mentioned: boolean
+  /** 只以【声音形态】出现 (「画外王生…」) ⇒ 不在画面里 */
+  voiceOnly: boolean
+  /** 按本镜画面描述判定: 他在画面里 */
+  onScreen: boolean
+}
+
+export interface ShotVisibility {
+  /** 每个角色的出镜判定 */
+  visibility: CharacterVisibility[]
+  /** 画面描述里只有声音形态 ⇒ 不出镜 (关联表与外貌块都剔掉) */
+  voiceOnlyNames: string[]
+  /** 按画面描述判定在画面里 */
+  onScreenNames: string[]
+  /** 台词标了画外、但画面描述里他【可见】⇒ 画外标记被推翻 (以画面为准) */
+  overriddenOffScreenNames: string[]
+  /** 台词标了画外、画面描述里【完全没提到】他 ⇒ 按不在画面处理 (033 的保护) */
+  markerOnlyNames: string[]
+}
+
+/**
+ * 把【本镜画面描述】里对某个角色的提及分成【可见形态】与【声音形态】。
+ * ★ 名字 <2 个字不参与匹配 (1 个字容易误命中, 与 storyboard-rules 的既有口径一致)。
+ */
+function classifyNameMentions(text: string, name: string): { mentioned: boolean; allVoiceOnly: boolean } {
+  if (!name || name.length < 2) return { mentioned: false, allVoiceOnly: false }
+  let from = 0
+  let mentioned = false
+  let allVoiceOnly = true
+  for (;;) {
+    const idx = text.indexOf(name, from)
+    if (idx < 0) break
+    from = idx + name.length
+    mentioned = true
+    const before = text.slice(Math.max(0, idx - 12), idx)
+    const after = text.slice(idx + name.length, idx + name.length + 12)
+    const voiceOnly = VOICE_ONLY_MENTION_BEFORE_PATTERN.test(before)
+      || VOICE_ONLY_MENTION_AFTER_PATTERN.test(after)
+      || VOICE_ONLY_MENTION_AFTER_BARE_PATTERN.test(after)
+    if (!voiceOnly) allVoiceOnly = false
+  }
+  return { mentioned, allVoiceOnly }
+}
+
+/**
+ * ★ msg-20261208-035: 本镜出镜判定 —— 「（画外）」只修饰声音来源, 是否出镜按本镜画面描述判。
+ * @param offScreenNames 台词/剧本里被标了画外的角色 (【声音来源】标记, 与是否出镜无关)
+ */
+export function resolveShotVisibility(opts: {
+  description?: string | null
+  action?: string | null
+  characters: Array<{ id: number; name: string }>
+  offScreenNames?: string[]
+}): ShotVisibility {
+  const text = `${opts.description || ''} ${opts.action || ''}`
+  const marked = new Set((opts.offScreenNames || []).map(n => String(n || '').trim()).filter(Boolean))
+  const visibility: CharacterVisibility[] = []
+  for (const ch of opts.characters || []) {
+    const name = String(ch?.name || '').trim()
+    if (!name) continue
+    const m = classifyNameMentions(text, name)
+    const voiceOnly = m.mentioned && m.allVoiceOnly
+    visibility.push({
+      id: ch.id,
+      name,
+      mentioned: m.mentioned,
+      voiceOnly,
+      onScreen: m.mentioned && !voiceOnly,
+    })
+  }
+  const voiceOnlyNames = visibility.filter(v => v.voiceOnly).map(v => v.name)
+  const onScreenNames = visibility.filter(v => v.onScreen).map(v => v.name)
+  const overriddenOffScreenNames = visibility.filter(v => v.onScreen && marked.has(v.name)).map(v => v.name)
+  const markerOnlyNames = visibility.filter(v => marked.has(v.name) && !v.mentioned).map(v => v.name)
+  return { visibility, voiceOnlyNames, onScreenNames, overriddenOffScreenNames, markerOnlyNames }
+}
+
+export interface OnScreenLinkPlan {
+  /** 最终落库的 character_ids */
+  ids: number[]
+  /** 自动补上的 (画面描述里可见、但没进关联表) */
+  added: Array<{ id: number; name: string }>
+  /** 提到了但证据不足 (没有 id、没有外貌项) ⇒ 不自动补, 交人工确认 */
+  needReview: Array<{ id: number; name: string }>
+}
+
+/**
+ * ★ msg-20261208-035 (AC4): 落库自检 —— 画面描述里【可见】提到角色却没进关联表 ⇒ 自动补 + 留痕。
+ * ★ 自动补的证据门槛 (宁可不补, 不可凭空加人 —— 033 的教训):
+ *   ① 模型自己在 character_ids 里声明过他; 或
+ *   ② 本镜 permanent 里有【他本人的】外貌项 (按档案文本逐段比对归因 —— 不是「本镜有人物外貌项」就算他)。
+ *   两者都没有 ⇒ 只报 needReview (人工确认), 不自动补。
+ */
+export function resolveOnScreenLinkPlan(opts: {
+  visibility: CharacterVisibility[]
+  /** 已经算好的 character_ids (剔掉画外音之后) */
+  characterIds: number[]
+  /** 模型在 step2 里声明的 character_ids */
+  declaredIds?: number[]
+  /** 本镜 permanent 的人物外貌项 (用来判断本镜画的是谁) */
+  traits?: Array<{ category?: string; value?: string }>
+  /** 角色档案外貌文本 (characters.appearance_permanent) —— 用来把外貌项归因到具体角色 */
+  appearances?: Array<{ id: number; name: string; appearance?: string }>
+  /** character_entry 类过渡镜: 人物尚未入画 ⇒ 一律不补 (015/016 的硬约束) */
+  skip?: boolean
+}): OnScreenLinkPlan {
+  const ids = [...(opts.characterIds || [])]
+  const added: Array<{ id: number; name: string }> = []
+  const needReview: Array<{ id: number; name: string }> = []
+  if (opts.skip) return { ids, added, needReview }
+  const declared = new Set((opts.declaredIds || []).map(Number).filter(Boolean))
+  const traits = opts.traits || []
+  const appearanceOf = (id: number): string => {
+    const hit = (opts.appearances || []).find(a => a.id === id)
+    return String(hit?.appearance || '')
+  }
+  const hasOwnTraitEvidence = (id: number): boolean => {
+    const appearance = appearanceOf(id)
+    if (!appearance) return false
+    return traits.some(t => traitBelongsToCharacter(t?.value, appearance))
+  }
+  for (const v of opts.visibility || []) {
+    if (!v.onScreen) continue
+    if (ids.includes(v.id)) continue
+    if (declared.has(v.id) || hasOwnTraitEvidence(v.id)) {
+      ids.push(v.id)
+      added.push({ id: v.id, name: v.name })
+    } else {
+      needReview.push({ id: v.id, name: v.name })
+    }
+  }
+  return { ids, added, needReview }
+}
+
+/**
+ * ★ msg-20261208-035: 本镜 permanent 里的某个外貌项到底是谁的?
+ *   档案格式 = "gender: 男 | age: 约二十岁上下 | face: 清瘦长脸…" ⇒ 按【分段】逐个比对。
+ *   ★ 长度门槛 4: 「黑发」这种太短的片段会同时命中多个角色 ⇒ 不算证据。
+ */
+export function traitBelongsToCharacter(
+  traitValue: string | null | undefined,
+  appearance: string | null | undefined,
+): boolean {
+  const v = String(traitValue || '').trim()
+  const a = String(appearance || '').trim()
+  if (!v || !a || v.length < 4) return false
+  if (a.includes(v)) return true
+  for (const seg of a.split(/[|｜\n]/).map(s => s.trim()).filter(Boolean)) {
+    const colon = seg.indexOf(':')
+    const val = (colon >= 0 ? seg.slice(colon + 1) : seg).trim()
+    if (!val || val.length < 4) continue
+    if (val === v || val.includes(v) || v.includes(val)) return true
+  }
+  return false
+}
+

@@ -770,8 +770,10 @@ PM 原稿没意识到这一层。
    - `space`（跨空间空景）→ 画面里**可能有人**：按 `description + action`（**不含台词** —— 台词里提到 ≠ 出镜）
      反查在场角色；查到 ⇒ 保留 permanent 外貌项 + 建 `storyboard_characters` 关联 + 传立绘参考图；查不到 ⇒ 仍当空镜。
 2. **画外音不出镜，但照样说话**
-   台词带「（画外）/（画外音）/（off-screen）」标记的角色 → 不进 permanent 外貌块、不进 `storyboard_characters`
+   ~~台词带「（画外）/（画外音）/（off-screen）」标记的角色 → 不进 permanent 外貌块、不进 `storyboard_characters`~~
    ⇒ 不出现在参考图与生图 prompt 里；**台词与配音完全不受影响**。
+   ★ **本条已被 msg-20261208-035 取代**：台词里的「（画外）」只修饰【声音来源】，不修饰【是否出镜】——
+   是否出镜一律按【本镜画面描述】判（见下文 §画外音判定口径 v2）。
    ★ 同一条 permanent value 里写了多个角色时（如「画皮女翠色鬼面、满口锯齿；王生清瘦长脸、浓眉」），
    **只剔画外音那一段**，不要整条清空。
 3. **「（画外）」标记不能被无条件剥掉**
@@ -814,8 +816,68 @@ PM 原稿没意识到这一层。
 
 - **画外音不出镜**：台词行带「（画外）/（画外音）/（off-screen）」标记的角色，**这一镜不在画面里**
   ⇒ 不进 `character_ids`、不进 `image_prompt_permanent.character_traits`；台词照常分配（他还要配音）。
+  ★ **已被 msg-20261208-035 取代**：那个标记只修饰【声音来自画外】；是否出镜按【本镜画面描述】判。
 - **只写拍得到什么**：`character_traits` 只写本镜拍得到的维度（拍鞋 ⇒ 只写 `outfit`；拍脸 ⇒ 才写 `face`）。
 - 判定依据：剧本原文的画外标记 ⇒ `ctx.script_dialogue` 的说话人标签**保留**该标记
   （`promptSpeakerLabel()`，在 `backend/src/utils/shot-visibility.ts`）⇒ step1/step2 的 prompt 据此判「本镜画面里有谁」。
 - 落库口径：`storyboards.dialogue` 的说话人名**逐字不含**画外标记（`stripOffScreenMarkersFromDialogue()`），
   ⇒ 时长字数 / 逐字校验 / 配音角色名与改动前逐字一致；画外信息由 `storyboards.off_screen_speakers` 列承载（AC5 的「另存一个可读字段」分支）。
+
+---
+
+# 画外音判定口径 v2（msg-20261208-035）
+
+用户 2026-12-08 拍板（方案 b）：**台词说话人标签里的「（画外）/（画外音）/（off-screen）」只修饰声音来源，
+人物是否出镜按【本镜画面描述】判。**
+
+## 为什么改（实测现场）
+
+drama 33《画皮-测试》EP40 第 13 镜：台词写「**王生（画外）**：窗上那个影，不像个人。」，
+但画面描述写「**王生蹲在窗下阴影里**，用手指抠住窗纸边缘」——人站在画面里，声音从画外来。
+旧口径（033）一律按「不在画面里」处理 ⇒ `permanent` 里存着他的 5 项外貌、`storyboard_characters` 却是空的
+⇒ 生图 prompt 里没有他 ⇒ 模型凭空编一张脸（用户实机看到的「AI 编出来的角色」）。
+
+## 判定口径
+
+| 画面描述里的形态 | 判定 | 关联表 | 外貌块 |
+|---|---|---|---|
+| 可见形态（「王生蹲在窗下阴影里」） | **出镜** | 关联里要有他 | 保留 |
+| 声音形态（「画外王生压低声音发问」「王生（画外）低声开口」） | 不出镜 | 不关联 | 剔掉他那段 |
+| 台词标了「（画外）」+ 画面描述里他可见 | **以画面为准**（画外标记被推翻，留 WARN） | 关联里要 him | 保留 |
+| 台词标了「（画外）」+ 画面描述里完全没提到他 | 不出镜（033 的保护） | 不关联 | 剔掉他那段 |
+
+- **声音形态**的写法：前缀形「画外王生…」「画外音的王生…」；后缀形「王生（画外）…」「王生画外说…」。
+- 名字 <2 个字不参与匹配（1 个字容易误命中，与既有口径一致）。
+- `storyboards.off_screen_speakers` 这一列**照常落库** —— 它是【声音来源】的可读记录（配音要用），不再参与出镜判定。
+- 台词原文一个字不改；画外音角色照样要配音；台词行识别（`zh-video-prompt`）不动。
+
+## 两端消费：关联表 = 唯一事实源
+
+生图侧（前端 `useImageGeneration.visibleShotCharacterIds`）与视频侧（后端 `resolveStoryboardCharacterReferenceImages`）
+**不再按 `off_screen_speakers` 减角色** —— 拆解层已经按画面描述判过出镜，关联表里有的就是出镜的。
+（视频侧仍把本镜画外音名单写进 `char-refs-resolved` 日志，只作留痕。）
+
+## 落库自检（两条告警，不静默放过）
+
+1. `onscreen-character-not-linked` —— 画面描述里【可见】提到角色却没进关联表 ⇒ 自动补关联 + WARN。
+   ★ 自动补的证据门槛（宁可不补，不可凭空加人 —— 033 的教训）：模型声明过该 id，**或**本镜 `permanent` 有人物外貌项。
+   两者都没有 ⇒ 只报 `onscreen-character-mentioned-not-linked` 交人工确认。`character_entry` 类过渡镜一律跳过（015/016 的硬约束）。
+2. `offscreen-marker-overridden` —— 台词标了「（画外）」但画面描述里他可见 ⇒ 以画面为准（保留关联与外貌），并留 WARN。
+
+## 代码位置
+
+| 位置 | 作用 |
+|---|---|
+| `backend/src/utils/shot-visibility.ts` | 判据本体：`resolveShotVisibility()` / `resolveOnScreenLinkPlan()`（纯函数，零 import，可离线断言） |
+| `backend/src/services/storyboard-planner-service.ts` | 拆解层接线（runStep3）+ 两条落库自检告警 |
+| `backend/src/prompt-templates/general.ts` / `minimax-h3.ts` | step1/step2 的画外音规则（新口径 + 反例） |
+| `backend/src/services/video-generation.ts` | 视频侧：关联表 = 唯一事实源（不再按画外标记剔图） |
+| `frontend/app/composables/useImageGeneration.ts` | 生图侧：同上 |
+
+断言：`cd backend && npx tsx ../scripts/assert/assert-onscreen-vs-offscreen-035.ts`
+（★ 基线对比用固定 commit，不用 `git diff HEAD` / `git status --porcelain`。）
+
+## 纪律
+
+既有镜**不批量回填**（permanent / 角色关联 / 台词都不动）；本单零生成请求、零生产库写入；
+spec 的 Σ 时长结算与删镜逻辑（`settleSpecDurations` / `planSpecShotDeletions`）不在本单范围。

@@ -1162,15 +1162,11 @@ async function resolveStoryboardCharacterReferenceImages(
     }).from(schema.characters).where(inArray(schema.characters.id, ids)).all()
     const out: { url: string; name: string; subjectIndex: number }[] = []
     const skipped: Array<{ name: string; reason: string }> = []
-    // ★ msg-20261208-033 (AC4/AC12): 画外音角色【不出现在本镜画面】⇒ 不喂他的形象图。
-    //   (只影响出镜判定 —— 台词与配音不受影响, 他照样要说话。)
-    const offScreenNames = parseOffScreenSpeakers(sb?.offScreenSpeakers ?? null)
+    // ★ msg-20261208-035: 本镜【出镜】角色 = storyboard_characters 关联表 (唯一事实源)。
+    //   ★ 不再按 off_screen_speakers 剔除角色形象图 —— 「（画外）」只修饰【声音来源】,
+    //     拆解层已按【本镜画面描述】判出镜 (人可以在画面里、声音从画外来 ⇒ 他的形象图要喂)。
     for (const r of rows.sort((a, b) => a.id - b.id)) {
       const name = String(r.name || '').trim()
-      if (name && offScreenNames.includes(name)) {
-        skipped.push({ name, reason: 'off-screen-speaker' })
-        continue
-      }
       const subjectIndex = subjectIndexOf.get(r.id)
       if (!subjectIndex) { skipped.push({ name, reason: 'not-in-episode-characters' }); continue }
       const raw = String(r.imageUrl || '').trim()
@@ -1182,6 +1178,8 @@ async function resolveStoryboardCharacterReferenceImages(
     logTaskProgress('VideoTask', 'char-refs-resolved', {
       videoGenId: vRecordId, storyboardId,
       count: out.length,
+      // ★ msg-20261208-035: 本镜画外音名单只留痕 (【声音来源】), 不再据此剔除角色形象图
+      offScreenSpeakers: parseOffScreenSpeakers(sb?.offScreenSpeakers ?? null),
       characters: out.map(c => ({ name: c.name, subjectIndex: c.subjectIndex })),
       skipped,
       hint: '本镜出场角色的形象图 (按 <Subject N> 升序) → 是否注入由 adapter 按它最终用的工作流判断 (单 208 B2)',
