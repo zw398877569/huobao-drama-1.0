@@ -96,13 +96,17 @@ app.put('/:id', async (c) => {
     const aliasRaw = 'aliases' in body ? body.aliases : body.alias
     updates.aliases = serializeAliases(aliasRaw)
   }
-  if ('voice_style' in body || 'voiceStyle' in body) {
-  // ★ msg-20261208-029: 非人角色标记 —— 只认用户手动勾选 (不做关键词猜测 / 不做 LLM 推断)。
-  //   显式归一成 0/1 写库 (drizzle boolean mode)。未传的存量角色行不动。
+  // ★ qa-20261208-001: 非人角色标记的写库必须在【顶层】——
+  //   之前它被误【嵌套】在下面的 if ('voice_style' in body) 分支里 ⇒ 前端两处勾选框只提交
+  //   { is_non_human } 时这段根本不执行, 接口照样返 200 ⇒ 用户以为存上了, 刷新后勾选消失
+  //   (实测生产库 characters.is_non_human 全表 0/88, 没有一行被标记成功过)。
+  //   ★ 只认用户手动勾选 (不做关键词猜测 / 不做 LLM 推断); 显式归一成 0/1 写库 (drizzle boolean mode);
+  //   ★ 不传该字段时存量行保持原值 (不误清); 也不碰 voice_sample_url 等既有字段的既有行为。
   if ('is_non_human' in body || 'isNonHuman' in body) {
     const raw = 'is_non_human' in body ? body.is_non_human : body.isNonHuman
     updates.isNonHuman = (raw === true || raw === 1 || raw === '1' || raw === 'true') ? 1 : 0
   }
+  if ('voice_style' in body || 'voiceStyle' in body) {
     updates.voiceSampleUrl = null
   }
   db.update(schema.characters).set(updates).where(eq(schema.characters.id, id)).run()
