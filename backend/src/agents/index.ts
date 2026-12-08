@@ -2,6 +2,7 @@ import { Agent } from '@mastra/core/agent'
 import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
 import { db, schema } from '../db/index'
+import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
 import { getTextConfig, getTextProviderBaseUrl, getConfigById } from '../services/ai'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger'
 import { createSceneIntentionAgent, createSceneIntentionTools } from './scene-intention'
@@ -1197,10 +1198,12 @@ function getAgentConfig(agentType: string) {
 
 /**
  * ★ Sprint 48 T7 (PM msg-20261116-194): 通用 agent 循环的 max_tokens 下限。
- *   8192 对【带 thinking 的模型】明显偏紧 (实测 28 次 completion=8192 触顶, reasoning 吃光预算 → 正文空)。
- *   ★ 关掉 thinking 后 8192 就够, 但这里仍给 16384 的下限兜底; 配置可以调得更高。
+ *   当时给 16384 是为了躲「thinking 吃光预算 → 正文空」(那时的"关 thinking"手段是假字段, 从来没生效)。
+ * ★ msg-20261208-034 (AC9): 改用官方认的顶层 reasoning_effort=low (真能把 thinking 压到 0)
+ *   ⇒ 下限回落到 8192 (agent_configs 里本来配的就是 8192, 之前一直被这里抬回 16384)。
+ *   ★ 配置可以调得更高 (取 max(配置值, 这个下限))。
  */
-export const AGENT_MIN_MAX_TOKENS = 16384
+export const AGENT_MIN_MAX_TOKENS = 8192
 
 /** 某个 agent 实际生效的 max_tokens (配置值, 但不低于下限) */
 export function getAgentEffectiveMaxTokens(type: string): number {
@@ -1236,9 +1239,25 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
         const body = JSON.parse(String(init?.body ?? '{}'))
         if (body && typeof body === 'object') {
           body.max_tokens = agentMaxTokens
-          body.extra_body = { ...(body.extra_body || {}), reasoning: { enabled: false } }
+          // ★ msg-20261208-034 (AC6/AC7/AC8): 删掉假字段 extra_body.reasoning (官方接口里没这个字段,
+          //   从来没生效过) ⇒ 改发 OpenAI 兼容端点的顶层 reasoning_effort (按模型家族门控, agent 档位 low)
+          const { resp, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
+            fetch as any,
+            url,
+            init,
+            body,
+            { model: dbConfig?.model || textConfig.model, tier: REASONING_EFFORT_BY_CHAIN.agent },
+          )
+          if (retriedWithoutEffort) {
+            logTaskProgress('AIConfig', 'reasoning-effort-rejected-retry', {
+              model: dbConfig?.model || textConfig.model,
+              status: resp.status,
+              hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
+            })
+          }
+          return resp
         }
-        return await fetch(url, { ...init, body: JSON.stringify(body) })
+        return await fetch(url, init)
       } catch {
         return await fetch(url, init)
       }
@@ -1247,7 +1266,8 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
   const modelName = dbConfig?.model || textConfig.model
   logTaskProgress('AIConfig', 'agent-model-settings', {
     maxTokens: agentMaxTokens,
-    reasoningDisabled: true,
+    // ★ msg-20261208-034 (AC8): agent 主循环档位 = low (官方顶层 reasoning_effort)
+    reasoningEffort: REASONING_EFFORT_BY_CHAIN.agent,
     model: modelName,
   })
   return provider.chat(modelName)

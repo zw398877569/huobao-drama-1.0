@@ -104,15 +104,21 @@ console.log(`  . 全仓命中行共 ${hits.length} 处 (注释 ${hits.length - e
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC3 思考深度控制判断: 行为不变, 只订正注释')
+// ★ msg-20261208-034 round-2 (AC7): 该判定已抽成共享工具 backend/src/utils/reasoning-effort.ts
+//   (判定实现逐字搬过去, 拆解层改成 import, 不许复制第二份) ⇒ 这里改查共享工具 + 确认 planner 没有第二份。
 const planner = readSrc('backend/src/services/storyboard-planner-service.ts')
-const fn = planner.match(/function supportsReasoningEffort[\s\S]*?\n\}/)?.[0] || ''
+const utilSrc = readSrc('backend/src/utils/reasoning-effort.ts')
+const fn = utilSrc.match(/function supportsReasoningEffort[\s\S]*?\n\}/)?.[0] || ''
 check('AC3 supportsReasoningEffort 函数体逐字未改 (宽匹配 m3.1-flash)',
   fn.includes("return m.includes('m3.1-flash')"), fn.slice(0, 160))
 check('AC3 正式名命中该宽匹配', NEW_NAME.toLowerCase().includes('m3.1-flash'))
 check('AC3 历史旧名同样命中 (行为不变)', OLD_FULL.toLowerCase().includes('m3.1-flash'))
-check('AC3 注释不再说「仅 <旧名> 支持」', !planner.includes(`仅 ${OLD_FULL} 支持`))
-check('AC3 注释已写明正式名', planner.includes(NEW_NAME))
-check('AC3 注释标注旧名是历史配置名', planner.includes('历史配置名'))
+check('AC3 注释不再说「仅 <旧名> 支持」', !utilSrc.includes(`仅 ${OLD_FULL} 支持`))
+check('AC3 注释已写明正式名', utilSrc.includes(NEW_NAME))
+check('AC3 注释标注旧名是历史配置名', utilSrc.includes('历史配置名'))
+check('AC3 planner 不再自带第二份判定 (改成 import 共享工具)',
+  !/function\s+supportsReasoningEffort/.test(planner)
+  && /from\s+'\.\.\/utils\/reasoning-effort\.js'/.test(planner))
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC5 零副作用: 改动范围 + 代码行未动 + 端点数')
@@ -120,9 +126,9 @@ group('AC5 零副作用: 改动范围 + 代码行未动 + 端点数')
  * ★ 固定基线对比: 按【本单的全部 commit】(commit message 含单号) 汇总改动文件。
  * ★ 不用【只看未提交改动】的两种写法 (对 HEAD 取 diff / 取工作树状态) —— 026 单踩过。
  */
+const COMMITS = gitOut('git log --format=%H --grep=msg-20261208-034').split('\n').filter(Boolean)
 function changedFiles(): { base: string; files: string[] } {
-  const commits = gitOut('git log --format=%H --grep=msg-20261208-034').split('\n').filter(Boolean)
-  const ordered = commits.slice().reverse()
+  const ordered = COMMITS.slice().reverse()
   const files = new Set<string>()
   let base = ''
   for (const c of ordered) {
@@ -137,22 +143,32 @@ const { base, files } = changedFiles()
 console.log(`  . 基线 commit = ${base}`)
 console.log(`  . 改动文件 = ${files.length ? files.join(', ') : '(无)'}`)
 const EXPECTED = [
+  // ★ round-1 (模型名统一)
   'backend/src/services/ai.ts',
   'backend/src/services/storyboard-planner-service.ts',
   'backend/src/utils/prompt-sanitizer.ts',
   'frontend/app/composables/useSettingsAi.ts',
   'scripts/assert/assert-model-name-unify-034.ts',
+  // ★ round-2 (AC6~AC12 思考深度控制)
+  'backend/src/agents/index.ts',
+  'backend/src/utils/reasoning-effort.ts',
+  'scripts/assert/assert-reasoning-effort-035.ts',
+  'scripts/ab/reasoning-effort-ab.ts',
 ]
 const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
 check('改动文件都在预期清单内 (不牵动别的模块)', unexpected.length === 0, unexpected)
 check('预期文件都改到了', missing.length === 0, missing)
-check('do_not_touch: ai.ts 的代码行逐字未改 (只订正注释)',
-  codeLines('backend/src/services/ai.ts', base) === codeLines('backend/src/services/ai.ts'))
-check('do_not_touch: prompt-sanitizer.ts 的代码行逐字未改 (只订正注释)',
-  codeLines('backend/src/utils/prompt-sanitizer.ts', base) === codeLines('backend/src/utils/prompt-sanitizer.ts'))
-check('do_not_touch: storyboard-planner-service.ts 的代码行逐字未改 (只订正注释)',
-  codeLines('backend/src/services/storyboard-planner-service.ts', base) === codeLines('backend/src/services/storyboard-planner-service.ts'))
+// ★ round-2 (AC6~AC10) 改了 ai.ts / prompt-sanitizer.ts / planner 的【代码行】(思考深度控制),
+//   所以「round-1 只订正注释」这条结论改成【按 round-1 那次 commit 对比它的父提交】来验 —— 结论永久可复跑。
+const round1 = COMMITS.slice().reverse().find(c => gitOut(`git show --stat --name-only ${c}`).includes('useSettingsAi.ts')) || ''
+console.log(`  . round-1 commit = ${round1 || '(未找到)'}`)
+check('do_not_touch: round-1 的 ai.ts 代码行逐字未改 (只订正注释)',
+  !!round1 && codeLines('backend/src/services/ai.ts', round1) === codeLines('backend/src/services/ai.ts', `${round1}^`))
+check('do_not_touch: round-1 的 prompt-sanitizer.ts 代码行逐字未改 (只订正注释)',
+  !!round1 && codeLines('backend/src/utils/prompt-sanitizer.ts', round1) === codeLines('backend/src/utils/prompt-sanitizer.ts', `${round1}^`))
+check('do_not_touch: round-1 的 storyboard-planner-service.ts 代码行逐字未改 (只订正注释)',
+  !!round1 && codeLines('backend/src/services/storyboard-planner-service.ts', round1) === codeLines('backend/src/services/storyboard-planner-service.ts', `${round1}^`))
 check('do_not_touch: 没碰图片/视频/配音链路与工作流配置',
   !files.some(f => /workflows\.|adapters\/|video-generation|tts|voice|images\.ts/.test(f)))
 check('do_not_touch: 没碰 AGENTS.md / 知识库文件',

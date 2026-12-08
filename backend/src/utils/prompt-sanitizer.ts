@@ -14,6 +14,7 @@
  * 整个函数永不抛出,任何异常都会被吞掉并降级到下一档,确保生图流程不被打断。
  */
 import { getActiveConfig, getTextChatCompletionsUrl } from '../services/ai.js'
+import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from './reasoning-effort.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护
 import { hasScreenText } from './screen-text.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
@@ -578,13 +579,18 @@ function containsResidualPolicyRisk(text) {
 // 重构成 attemptSanitizerLLM helper + 外层 retry loop — 避免原 try-catch 内部 return null 中断 retry
 async function attemptSanitizerLLM(url: string, config: any, rawPrompt: string, configSource: string, attempt: number, systemPrompt?: string) {
   try {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${config.apiKey}`,
+    const { resp, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
+      fetch,
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${config.apiKey}`,
+        },
+        signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
       },
-      body: JSON.stringify({
+      {
         model: config.model,
         temperature: 0.4,
         // 2026-10-25 Sprint 20 (QA msg-20261025-083) fix_1: 3000 → 8192 (跟 services/ai.ts
@@ -601,11 +607,17 @@ async function attemptSanitizerLLM(url: string, config: any, rawPrompt: string, 
           { role: 'system', content: systemPrompt || buildSystemInstruction('shot') },
           { role: 'user', content: `原文 prompt:\n<<<${rawPrompt}>>>` },
         ],
-        // MiniMax-M3 等推理模型默认输出 thinking 块, 禁用以避免污染改写结果
-        extra_body: { reasoning: { enabled: false } },
-      }),
-      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-    })
+      },
+      // ★ msg-20261208-034 (AC6/AC8): 删掉假字段 extra_body.reasoning (从来没生效) ⇒ 改发顶层
+      //   reasoning_effort=low (按模型家族门控) —— 真的把 thinking 压住, 不再靠加大 max_tokens 硬扛
+      { model: config.model, tier: REASONING_EFFORT_BY_CHAIN.promptSanitizer },
+    )
+    if (retriedWithoutEffort) {
+      logTaskWarn('PromptSanitizer', 'reasoning-effort-rejected-retry', {
+        status: resp.status, configSource, model: config.model,
+        hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
+      })
+    }
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '')
       logTaskWarn('PromptSanitizer', 'llm-rewrite-http-error', {

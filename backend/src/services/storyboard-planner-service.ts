@@ -64,6 +64,13 @@ import {
   buildStep2DurationGateError, pickStep2ExtraShots,
 } from './step2-duration-error-message.js'
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
+// ★ msg-20261208-034 (AC7): 思考深度控制的唯一判定口径 (抽成共享工具, 不复制第二份)
+import {
+  supportsReasoningEffort,
+  resolveReasoningEffort,
+  fetchWithReasoningEffortFallback,
+  REASONING_EFFORT_BY_CHAIN,
+} from '../utils/reasoning-effort.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
 // ★ msg-20261208-033: 「本镜画面里有谁」判据 (纯函数, 零 import)
@@ -274,29 +281,10 @@ export async function readStoryboardContextForPlanner(
 // ─── Model capability check (PM msg-20261012-038) ──────────────────────
 
 /**
- * 该模型是否支持思考深度控制 (reasoning_effort).
- *
- * MiniMax 官方文档 (2026-12-08 核对): 正式名 MiniMax-M3.1-Flash 支持 output_config.effort /
- * reasoning_effort 档位 (low/medium/high/xhigh/max), 老模型 (含 MiniMax-M3) 完全不支持,
- * 且 effort=none 会返回 400。
- * ★ 历史配置名 M3.1-Flash-Preview 已停用 (2026-12-08 起全局统一为正式名 MiniMax-M3.1-Flash)。
- *   实测 (PM 探针 2026-12-08 直连 api.minimaxi.com): 正式名传 reasoning_effort=low ⇒ reasoning_tokens=0,
- *   旧名传了也不生效 (22 ⇒ 旧名不认这个参数)。
- *
- * 不同 provider 的字段名不同: MiniMax OpenAI 兼容端点用 reasoning_effort,
- * Anthropic 端点用 output_config.effort. 本项目 callLLMJson 走 OpenAI 兼容 (/v1/chat/completions),
- * 所以只在 OpenAI 兼容协议下用 reasoning_effort.
- *
- * 2026-10-12 用户官网确认后加的条件发送, 避免给不支持的模型发参数.
- * 后续新模型支持时在这里加白名单.
+ * ★ msg-20261208-034 (AC7): 「是否支持思考深度控制」的判定搬到了共享工具
+ *   backend/src/utils/reasoning-effort.ts (supportsReasoningEffort) —— 判定实现逐字不变,
+ *   这里不再保留第二份 (AC7: 不许复制第二份)。
  */
-function supportsReasoningEffort(model: string | undefined | null): boolean {
-  if (!model) return false
-  const m = String(model).trim().toLowerCase()
-  // 正式名 MiniMax-M3.1-Flash 支持 (历史配置名 M3.1-Flash-Preview 也命中, 但已停用).
-  // 用 includes 容忍官方后续改版本后缀 (如 -flash-preview-20260101)
-  return m.includes('m3.1-flash')
-}
 
 // ─── LLM Call Helper (response_format=json_object) ────────────────────
 
@@ -346,23 +334,41 @@ async function callLLMJson<T>(
         // QA msg-20261010-033 sprint 27: max_tokens 16384 → 32768 (V3 step 2 输出 ~30KB)
         // Sprint 11 Bug-D: 32768 → DEFAULT_MAX_TOKENS (49152), 降低首次触顶概率
         max_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
-        extra_body: { reasoning: { enabled: false } },
       }
-      if (supportsReasoningEffort(config.model)) {
-        payload.reasoning_effort = opts.reasoningEffort ?? 'medium'
+      // ★ msg-20261208-034 (AC6/AC8): 删掉假字段 extra_body.reasoning (从来没生效) ⇒ 发顶层 reasoning_effort;
+      //   ★ storyboard-planner 保持现有档位不变 (默认 medium) —— 共享工具按模型家族门控 + 档位白名单。
+      const plannerEffort = resolveReasoningEffort(
+        config.model,
+        opts.reasoningEffort ?? REASONING_EFFORT_BY_CHAIN.storyboardPlanner,
+      )
+      if (plannerEffort) {
+        payload.reasoning_effort = plannerEffort
         logTaskProgress('LLMCall', 'reasoning-effort-applied', {
-          ...opts.ctx, model: config.model, effort: opts.reasoningEffort ?? 'medium',
+          ...opts.ctx, model: config.model, effort: plannerEffort,
         })
       }
-      resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${config.apiKey}`,
+      // ★ msg-20261208-034 (AC10): 官方接口用 4xx 拒了这个参数 ⇒ 自动重试一次【不带 reasoning_effort】的请求
+      const { resp: fetched, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
+        fetch,
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${config.apiKey}`,
+          },
+          signal: AbortSignal.timeout(420_000),  // QA msg-20261012-039 Fix 1: 前后端 timeout 对齐 420s (后端 retry 累加 maxRetries=2 次, 最坏 540s; 前端单次 timeout 必须覆盖)
         },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(420_000),  // QA msg-20261012-039 Fix 1: 前后端 timeout 对齐 420s (后端 retry 累加 maxRetries=2 次, 最坏 540s; 前端单次 timeout 必须覆盖)
-      })
+        payload,
+        { model: config.model, tier: plannerEffort },
+      )
+      resp = fetched
+      if (retriedWithoutEffort) {
+        logTaskWarn('LLMCall', 'reasoning-effort-rejected-retry', {
+          ...opts.ctx, model: config.model, status: resp.status,
+          hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
+        })
+      }
     } catch (err: any) {
       throw new Error(`LLM HTTP failed: ${err?.message || String(err)}`)
     }

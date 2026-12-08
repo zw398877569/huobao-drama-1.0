@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护
 import { hasScreenText } from '../utils/screen-text.js'
+import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
 import { joinProviderUrl } from './adapters/url.js'
 
 export type ServiceType = 'text' | 'image' | 'video' | 'audio' | 'sanitizer'
@@ -553,13 +554,20 @@ async function requestPromptLLM(
     const startedAt = Date.now()
     let resp: Response
     try {
-      resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${config.apiKey}`,
+      // ★ msg-20261208-034 (AC6/AC8/AC10): 删掉假字段 extra_body.reasoning (从来没生效) ⇒ 改发顶层
+      //   reasoning_effort=low (按模型家族门控); 官方接口用 4xx 拒参数时自动重试一次不带该参数的请求
+      const { resp: fetched, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
+        fetch,
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${config.apiKey}`,
+          },
+          signal: AbortSignal.timeout(PROMPT_TRANSLATION_TIMEOUT_MS),
         },
-        body: JSON.stringify({
+        {
           model,
           messages: [
             { role: 'system', content: systemPrompt },
@@ -567,11 +575,16 @@ async function requestPromptLLM(
           ],
           temperature: 0,
           max_tokens: PROMPT_TRANSLATION_MAX_TOKENS,
-          // MiniMax-M3 等推理模型默认输出 thinking 块, 禁用以避免污染翻译结果 (与 prompt-sanitizer.ts:296 一致)
-          extra_body: { reasoning: { enabled: false } },
-        }),
-        signal: AbortSignal.timeout(PROMPT_TRANSLATION_TIMEOUT_MS),
-      })
+        },
+        { model, tier: REASONING_EFFORT_BY_CHAIN.promptTranslation },
+      )
+      resp = fetched
+      if (retriedWithoutEffort) {
+        logTaskWarn('PromptTranslation', 'reasoning-effort-rejected-retry', {
+          ...logMeta, status: resp.status, model,
+          hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
+        })
+      }
     } catch (err: any) {
       const elapsedMs = Date.now() - startedAt
       lastReason = `http-threw:${err?.message || String(err)}`
