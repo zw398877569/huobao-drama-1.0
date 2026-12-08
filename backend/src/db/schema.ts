@@ -204,6 +204,12 @@ export const storyboards = sqliteTable('storyboards', {
   //   剧本里的「王生（画外）：…」标记在下游会被剥掉 ⇒ 单独存一列可读字段,
   //   让拆解层 / 生图侧 / 视频侧都能读出「这一镜他是画外音」(不出现在画面里, 但要配音)。
   //   ★ 既有行保持 NULL (不批量回填, AC7) ⇒ 存量镜行为逐字不变。
+  // ★ msg-20261208-035 (AC8): 本镜的【内容来源】—— 拆解层判出来, 删镜时用来保护剧本原有镜。
+  //   source_shot (INTEGER) = 来源剧本镜号 (剧本「第N镜」的 N; 判不出 ⇒ NULL)
+  //   shot_origin (TEXT)    = 'script' (剧本原有镜) | 'derived' (从别镜拆细出来的多余分镜)
+  //   ★ 既有行保持 NULL (不批量回填, AC7) ⇒ 存量镜行为逐字不变。
+  sourceShot: integer('source_shot'),
+  shotOrigin: text('shot_origin'),
   offScreenSpeakers: text('off_screen_speakers'),
   description: text('description'),
   duration: integer('duration').default(0),

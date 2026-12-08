@@ -398,6 +398,16 @@ const { base, files } = changedFiles()
 console.log(`  . 基线 commit = ${base || '(还没 commit —— 先 commit 再复跑)'}`)
 console.log(`  . 改动文件 = ${files.length ? files.join(', ') : '(无)'}`)
 const EXPECTED = [
+  // ★ 第二轮 (PM 2026-12-08 追加 AC8~AC14) 新增的文件
+  'backend/migrations/manual-2026-12-08-storyboard-shot-source.sql',
+  'backend/src/db/index.ts',
+  'backend/src/db/schema.ts',
+  'backend/src/prompt-templates/schemas.ts',
+  'backend/src/services/storyboard-script-source.ts',
+  'backend/src/services/storyboard-split-spec.ts',
+  'scripts/assert/assert-script-shot-source-035.ts',
+  'scripts/assert/fixtures/ep40-script-source-035.json',
+  // 第一轮 (画外音判定口径) 的文件
   'backend/src/prompt-templates/general.ts',
   'backend/src/prompt-templates/minimax-h3.ts',
   'backend/src/services/storyboard-planner-service.ts',
@@ -412,8 +422,10 @@ const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
 check('改动文件都在预期清单内 (不牵动别的模块)', unexpected.length === 0, unexpected)
 check('预期文件都改到了', missing.length === 0, missing)
-check('do_not_touch: 没碰 spec 的时长结算/删镜逻辑 (settleSpecDurations / planSpecShotDeletions 所在模块未改)',
-  !files.some(f => f.includes('storyboard-split-spec')))
+// ★ 该 do_not_touch 已在【第二轮派单】被 PM 解禁 (spec 的 Σ 时长结算与删镜逻辑现在可以改)
+//   —— 断言方向随之反转: 现在要求那个模块【确实被改了】(AC9 删镜排序改动就在那里)。
+check('★ 第二轮 PM 已解禁 spec 的时长结算/删镜逻辑 ⇒ 该模块确实被改了 (AC9 删镜排序)',
+  files.some(f => f.includes('storyboard-split-spec')))
 check('do_not_touch: 没碰生图/视频/配音链路与工作流配置',
   !files.some(f => f.includes('image-generation-service') || f.includes('tts-generation')
     || f.includes('workflow') || f.includes('video-model-policy') || f.includes('ai-voice')))

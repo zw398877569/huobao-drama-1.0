@@ -225,7 +225,12 @@ plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动�
       · action 写【物理说得通的桥】(推门 / 迈步 / 转身离开 / 光影转换), 【不要】写成剧情转折。
       · 本镜是【一个不间断的单镜头】—— 画面描述里不许切镜、不许换机位。
       · ★ 过渡镜【不要输出】is_transition / transition_kind (那是 step1 的字段, 由代码层回填)。
-输出: 严格 JSON { shot_details: [{shot_number, scene_id, character_ids, shot_type, angle, movement, location, time, duration, action, dialogue, description, result, atmosphere, intent_function, image_prompt_permanent, image_prompt_plot_state, video_prompt_permanent, video_prompt_plot_state, sound_effect, bgm_prompt}] }`
+  ★ msg-20261208-035 (AC8) 【内容来源 · shot_details】: 每个分镜必须带 source_shot = 它来自剧本里的第几镜:
+    · 剧本某一镜被拆成多个分镜时, 【全部填同一个剧本镜号】—— 后端把【承载该镜台词】的那个分镜标成
+      「剧本原有镜」, 其余标成「从别镜拆细出来的多余分镜」(超预算删镜时只删后者 ⇒ 剧本原有镜的内容不会被删掉);
+    · 剧本里没有「第N镜」标记 → 填 null (后端会退回改动前的删镜行为, 不会乱删剧本内容);
+    · ★ source_shot 只用于【来源标注 + 删镜保护】, 不许写进 description / dialogue / image_prompt 等任何画面内容里。
+输出: 严格 JSON { shot_details: [{shot_number, source_shot, scene_id, character_ids, shot_type, angle, movement, location, time, duration, action, dialogue, description, result, atmosphere, intent_function, image_prompt_permanent, image_prompt_plot_state, video_prompt_permanent, video_prompt_plot_state, sound_effect, bgm_prompt}] }`
 
 /**
  * Step3 的 prompt 组装 —— 从 storyboard-planner-service.ts 的 runStep3 逐字搬过来。

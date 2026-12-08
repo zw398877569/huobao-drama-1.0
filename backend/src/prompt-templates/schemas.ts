@@ -85,6 +85,10 @@ const textOrLines = z.union([z.string(), z.array(z.string())]).transform((v) =>
 
 export const ShotDetailsItemSchema = z.object({
   shot_number: z.number().int().positive(),
+  // ★ msg-20261208-035 (AC8): 本镜的【来源剧本镜号】—— 剧本原文「第N镜」的 N。
+  //   拆解层据此区分【剧本原有镜】与【从别镜拆细出来的多余分镜】(超预算删镜时优先删后者)。
+  //   模型没给 / 剧本没有「第N镜」标记 → 留空 (后端退回改动前的删镜行为, AC10)。
+  source_shot: z.number().int().positive().optional(),
   scene_id: z.number().int().optional(),
   character_ids: z.array(z.number().int()).optional(),
   shot_type: textOrLines.optional(),

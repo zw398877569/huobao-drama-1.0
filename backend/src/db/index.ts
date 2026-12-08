@@ -473,6 +473,13 @@ ensureColumn('storyboards', 'negative_prompt', 'TEXT')
 //   —— 走既有 ensureColumn 幂等机制; 存量行保持 NULL (不批量回填, AC7)。
 ensureColumn('storyboards', 'off_screen_speakers', 'TEXT')
 
+// ★ msg-20261208-035 (AC8): storyboards 加两列 —— 本镜的【内容来源】
+//   source_shot (INTEGER) = 来源剧本镜号 (剧本「第N镜」的 N)
+//   shot_origin (TEXT)    = 'script' (剧本原有镜) | 'derived' (从别镜拆细出来的多余分镜)
+//   —— 走既有 ensureColumn 幂等机制; 存量行保持 NULL (不批量回填, AC7 零回归)。
+ensureColumn('storyboards', 'source_shot', 'INTEGER')
+ensureColumn('storyboards', 'shot_origin', 'TEXT')
+
 // P0 Scene Intention: derived from scene_intention agent
 ensureColumn('storyboards', 'scene_intention', 'TEXT')
 

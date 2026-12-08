@@ -120,6 +120,18 @@ export interface SpecShot {
   isTransition?: boolean
   /** 是不是情绪转折点 (S5) —— 补齐副镜时优先补在它后面 */
   isEmotionalTurn?: boolean
+  /**
+   * ★ msg-20261208-035 (AC8): 来源剧本镜号 (剧本「第N镜」的 N)。
+   *   由 planner 在 step3 用纯函数判好 (services/storyboard-script-source.ts)。
+   */
+  sourceShot?: number | null
+  /**
+   * ★ msg-20261208-035 (AC8): 来源类型 ——
+   *   'script'  = 剧本原有镜 (该剧本镜的主镜)
+   *   'derived' = 从别镜拆细出来的多余分镜
+   *   null      = 判不出 (⇒ 删镜逻辑退回改动前行为, AC10)
+   */
+  origin?: 'script' | 'derived' | null
 }
 
 /**
@@ -170,6 +182,12 @@ export interface SpecDeletionPlan {
   stoppedByFloor: boolean
   /** 删完之后仍然超预算 (→ 该走 §5.2②③④) */
   stillOverBudget: boolean
+  /**
+   * ★ msg-20261208-035 (AC9): 【被判保护、没删】的镜 + 原因 (QA 可直接断言)。
+   *   'group-last'  = 删掉它这一组就没有分镜了 (剧本镜受保护, 至少保留 1 个分镜)
+   *   'has-dialogue' = 带台词 (删掉会丢台词)
+   */
+  protectedIndices: Array<{ index: number; reason: 'group-last' | 'has-dialogue' }>
 }
 
 /**
@@ -220,19 +238,67 @@ export function planSpecShotDeletions(shots: SpecShot[], target: number): SpecDe
     }
   }
   const candidateSet = new Set(candidates.map(c => c.i))
-  const order = [
+  const legacyOrder = [
     ...middleOfRun3.filter(i => candidateSet.has(i)),
     ...inRunOf2.filter(i => candidateSet.has(i)),
     ...isolated.filter(i => candidateSet.has(i)),
   ].sort((a, b) => b - a)   // 同档内镜号从大到小
 
+  // ★ msg-20261208-035 (AC8/AC9/AC10): 来源感知的删除排序 ────────────────────────
+  //   · 来源判得出 (每个主体镜都有 script/derived) ⇒ 按【来源】排序删镜:
+  //     1) derived + 无台词 = 从别镜拆细出来的多余分镜 ⇒ 先删
+  //     2) derived + 有台词 ⇒ 不删 (删了会丢台词半句)
+  //     3) script  + 无台词 ⇒ 只有【这一组还剩别的分镜】时才删 (剧本镜至少保留 1 个分镜)
+  //     4) script  + 有台词 ⇒ 不删
+  //   · 来源判不出 (AC10) ⇒ 退回改动前的删镜行为 (legacyOrder), 一个字都不改。
+  const mainShots = list.filter(s => !s.isTransition)
+  const originKnown = mainShots.length > 0
+    && mainShots.every(s => s.origin === 'script' || s.origin === 'derived')
+
+  const runRank = new Map<number, number>()
+  legacyOrder.forEach((i, k) => runRank.set(i, k))
+  const tierOf = (i: number): number => {
+    const s = list[i]!
+    const withDialogue = countSpecChars(s.dialogue) > 0
+    return s.origin === 'derived' ? (withDialogue ? 2 : 1) : (withDialogue ? 4 : 3)
+  }
+  const order = originKnown
+    ? candidates.map(c => c.i)
+        .filter(i => tierOf(i) === 1 || tierOf(i) === 3)
+        .sort((a, b) => (tierOf(a) - tierOf(b))
+          || ((runRank.get(a) ?? 1e9) - (runRank.get(b) ?? 1e9))
+          || (b - a))
+    : legacyOrder
+
+  // ★ AC9: 剧本镜保护 —— 同一个 source_shot 的分镜算【一组】, 每组至少留 1 个分镜。
+  //   (来源判不出时按【每镜自成一组】= 改动前的行为, 不引入任何新约束)
+  const groupRemaining = new Map<string, number>()
+  const groupKey = (i: number): string => {
+    if (!originKnown) return `i${i}`
+    return `s${list[i]!.sourceShot}`
+  }
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]!.isTransition) continue
+    const k = groupKey(i)
+    groupRemaining.set(k, (groupRemaining.get(k) ?? 0) + 1)
+  }
+  const protectedIndices: Array<{ index: number; reason: 'group-last' | 'has-dialogue' }> = []
   let stoppedByFloor = false
   for (const idx of order) {
     if (sum <= bounds.upper) break
+    // ★ AC9: 剧本镜受保护 —— 删掉它这一组就没有分镜了 ⇒ 不删 (跳过, 继续看下一个候选)
+    //   ★ 来源判不出时 (AC10) 【完全不套这层保护】—— 退回改动前的删镜行为, 一个字都不改。
+    const gk = groupKey(idx)
+    const gRemain = groupRemaining.get(gk) ?? 1
+    if (originKnown && gRemain <= 1) {
+      protectedIndices.push({ index: idx, reason: 'group-last' })
+      continue
+    }
     const nextSum = sum - SPEC_FILLER_DURATION
     // ★ 删镜底线: 这一次删完不许跌破 0.9×target (spec §5.2①)
     if (nextSum < bounds.lower) { stoppedByFloor = true; break }
     deleted.push(idx)
+    groupRemaining.set(gk, gRemain - 1)
     sum = nextSum
   }
 
@@ -243,6 +309,7 @@ export function planSpecShotDeletions(shots: SpecShot[], target: number): SpecDe
     sumAfter: sum,
     stoppedByFloor,
     stillOverBudget: sum > bounds.upper,
+    protectedIndices,
   }
 }
 
@@ -319,6 +386,51 @@ export function planSpecFillerShots(shots: SpecShot[], target: number): SpecFill
 // ══════════════════════════════════════════════════════════════════════
 // §5 · 时长结算主函数
 // ══════════════════════════════════════════════════════════════════════
+
+/**
+ * ★ msg-20261208-035 (AC12): 计划口径的单镜时长 —— 与 settleSpecDurations 的第 ① 步【同一把尺子】。
+ *   (单镜时长 = min(12, max(4, 台词 floor, 钩子下限)))
+ */
+export function computePlannedShotSeconds(opts: {
+  chars: number
+  isFirst?: boolean
+  isLast?: boolean
+  isCliffhanger?: boolean
+}): number {
+  const hookMin = computeSpecHookMin({
+    isFirst: opts.isFirst,
+    isLast: opts.isLast,
+    isCliffhanger: opts.isCliffhanger,
+  })
+  const floor = computeSpecDialogueFloor(opts.chars)
+  return Math.min(SPEC_MAX_DURATION, Math.max(SPEC_MIN_DURATION, floor, hookMin))
+}
+
+/**
+ * ★ msg-20261208-035 (AC12): 计划里【台词镜】的时长和 (过渡镜不进, 无台词镜走纯画面额度)。
+ *   —— 用来算内容驱动的 target (剧本纯画面镜的额度另算), 保证 target ≈ 这一版计划的 Σ。
+ */
+export function computePlanDialogueSeconds(
+  shots: SpecShot[],
+  opts: { lastShotIsCliffhanger?: boolean } = {},
+): number {
+  const list = shots || []
+  const lastIdx = list.length - 1
+  let sum = 0
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i]!
+    if (s.isTransition) continue
+    const chars = s.chars ?? countSpecChars(s.dialogue)
+    if (chars <= 0) continue
+    sum += computePlannedShotSeconds({
+      chars,
+      isFirst: i === 0,
+      isLast: i === lastIdx,
+      isCliffhanger: opts.lastShotIsCliffhanger,
+    })
+  }
+  return sum
+}
 
 export interface SpecSettlementEvent {
   code: string

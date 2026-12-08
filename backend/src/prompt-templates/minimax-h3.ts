@@ -159,6 +159,11 @@ export const H3_STEP2_SYSTEM_PROMPT = `你是 MiniMax H3 视频模型的提示�
 
 通用字段 (必须给, 缺失会让下游的时长体系/生图链路退化):
   shot_number       (number, 必填) 镜头序号
+  source_shot       (number, 可空) 本镜来自剧本里的【第几镜】(剧本原文的「第N镜」标记, 例: 17 = 剧本第17镜)
+      ★ msg-20261208-035 (AC8): 剧本某一镜被拆成多个分镜时, 【全都填同一个剧本镜号】——
+        后端会把【承载该镜台词】的那个分镜标成「剧本原有镜」, 其余标成「从别镜拆细出来的多余分镜」
+        (超预算删镜时只删后者 ⇒ 剧本原有镜的内容不会被删掉)。剧本里没有「第N镜」标记 → 填 null。
+      ★ source_shot 只用于【来源标注 + 删镜保护】, 不许写进 description / dialogue / image_prompt 等任何画面内容里。
   scene_id          (number, 必填) 所属场景 id
   character_ids     (number[], 必填) 本镜出现的角色 id 列表 (见下面"character_ids 必填")
   duration          (number, 必填) 本镜时长秒数

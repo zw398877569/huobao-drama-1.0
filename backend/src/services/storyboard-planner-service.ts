@@ -115,11 +115,17 @@ import {
   computeSpecBudgetSum,
   computeSpecDialogueFloor,
   buildSpecFillerShotDetail,
+  computePlanDialogueSeconds,
   countSpecChars,
   SPEC_MAX_DURATION,
   SPEC_S5_INTENT_FUNCTIONS,
   type SpecShot,
 } from './storyboard-split-spec.js'
+// ★ msg-20261208-035 (AC8~AC12): 剧本镜来源解析 + 内容驱动 target 口径 (纯函数层)
+import {
+  resolveScriptShotSources,
+  computeContentDrivenTargetSeconds,
+} from './storyboard-script-source.js'
 // ★ msg-20261204-011 T5: 过渡镜按规则插入 (§9) —— applyRuleTransitions 与 findMissingTransitions 同源
 import { applyRuleTransitions } from '../utils/transition-shot.js'
 import { stripReasoningBlocks } from './ai.js'
@@ -1393,6 +1399,38 @@ export async function runStep3(opts: {
     isEmotionalTurn: SPEC_S5_INTENT_FUNCTIONS.includes((det.intent_function || '') as any),
   }))
 
+  // ── ★ msg-20261208-035 (AC8~AC12): 剧本镜来源解析 + 内容驱动 target 口径 ──────────
+  //   · 每个主体镜判出【来源剧本镜号】+【剧本原有镜 / 拆细分镜】(AC8 ⇒ 落库成两列)
+  //   · 判不出 ⇒ 删镜逻辑退回改动前行为 + WARN (AC10: 不静默改变结果)
+  //   · target 显式包含【剧本里独立纯画面信息镜】的额度 (AC12, 上限 240s)
+  const specCharacterNames = (ctx.characters || []).map((c: any) => String(c.name || '')).filter(Boolean)
+  const specSourceResolution = resolveScriptShotSources({
+    script: ctx.script || '',
+    characterNames: specCharacterNames,
+    shots: specShots.map((s, i) => ({
+      index: i,
+      dialogue: s.dialogue,
+      declaredSourceShot: (s.ref as any)?.source_shot ?? null,
+      visualText: `${(s.ref as any)?.description || ''} ${(s.ref as any)?.action || ''}`,
+    })),
+  })
+  if (specSourceResolution.resolved) {
+    for (const a of specSourceResolution.assignments) {
+      const shot = specShots[a.index]
+      if (!shot) continue
+      shot.sourceShot = a.sourceShot
+      shot.origin = a.origin
+    }
+  } else {
+    logTaskWarn('StoryboardPlanner', 'spec-shot-source-unresolved', {
+      episodeId,
+      warnings: specSourceResolution.warnings,
+      scriptShotCount: specSourceResolution.blocks.filter(b => b.shotNumber != null).length,
+      hint: '判不出分镜的剧本来源 ⇒ 删镜逻辑退回改动前行为 (只看有没有台词) 并 WARN (msg-20261208-035 AC10)',
+    })
+  }
+
+
   // 末镜是不是悬念镜 (spec §5.0: 悬念末镜下限 10s) —— 判定口径跟既有 isCliffhangerScene 同源
   //   (scene 的 intention.function 命中 '悬念')。★ 数据源取 storyboards.scene_intention 聚合
   //   (scenes 表没有 intention 列) —— 跟 applyDurationPolicy 的 intentionByScene 同源。
@@ -1417,7 +1455,19 @@ export async function runStep3(opts: {
     ? isCliffhangerScene(specLastDetail.scene_id, specSceneIntention)
     : false
 
-  const specSettlement = settleSpecDurations(specShots, specTargetSeconds, {
+  // ★ AC12: 内容驱动 target —— 台词额度按【计划里台词镜的时长】(含钩子下限), 纯画面额度按【剧本里的无台词镜数】
+  //   ⇒ target ≈ 这一版计划的 Σ ⇒ 剧本里的独立纯画面镜不会被当成废镜删掉 (上限 240s)
+  const specPlanDialogueSeconds = computePlanDialogueSeconds(specShots, {
+    lastShotIsCliffhanger: specLastIsCliffhanger,
+  })
+  const specContentTarget = computeContentDrivenTargetSeconds({
+    blocks: specSourceResolution.blocks,
+    planDialogueSeconds: specPlanDialogueSeconds,
+    baseTarget: specTargetSeconds,
+  })
+  const specEffectiveTarget = specContentTarget.target
+
+  const specSettlement = settleSpecDurations(specShots, specEffectiveTarget, {
     lastShotIsCliffhanger: specLastIsCliffhanger,
     // 补齐镜的内容由代码层模板生成 (spec §5.2b + 本单"零新增 LLM 调用"硬约束)
     makeFiller: (anchorShot, ordinal) => ({
@@ -1436,6 +1486,9 @@ export async function runStep3(opts: {
     const tInfo = transitionMap.get(det.shot_number)
     det.__specIsTransition = tInfo?.isTransition === true
     det.__specTransitionKind = tInfo?.kind ?? null
+    // ★ msg-20261208-035 (AC8): 本镜的【内容来源】随结算一起带走 (落库成两列)
+    det.__specSourceShot = s2.sourceShot ?? null
+    det.__specShotOrigin = s2.origin ?? null
     specFinalDetails.push(det)
   }
   specFinalDetails.forEach((det, i) => { det.shot_number = i + 1 })
@@ -1802,6 +1855,9 @@ export async function runStep3(opts: {
         //   现在落库 (单独一列, 不写 scene_intention —— 那列会被 scene-classifier 读 → 影响时长链)。
         dramaticFunction: det.intent_function || null,
         duration: det.duration || 10,
+        // ★ msg-20261208-035 (AC8): 本镜的内容来源 (来源剧本镜号 + 剧本原有镜/拆细分镜)
+        sourceShot: (det as any).__specSourceShot ?? null,
+        shotOrigin: (det as any).__specShotOrigin ?? null,
         // ★ Sprint 33 T3: 过渡镜标记 (从 step1_plan 按 shot_number 反查回填; 老数据/无标记 → 0 / NULL)
         // ★ Sprint 33 追加单4: schema 改成 boolean mode 后这里要写 true/false (Drizzle 写库时自动转 1/0)
         isTransition: (det as any).__specIsTransition === true,
@@ -1906,12 +1962,16 @@ export async function runStep3(opts: {
     countSpecChars(specNormalizedByDetail.get(d)?.text ?? d.dialogue),
   ))
   const specAligned = alignEpisodeTargetDuration(
-    episodeId, specSettlement.sum, specTargetSeconds, specFloors,
+    episodeId, specSettlement.sum, specEffectiveTarget, specFloors,
   )
   logTaskProgress('StoryboardPlanner', 'spec-target-aligned', {
     episodeId,
     sum: specSettlement.sum,
-    targetBefore: specTargetSeconds,
+    targetBefore: specEffectiveTarget,
+    targetBase: specTargetSeconds,
+    targetContentDriven: specContentTarget.contentDriven,
+    sourceResolved: specSourceResolution.resolved,
+    sourceScriptShots: specSourceResolution.blocks.filter(b => b.shotNumber != null).length,
     targetAfter: specAligned.newTarget,
     overBy: specAligned.overBy,
     bounds: [specSettlement.lowerBound, specSettlement.upperBound],
