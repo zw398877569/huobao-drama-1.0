@@ -22,6 +22,8 @@ import { getCharacterAestheticTokens } from '../constants/character-aesthetics.j
 import { decidePortraitAesthetic } from '../utils/character-aesthetic-gate.js'
 import { getAgeAnchorTokens } from '../constants/age-anchor.js'
 import { selectForCodeSide, logFewshotSelection } from '../services/face-archive-service.js'
+// ★ msg-20261208-031: 角色别名 (说话人 → 角色 匹配用; 纯函数 ⇒ 可离线断言)
+import { parseAliases, serializeAliases } from '../utils/character-alias.js'
 
 const app = new Hono()
 
@@ -60,6 +62,8 @@ app.get('/:id', async (c) => {
     appearance_permanent: char.appearancePermanent,
     // ★ msg-20261208-029: 非人角色标记 (用户手动勾选; 默认 false = 按现状注入)
     is_non_human: !!char.isNonHuman,
+    // ★ msg-20261208-031: 角色别名 (说话人 → 角色 匹配用; 默认 [] = 未填)
+    aliases: parseAliases(char.aliases),
     personality: char.personality,
     voice_style: char.voiceStyle,
     voice_provider: char.voiceProvider,
@@ -84,6 +88,13 @@ app.put('/:id', async (c) => {
     const snakeKey = key.replace(/[A-Z]/g, m => '_' + m.toLowerCase())
     if (snakeKey in body) updates[key] = body[snakeKey]
     else if (key in body) updates[key] = body[key]
+  }
+  // ★ msg-20261208-031: 别名 (说话人 → 角色 匹配用) —— 归一成 JSON 数组字符串;
+  //   传空数组/空串 = 清空 (列置 NULL ⇒ 回到『未填别名』的现状)。
+  //   ★ 这一段放在顶层 (不挂在 voice_style 分支里) —— 只改别名时不必带音色一起提交。
+  if ('aliases' in body || 'alias' in body) {
+    const aliasRaw = 'aliases' in body ? body.aliases : body.alias
+    updates.aliases = serializeAliases(aliasRaw)
   }
   if ('voice_style' in body || 'voiceStyle' in body) {
   // ★ msg-20261208-029: 非人角色标记 —— 只认用户手动勾选 (不做关键词猜测 / 不做 LLM 推断)。

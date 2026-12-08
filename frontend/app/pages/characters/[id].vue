@@ -20,6 +20,9 @@ const isValid = ref(false)
 const character = ref<any>(null)
 // ★ msg-20261208-029: 非人角色标记 (用户手动勾选; 默认 false = 按现状注入角色美学)
 const isNonHuman = ref(false)
+// ★ msg-20261208-031: 角色别名 (说话人 → 角色 的匹配兜底; 多个别名用分号隔开)
+const aliasText = ref('')
+const savingAliases = ref(false)
 // V2 治本 (msg-20261010-001): character 只存 PERMANENT, 不再有 appearancePlotState / appearance 字段
 const appearanceData = ref<{ appearancePermanent: string }>({
   appearancePermanent: '',
@@ -34,6 +37,10 @@ const loadCharacter = async () => {
       appearancePermanent: data.appearance_permanent || '',
     }
     isNonHuman.value = !!(data.is_non_human ?? data.isNonHuman)
+    // ★ msg-20261208-031: 别名回显 (后端返回数组; 空 = 未填)
+    aliasText.value = Array.isArray(data.aliases)
+      ? data.aliases.join('；')
+      : String(data.aliases || '')
   } catch (err: any) {
     toast.error(err?.message || '加载角色失败')
   } finally {
@@ -85,6 +92,35 @@ const toggleNonHuman = async (ev: Event) => {
     toast.error(err?.message || '保存失败')
   }
 }
+// ★ msg-20261208-031: 保存别名 (后端归一成 JSON 数组字符串; 传空 = 清空)
+//   ★ 别名只用于『说话人 → 角色』匹配 —— 不会改写台词原文, 也不会进入任何生成提示词。
+const saveAliases = async () => {
+  if (savingAliases.value) return
+  savingAliases.value = true
+  try {
+    await characterAPI.update(characterId, { aliases: aliasText.value })
+    toast.success('别名已保存')
+  } catch (err: any) {
+    toast.error(err?.message || '保存别名失败')
+  } finally {
+    savingAliases.value = false
+  }
+}
+
+// ★ msg-20261208-031: 清空别名 (列置 NULL ⇒ 回到『未填别名』的现状)
+const clearAliases = async () => {
+  if (savingAliases.value) return
+  savingAliases.value = true
+  try {
+    aliasText.value = ''
+    await characterAPI.update(characterId, { aliases: [] })
+    toast.success('别名已清空')
+  } catch (err: any) {
+    toast.error(err?.message || '清空别名失败')
+  } finally {
+    savingAliases.value = false
+  }
+}
 const goBack = () => {
   history.length > 1
     ? history.back()
@@ -123,6 +159,20 @@ onMounted(() => {
             <input type="checkbox" :checked="isNonHuman" @change="toggleNonHuman" />
             <span>非人角色（鬼 / 狐 / 妖 / 器物 / 机器人等）</span>
           </label>
+        </div>
+        <hr class="card-sep" />
+        <div class="card-head">
+          <h2 class="card-title">别名（配音说话人匹配）</h2>
+          <p class="card-desc">剧本里的说话人写法跟角色名不一致时（例如剧本写「鬼」，角色是「画皮女」），把同一种说法填在这里，配音就能用该角色的音色。多个别名用分号隔开，例如「鬼；鬼魂」。别名只用于匹配，不会改写台词原文，也不会进入任何生成提示词。</p>
+        </div>
+        <div class="card-body">
+          <input v-model="aliasText" class="alias-input" placeholder="例：鬼；鬼魂" />
+        </div>
+        <div class="card-foot">
+          <button class="btn btn-primary" :disabled="savingAliases" @click="saveAliases">
+            {{ savingAliases ? '保存中...' : '保存别名' }}
+          </button>
+          <button class="btn btn-ghost" :disabled="savingAliases" @click="clearAliases">清空别名</button>
         </div>
         <hr class="card-sep" />
         <div class="card-head">
@@ -215,6 +265,20 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.alias-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font-size: 14px;
+  color: var(--text-primary, #1a1a1a);
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 6px;
+}
+.alias-input:focus {
+  outline: none;
+  border-color: var(--accent, #3b82f6);
 }
 .check-row {
   display: flex;

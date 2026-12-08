@@ -551,6 +551,11 @@ ensureColumn('characters', 'voice_params', 'TEXT')
 //   存量行默认 0 (= 按现状注入角色美学), 本单【不批量回填】任何既有角色行。
 ensureColumn('characters', 'is_non_human', 'INTEGER DEFAULT 0')
 
+// ★ msg-20261208-031: characters 加 aliases (角色别名, JSON 数组字符串) ——
+//   存量行默认 NULL (= 未填别名 ⇒ 配音匹配行为与改动前逐字一致), 本单【不批量回填】任何既有角色行。
+//   ★ 与 029 的 is_non_human 列互不冲突 (两列不同名, 各自加列, 先做哪个都能跑通)。
+ensureColumn('characters', 'aliases', 'TEXT')
+
 // 2026-10-10 V2 治本 (PM msg-20261010-001) — storyboards 加 shot 瞬时剧情态两列
 //   image_prompt_plot_state / video_prompt_plot_state 由 planner agent LLM 在 shot JSON 中填,
 //   拼接 imagePrompt / videoPrompt 时按 permanent + plot_state 两段拼装, 物理隔离防 plot_state 污染 character.appearance_permanent

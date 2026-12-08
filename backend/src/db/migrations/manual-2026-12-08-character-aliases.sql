@@ -1,0 +1,26 @@
+-- ★ msg-20261208-031 — characters 加【角色别名】列 (aliases)
+--
+-- 背景: drama 32 (聊斋-画皮) EP1 的剧本里有 4 个说话人 (更夫 / 王生 / 鬼 / 画皮女),
+--       但角色表里只有 3 个角色 (画皮女 / 王生 / 更夫) —— 抽取器判定『鬼』与『画皮女』是同一个人,
+--       只留了主称呼。拆解把剧本原始说话人标签『鬼』原样写进 storyboard.dialogue ⇒
+--       配音按标签找角色找不到 ⇒ 回落音色 (音色/平台错配那半由 030 单覆盖)。
+--       本列给用户一个手工登记『别名』的地方 (例: 画皮女 的别名填「鬼;鬼魂」),
+--       配音按别名也能找到那个角色, 用它的 voice_style。
+--
+-- ★ 后端启动时会自动补列 (backend/src/db/index.ts):
+--     ensureColumn('characters', 'aliases', 'TEXT')
+--   幂等, 已有列就跳过 ⇒ 正常部署不需要手工执行本文件。
+--   本文件是给运维/回滚用的显式脚本 (SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS,
+--   重复执行会报 duplicate column error, 忽略即可 —— 列已经在那里了)。
+--
+-- 执行 (生产库):
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters ADD COLUMN aliases TEXT'"
+--
+-- 回滚:
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters DROP COLUMN aliases'"
+--   ★ 回滚 = 别名全部失效 ⇒ 配音回到『说话人找不到角色行』的旧行为 (030 单的音色平台拦截仍在)。
+--   ★ 该列只承载用户填的别名文本, 不影响任何既有角色字段 ⇒ 丢弃无信息损失。
+--   ★ 存量行一律保持 NULL (= 未填别名 ⇒ 行为与改动前逐字一致), 本单【不批量回填】任何既有角色行 (AC7/AC8)。
+--
+-- ★ 与 029 的 is_non_human 列互不冲突: 两列不同名, 各自加列, 先做哪个都能跑通 (AC9)。
+ALTER TABLE characters ADD COLUMN aliases TEXT;

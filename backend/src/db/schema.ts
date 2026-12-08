@@ -106,6 +106,12 @@ export const characters = sqliteTable('characters', {
   //   用途: 鬼/狐/妖/器物/机器人 等 —— 自身设定 (翠色鬼面/青布皮肤) 与人类美学 token 冲突。
   //   ★ 默认 0 = 按现状注入 (老数据零变化); 存量行一律不回填 (AC7)。
   isNonHuman: integer('is_non_human', { mode: 'boolean' }),
+  // ★ msg-20261208-031: 角色【别名】(用户手动填) —— 说话人 → 角色 的匹配兜底。
+  //   用途: 剧本里的说话人写法跟角色名不一致时 (例: 剧本写『鬼』, 角色是『画皮女』),
+  //         配音按别名也能找到那个角色, 用它的音色。
+  //   存储: JSON 数组字符串 (如 '["鬼","鬼魂"]'); NULL = 未填 (存量行零变化, 行为与改动前逐字一致)。
+  //   ★ 只用于【匹配】: 不改写 storyboard.dialogue 原文, 也绝不进任何生图/视频/配音的 prompt。
+  aliases: text('aliases'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
   deletedAt: text('deleted_at'),

@@ -45,8 +45,14 @@ import {
   pickFallbackVoiceForProvider,
   checkVoiceProviderMatch,
   describeTTSVoiceProblem,
+  markTTSFailureKind,
   type TTSVoiceProblemKind,
 } from './tts-voice-provider-policy.js'
+// ★ msg-20261208-031: 角色【别名】匹配 (纯函数: 先角色名 → 再别名; 歧义不许静默取第一个)
+import {
+  findSpeakerCharacterMatch,
+  describeAliasAmbiguity,
+} from '../utils/character-alias.js'
 
 const NARRATOR_VOICE_FALLBACK = process.env.NARRATOR_VOICE  // 2026-10-12 sprint 43 FIX-5: env 可空, fallback 走 aiVoices 查表
 
@@ -462,9 +468,14 @@ function findSpeakerCharacter(
   chars?: ReturnType<typeof loadDramaCharacters>,
 ) {
   const list = chars ?? loadDramaCharacters(episodeId)
-  return isNarrator
-    ? list.find((x) => x.name === NARRATOR_SPEAKER_NAME)
-    : list.find((x) => x.name === speaker)
+  // ★ msg-20261208-031: 说话人 → 角色 = 【先角色名精确 → 命中不了再按别名】。
+  //   别名命中与名字命中走【完全同一条】代码路径 (用该角色的 voice_style / voice_params / 性格)。
+  const match = findSpeakerCharacterMatch(list, speaker, { isNarrator, narratorName: NARRATOR_SPEAKER_NAME })
+  if (match.kind === 'ambiguous') {
+    // AC6: 一个别名命中多个角色 ⇒ 给出可读提示让用户自己解决, 不许静默取第一个
+    throw new Error(markTTSFailureKind(describeAliasAmbiguity(speaker, match.matches), 'voice-or-parameter'))
+  }
+  return match.character
 }
 
 /**
@@ -572,10 +583,30 @@ function getVoiceForSpeaker(
     })
     return { voiceId: fallback, fallbackReason: reason, fallbackKind: 'voice-not-configured' }
   }
-  const found = chars.find((c) => c.name === speaker)
+  // ★ msg-20261208-031: 说话人 → 角色 = 【先角色名精确 → 命中不了再按别名】。
+  //   别名命中走的是与名字命中【完全同一条】代码路径 (用该角色的 voice_style)。
+  const match = findSpeakerCharacterMatch(chars, speaker, { narratorName: NARRATOR_SPEAKER_NAME })
+  if (match.kind === 'ambiguous') {
+    // AC6: 一个别名命中多个角色 ⇒ 给出可读提示让用户自己解决, 不许静默取第一个
+    const ambiguityReason = describeAliasAmbiguity(speaker, match.matches)
+    logTaskError('TTSConcat', 'speaker-alias-ambiguous', {
+      speaker, matches: match.matches.map((m) => ({ id: m.id, name: m.name })), reason: ambiguityReason,
+    })
+    throw new Error(markTTSFailureKind(ambiguityReason, 'voice-or-parameter'))
+  }
+  const found = match.character
+  // ★ msg-20261208-031: 别名命中但该角色没配音色 ⇒ 说清是【哪个角色】没配 (名字命中时文案逐字同旧)
+  const noVoiceDetail = match.kind === 'alias' && found
+    ? `角色「${found.name}」通过别名匹配到, 但它没有配音色`
+    : `角色「${speaker}」没有配音色`
   if (found?.voiceStyle) {
     validateVoiceOrThrow(found.voiceStyle, 'character-voiceStyle')
     assertVoiceProviderCompatible(found.voiceStyle, speaker, effectiveProvider)
+    if (match.kind === 'alias') {
+      logTaskProgress('TTSConcat', 'speaker-alias-matched', {
+        speaker, characterId: found.id, characterName: found.name, voice: found.voiceStyle,
+      })
+    }
     return { voiceId: found.voiceStyle }
   }
   // 角色没配 voiceStyle: 兜底用【当前生效平台】的第一条音色 (旧代码写死 minimax ⇒ 跨平台 400)
@@ -583,13 +614,13 @@ function getVoiceForSpeaker(
   if (!fallback) {
     throw new Error(describeTTSVoiceProblem({
       kind: 'no-fallback-voice', speaker, effectiveProvider,
-      detail: found ? `角色「${speaker}」没有配音色` : `角色表里没有名为「${speaker}」的角色行`,
+      detail: found ? noVoiceDetail : `角色表里没有名为「${speaker}」的角色行`,
     }))
   }
   const reason = describeTTSVoiceProblem({
     kind: found ? 'voice-not-configured' : 'speaker-not-found',
     speaker, effectiveProvider, fallbackVoiceId: fallback,
-    detail: found ? `角色「${speaker}」没有配音色` : undefined,
+    detail: found ? noVoiceDetail : undefined,
   })
   logTaskWarn('TTSConcat', 'character-voice-fallback', {
     speaker, voiceId: fallback, provider: effectiveProvider,

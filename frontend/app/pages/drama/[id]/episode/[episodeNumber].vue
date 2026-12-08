@@ -465,6 +465,8 @@
                       <div class="voice-name-row">
                         <div class="extract-name">{{ c.name }}</div>
                         <span class="tag" :class="(c.voice_style || c.voiceStyle) ? 'tag-success' : ''">{{ (c.voice_style || c.voiceStyle) ? '已分配' : '待分配' }}</span>
+                        <!-- ★ msg-20261208-031: 角色档案入口 (别名在角色编辑页填) —— 指向既有页面, 不新增路由 -->
+                        <NuxtLink class="char-profile-link" :to="`/characters/${c.id}`">档案 / 别名</NuxtLink>
                       </div>
                       <div class="extract-meta">{{ c.role || '角色' }}</div>
                     </div>
@@ -5361,6 +5363,8 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .extract-info { min-width: 0; }
 .extract-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .extract-name { font-size: 13px; font-weight: 600; }
+/* ★ msg-20261208-031: 角色档案 (别名) 入口 */
+.char-profile-link { font-size: 11px; color: var(--text-secondary, #666); text-decoration: underline; white-space: nowrap; }
 .extract-meta { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .extract-meta.wrap { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
