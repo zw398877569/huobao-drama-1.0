@@ -434,3 +434,54 @@ export function applyVisibilityAndOffScreenToPermanent<T extends { character_tra
   traits = filterTraitsByVisibility(traits, opts.visibleCategories || null)
   return { ...permanent, character_traits: traits }
 }
+
+// ─── ⑦ prompt 侧: 让模型看得懂「谁在这一镜是画外音」 (AC13) ──────────────────
+
+/**
+ * 剧本【原始行】→ 喂给模型的说话人标签。
+ * ★ 只保留【画外标记】(（画外）/（画外音）/（off-screen）), 其它括号备注照旧剥掉
+ *   (状态备注如「（合上书卷,抬眼）」是剧本行文, 不是出镜信息)。
+ * ★ 作用: step1/step2 的模型能直接读到「这一句是画外音」⇒ 判「本镜画面里有谁」(AC13)。
+ */
+export function promptSpeakerLabel(rawLine: string | null | undefined, fallbackName: string): string {
+  const raw = String(rawLine || '').trim()
+  const m = raw.match(/^([^：:]{1,40}?)\s*[：:]\s*(.*)$/)
+  if (!m) return fallbackName
+  const parsed = parseSpeakerLabel(m[1])
+  let marker: string | null = parsed.marker
+  if (!marker) {
+    // 形态二: 「王生：（画外）她的鞋…」—— 标记写在正文开头
+    const lead = m[2].match(/^[（(]([^）)]*)[)）]/)
+    if (lead && VOICE_ONLY_ROLE_PATTERN.test(lead[1] || '')) marker = lead[1].trim()
+  }
+  if (!marker) return fallbackName
+  const name = parsed.name && !/[（(]/.test(parsed.name) ? parsed.name : fallbackName
+  if (!name || name === marker) return name || fallbackName
+  return `${name}（${marker}）`
+}
+
+/**
+ * 剥掉说话人标签里的【画外标记】括号 (只剥命中画外标记的那一个括号, 其它括号备注原样保留)。
+ */
+export function stripOffScreenMarkerFromSpeakerLabel(label: string | null | undefined): string {
+  return String(label || '').replace(/[（(]([^）)]*)[)）]/g, (full, inner) => (
+    VOICE_ONLY_ROLE_PATTERN.test(String(inner || '')) ? '' : full
+  ))
+}
+
+/**
+ * 剥掉台词里【每一行说话人】的画外标记 (落库口径, AC5 的「另存一个可读字段」分支)。
+ * ★ 台词正文与说话人名逐字不变 ⇒ 时长字数 / 逐字校验 / 配音角色名与改动前逐字一致;
+ *   「（画外）」这条信息改由 storyboards.off_screen_speakers 这一列承载。
+ */
+export function stripOffScreenMarkersFromDialogue(dialogue: string | null | undefined): string {
+  return String(dialogue || '')
+    .split('\n')
+    .map(line => {
+      const m = line.match(/^(\s*)([^：:]{1,40}?)(\s*[：:].*)$/)
+      if (!m) return line
+      const speaker = stripOffScreenMarkerFromSpeakerLabel(m[2])
+      return `${m[1]}${speaker}${m[3]}`
+    })
+    .join('\n')
+}

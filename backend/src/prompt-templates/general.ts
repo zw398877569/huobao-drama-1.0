@@ -34,6 +34,9 @@ export const GENERAL_STEP1_SYSTEM_PROMPT = `你是资深影视分镜师 + 短剧
 约束:
   - scene_id 必须从 ctx.scenes 中选
   - character_ids 必须从 ctx.characters 中选
+  - ★ msg-20261208-033 (AC13) 【画外音规则 · shot_plan】: 台词行带「（画外）/（画外音）/（off-screen）」标记的角色
+    是【画外音】—— 他这一镜【不在画面里】(声音从画面外传来) ⇒ 不许出现在本镜的 character_ids 里;
+    ★ 他还要说话 (台词照常分配到本镜), 只是不出镜、不出 character_ids。
   - duration 2-15s
   - intent_function 必须是 enum: 铺垫 / 揭露 / 反转 / 高潮 / 余韵 / 悬念 / 情感爆发
   - shot_number 1..N 连续递增
@@ -190,6 +193,12 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
     ★ 与轴5.5 本镜窗口的区别: 轴5.5 管的是【不要写本镜窗口之外的状态】(防 plot_state 泄露),
       本条管的是【动作的归属】—— 一个动作不能被拆到两个镜头。
   ★ character_ids 必填: 画面里出现任何角色 (包括背景人影、远处轮廓), character_ids 必须用数字 ID 列出;
+  ★ msg-20261208-033 (AC13) 【画外音规则 · shot_details】: 台词行带「（画外）/（画外音）/（off-screen）」标记的角色
+    是【画外音】—— 他这一镜【不在画面里】⇒ 不许写进本镜 character_ids, 也不许写进 image_prompt_permanent.character_traits
+    (台词照常写进 dialogue, 他还是要说话)。★ 画外音只有声音, 画面里没有他。
+  ★ msg-20261208-033 (AC13) 【拍得到什么】: character_traits 只写【本镜拍得到什么】的那部分 ——
+    拍鞋/拍手的特写 ⇒ 只写 outfit (鞋/服装), 不写 face / hair / body;
+    拍脸 ⇒ 才写 face。★ 判不准就只写本镜明确拍到的维度, 不要把角色整张外貌全塞进来。
     仅"纯环境空镜"(画面无任何角色/肢体/身影, 仅建筑/风景) 才能用空数组, 不允许用空数组偷懒
   ★ 情绪景别 (轴2): 情绪越强 → 景别越近 + 运镜越慢 (ECU > CU > MS > MLS > WS)
   ★ 节奏控制 (轴3): 动静结合, 关键处制造停顿 —— 不要"全程加速", 用停顿/慢推替代连切

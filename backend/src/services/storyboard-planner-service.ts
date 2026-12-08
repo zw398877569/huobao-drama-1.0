@@ -74,6 +74,8 @@ import {
   resolveVisibleCategories,
   applyVisibilityAndOffScreenToPermanent,
   serializeOffScreenSpeakers,
+  promptSpeakerLabel,
+  stripOffScreenMarkersFromDialogue,
 } from '../utils/shot-visibility.js'
 // ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
 import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
@@ -621,7 +623,9 @@ export async function runStep2(opts: {
   //   LLM 手里只有 step1_plan 的 action 残片, 台词只能【凭残片自己编】→ 台词对不上剧本 (长期现象, 不是某次改动引入的)。
   //   现在把剧本原文 + 剧本台词行一起送进来 → 台词的唯一来源 = 剧本原文 (逐字复制)。
   //   ★ script_dialogue 不截断 (逐句比对按整集剧本算覆盖率, 截断了模型永远凑不齐 → 整轮必然失败)。
-  const scriptDialogueLines = realScriptLines.map((l) => `${l.speaker}：${l.text}`)
+  // ★ msg-20261208-033 (AC13): 说话人标签【保留画外标记】⇒ 模型能判「本镜画面里有谁」
+  //   (之前标记在 splitSpeakerLine 里被剥掉 ⇒ 模型只看到「王生：…」⇒ 以为他在画面里)
+  const scriptDialogueLines = realScriptLines.map((l) => `${promptSpeakerLabel(l.raw, l.speaker)}：${l.text}`)
 
   const userPromptObj = {
     step1_plan: plan,
@@ -779,7 +783,9 @@ export async function runStep2(opts: {
       ...(result as any),
       shot_details: (result.shot_details as any[]).map((d: any) => {
         if (!d || typeof d !== 'object' || typeof d.dialogue !== 'string') return d
-        const dialogue = normalizeShotDialogueSpeakers(d.dialogue)
+                // ★ msg-20261208-033 (AC13): 模型可能把「（画外）」抄进 dialogue ⇒ 落库前剥掉,
+        //   台词正文与说话人名逐字不变 (画外信息由 storyboards.off_screen_speakers 承载, AC5)
+        const dialogue = stripOffScreenMarkersFromDialogue(normalizeShotDialogueSpeakers(d.dialogue))
         return dialogue === d.dialogue ? d : { ...d, dialogue }
       }),
     } as any

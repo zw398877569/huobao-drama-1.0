@@ -809,3 +809,13 @@ PM 原稿没意识到这一层。
 
 既有镜**不批量回填**（permanent / 角色关联 / 台词都不动）—— 存量行为逐字不变；
 台词原文一个字不改；画外音角色照样要配音；本单零生成请求、零生产库写入。
+
+### 拆解源头规则 · 画外音与「本镜拍得到什么」(msg-20261208-033 AC13)
+
+- **画外音不出镜**：台词行带「（画外）/（画外音）/（off-screen）」标记的角色，**这一镜不在画面里**
+  ⇒ 不进 `character_ids`、不进 `image_prompt_permanent.character_traits`；台词照常分配（他还要配音）。
+- **只写拍得到什么**：`character_traits` 只写本镜拍得到的维度（拍鞋 ⇒ 只写 `outfit`；拍脸 ⇒ 才写 `face`）。
+- 判定依据：剧本原文的画外标记 ⇒ `ctx.script_dialogue` 的说话人标签**保留**该标记
+  （`promptSpeakerLabel()`，在 `backend/src/utils/shot-visibility.ts`）⇒ step1/step2 的 prompt 据此判「本镜画面里有谁」。
+- 落库口径：`storyboards.dialogue` 的说话人名**逐字不含**画外标记（`stripOffScreenMarkersFromDialogue()`），
+  ⇒ 时长字数 / 逐字校验 / 配音角色名与改动前逐字一致；画外信息由 `storyboards.off_screen_speakers` 列承载（AC5 的「另存一个可读字段」分支）。

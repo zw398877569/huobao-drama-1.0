@@ -38,6 +38,9 @@ import {
   applyVisibilityAndOffScreenToPermanent,
   parseOffScreenSpeakers,
   serializeOffScreenSpeakers,
+  promptSpeakerLabel,
+  stripOffScreenMarkerFromSpeakerLabel,
+  stripOffScreenMarkersFromDialogue,
   CLOSEUP_SHOT_TYPES,
   PERMANENT_TRAIT_CATEGORIES,
 } from '../../backend/src/utils/shot-visibility.ts'
@@ -83,6 +86,8 @@ const H3_SRC = readSrc('backend/src/services/h3-voice-guard.ts')
 const VIDEO_SRC = readSrc('backend/src/services/video-generation.ts')
 const IMG_SRC = readSrc('frontend/app/composables/useImageGeneration.ts')
 const FE_SV_SRC = readSrc('frontend/app/utils/shot-visibility.ts')
+const GENERAL_SRC = readSrc('backend/src/prompt-templates/general.ts')
+const H3_TPL_SRC = readSrc('backend/src/prompt-templates/minimax-h3.ts')
 const MIGRATION = 'backend/migrations/manual-2026-12-08-storyboard-off-screen-speakers.sql'
 const MIGRATION_SRC = existsSync(resolve(ROOT, MIGRATION)) ? readSrc(MIGRATION) : ''
 
@@ -364,23 +369,24 @@ check('新模块只被拆解层 / 生图侧 / 视频侧引用 (没有别的消�
 // ══════════════════════════════════════════════════════════════════════
 group('AC9 / AC10 基线对比 + 知识库 + 端点数')
 
-function implCommit(): string | null {
-  const c = gitOut(`git log -1 --format=%H -- backend/src/utils/shot-visibility.ts`)
-  return c || null
-}
+/**
+ * ★ 固定基线对比: 按【本单的全部 commit】(commit message 含单号) 汇总改动文件。
+ * ★ 不用【只看未提交改动】的两种写法 (对 HEAD 取 diff / 取工作树状态) —— 026 单踩过: 代码 commit 之后这两种写法返回空数组 ⇒ 断言必挂。
+ */
 function changedFiles(): { base: string; files: string[] } {
-  const c = implCommit()
-  if (c) {
-    const base = gitOut(`git rev-parse ${c}^`)
-    const files = gitOut(`git diff --name-only ${base}..${c}`).split('\n').filter(Boolean)
-    return { base, files }
+  const commits = gitOut('git log --format=%H --grep=msg-20261208-033').split('\n').filter(Boolean)
+  const ordered = commits.slice().reverse()   // 旧的在前
+  const files = new Set<string>()
+  let base = ''
+  for (const c of ordered) {
+    const p = gitOut(`git rev-parse ${c}^`)
+    if (!p) continue
+    if (!base) base = p
+    for (const f of gitOut(`git diff --name-only ${p}..${c}`).split('\n').filter(Boolean)) files.add(f)
   }
-  // 实现 commit 还没落地 (开发中) => 以 HEAD 为基线比工作树 (含未跟踪的新文件)
-  const base = gitOut('git rev-parse HEAD')
-  const tracked = gitOut(`git diff --name-only ${base}`).split('\n').filter(Boolean)
-  const untracked = gitOut('git ls-files --others --exclude-standard').split('\n').filter(Boolean)
-  return { base, files: [...tracked, ...untracked].sort() }
+  return { base, files: [...files].sort() }
 }
+
 function endpointCount(ref?: string): number {
   const cmd = ref
     ? `git grep -c -E "app\\.(get|post|put|patch|delete)\\(" ${ref} -- backend/src/routes/`
@@ -403,6 +409,8 @@ const EXPECTED = [
   'backend/src/services/h3-voice-guard.ts',
   'backend/src/services/storyboard-planner-service.ts',
   'backend/src/services/video-generation.ts',
+  'backend/src/prompt-templates/general.ts',
+  'backend/src/prompt-templates/minimax-h3.ts',
   'backend/src/utils/shot-visibility.ts',
   'backend/src/utils/storyboard-rules.ts',
   'backend/src/utils/zh-video-prompt.ts',
@@ -416,9 +424,10 @@ const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
 check('改动文件都在预期清单内 (不牵动别的模块)', unexpected.length === 0, unexpected)
 check('预期文件都改到了', missing.length === 0, missing)
-check('do_not_touch: 没碰 015/016 的过渡镜保护实现',
-  !files.some(f => f.includes('transition-permanent-traits') || f.includes('prompt-templates/general')
-    || f.includes('prompt-templates/minimax-h3')))
+check('do_not_touch: 没碰 015/016 的过渡镜保护实现 (实现文件未改 + prompt 原文逐字保留)',
+  !files.some(f => f.includes('transition-permanent-traits'))
+  && GENERAL_SRC.includes('★ 本镜画面里【没有人】(两种 kind 都是)')
+  && GENERAL_SRC.includes('★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜'))
 check('do_not_touch: 没碰 029 的角色美学豁免 / 028 的年龄锚点',
   !files.some(f => f.includes('character-aesthetic-gate') || f.includes('age-anchor')))
 check('do_not_touch: 没碰 030/031/032 (音色平台 / 角色别名 / 角色美学下拉)',
@@ -446,6 +455,47 @@ if (existsSync(KB)) {
 } else {
   note('AC10 知识库文档不存在 (huobao-drama-shot-visibility.md)')
 }
+
+// ══════════════════════════════════════════════════════════════════════
+group('AC13 拆解源头: prompt 规则 + 画外标记可读 + 落库逐字不变')
+
+check('AC13 promptSpeakerLabel: 说话人侧的「（画外）」被保留 (模型能读到)',
+  promptSpeakerLabel('**王生（画外）**：她的鞋，怎么不沾灰？', '王生') === '王生（画外）')
+check('AC13 promptSpeakerLabel: 正文开头的「（画外）」形态也认',
+  promptSpeakerLabel('王生：（画外）她的鞋，怎么不沾灰？', '王生') === '王生（画外）')
+check('AC13 promptSpeakerLabel: 普通台词行逐字返回说话人名',
+  promptSpeakerLabel('王生：她的鞋，怎么不沾灰？', '王生') === '王生')
+check('AC13 promptSpeakerLabel: 角色名本身就是旁白时不加括号',
+  promptSpeakerLabel('旁白：夜色渐深。', '旁白') === '旁白')
+check('AC13 promptSpeakerLabel: 状态备注不算画外 (只保留画外标记)',
+  promptSpeakerLabel('王生（合上书卷）：继续。', '王生') === '王生')
+check('AC13 stripOffScreenMarkersFromDialogue: 剥掉说话人侧画外标记, 台词正文一字不动',
+  stripOffScreenMarkersFromDialogue('王生（画外）：她的鞋，怎么不沾灰？') === '王生：她的鞋，怎么不沾灰？')
+check('AC13 stripOffScreenMarkersFromDialogue: 普通台词逐字不变',
+  stripOffScreenMarkersFromDialogue('王生：她的鞋，怎么不沾灰？') === '王生：她的鞋，怎么不沾灰？')
+check('AC13 stripOffScreenMarkersFromDialogue: 多行逐行处理, 只动画外那行',
+  stripOffScreenMarkersFromDialogue('王生（画外）：甲。\n画皮女：乙。') === '王生：甲。\n画皮女：乙。')
+
+check('AC13 general step1 (shot_plan) prompt 写了画外音规则',
+  GENERAL_SRC.includes('【画外音规则 · shot_plan】'))
+check('AC13 general step2 (shot_details) prompt 写了画外音规则',
+  GENERAL_SRC.includes('【画外音规则 · shot_details】'))
+check('AC13 general step2 prompt 写了「只写拍得到什么」规则',
+  GENERAL_SRC.includes('【拍得到什么】'))
+check('AC13 画外音规则挂在正确的 section (step1 规则 < step2 规则)',
+  GENERAL_SRC.indexOf('【画外音规则 · shot_plan】') > GENERAL_SRC.indexOf('GENERAL_STEP1_SYSTEM_PROMPT')
+  && GENERAL_SRC.indexOf('【画外音规则 · shot_plan】') < GENERAL_SRC.indexOf('GENERAL_STEP2_SYSTEM_PROMPT')
+  && GENERAL_SRC.indexOf('【画外音规则 · shot_details】') > GENERAL_SRC.indexOf('GENERAL_STEP2_SYSTEM_PROMPT'))
+check('AC13 H3 step2 prompt 写了画外音规则 (默认模板 = minimax-h3)',
+  H3_TPL_SRC.includes('【画外音规则 · H3 shot_details】'))
+check('AC13 H3 的 step1 复用 general step1 (⇒ shot_plan 规则自动覆盖 H3)',
+  H3_TPL_SRC.includes('GENERAL_STEP1_SYSTEM_PROMPT') || H3_TPL_SRC.includes('generalTemplate.step1'))
+check('AC13 step2 的 script_dialogue 用 promptSpeakerLabel (画外标记进 prompt)',
+  /promptSpeakerLabel\(l\.raw/.test(PLANNER_SRC))
+check('AC13 落库前剥掉画外标记 (dialogue 与改动前逐字一致)',
+  /stripOffScreenMarkersFromDialogue\(normalizeShotDialogueSpeakers/.test(PLANNER_SRC))
+check('AC13 画外标记不写进库里的 dialogue (AC5 走 off_screen_speakers 列)',
+  /offScreenSpeakers:\s*serializeOffScreenSpeakers/.test(PLANNER_SRC))
 
 // @self-check-ignore-start
 const selfSrc = stripSelfCheckRegion(readSrc('scripts/assert/assert-shot-on-screen-033.ts'))
