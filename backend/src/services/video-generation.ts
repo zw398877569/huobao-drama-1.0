@@ -1,6 +1,8 @@
 import { db, schema } from '../db/index.js'
 // ★ 单 002: 剧集级画幅 (dramas.metadata)
 import { getDramaAspectRatio } from '../utils/drama-aspect.js'
+// ★ msg-20261208-033: 本镜画外音角色解析 (与生图侧同一口径)
+import { parseOffScreenSpeakers } from '../utils/shot-visibility.js'
 // ★ Sprint 48 T6 (PM msg-20261116-194): 视频链路接【生图链路同一份】错误分类器
 import { classifyProviderError, markRetryable } from './provider-error-classify.js'
 import { eq, and, asc, inArray } from 'drizzle-orm'
@@ -1124,6 +1126,8 @@ async function resolveStoryboardCharacterReferenceImages(
     const [sb] = db.select({
       isTransition: schema.storyboards.isTransition,
       transitionKind: schema.storyboards.transitionKind,
+      // ★ msg-20261208-033 (AC12): 本镜画外音角色 —— 视频侧与生图侧同一张关联表、同一套口径。
+      offScreenSpeakers: schema.storyboards.offScreenSpeakers,
     }).from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
     if (sb?.isTransition && sb?.transitionKind === 'character_entry') {
       logTaskProgress('VideoTask', 'char-refs-skipped', {
@@ -1158,8 +1162,15 @@ async function resolveStoryboardCharacterReferenceImages(
     }).from(schema.characters).where(inArray(schema.characters.id, ids)).all()
     const out: { url: string; name: string; subjectIndex: number }[] = []
     const skipped: Array<{ name: string; reason: string }> = []
+    // ★ msg-20261208-033 (AC4/AC12): 画外音角色【不出现在本镜画面】⇒ 不喂他的形象图。
+    //   (只影响出镜判定 —— 台词与配音不受影响, 他照样要说话。)
+    const offScreenNames = parseOffScreenSpeakers(sb?.offScreenSpeakers ?? null)
     for (const r of rows.sort((a, b) => a.id - b.id)) {
       const name = String(r.name || '').trim()
+      if (name && offScreenNames.includes(name)) {
+        skipped.push({ name, reason: 'off-screen-speaker' })
+        continue
+      }
       const subjectIndex = subjectIndexOf.get(r.id)
       if (!subjectIndex) { skipped.push({ name, reason: 'not-in-episode-characters' }); continue }
       const raw = String(r.imageUrl || '').trim()

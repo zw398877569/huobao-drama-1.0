@@ -66,6 +66,15 @@ import {
 import { resolveSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
+// ★ msg-20261208-033: 「本镜画面里有谁」判据 (纯函数, 零 import)
+import {
+  buildOffScreenSpeakerIndex,
+  resolveOffScreenSpeakers,
+  filterOffScreenCharacterIds,
+  resolveVisibleCategories,
+  applyVisibilityAndOffScreenToPermanent,
+  serializeOffScreenSpeakers,
+} from '../utils/shot-visibility.js'
 // ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
 import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
 import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
@@ -1455,22 +1464,17 @@ export async function runStep3(opts: {
     }
   }
 
+  // ★ msg-20261208-033: 画外音索引 —— 从【剧本原文】扫出所有带「（画外）」标记的台词行。
+  //   为什么必须扫剧本: 剧本写的是「王生（画外）：…」, 但这个标记在下游会被剥掉
+  //   (说话人归一 / 括号噪声清理) ⇒ 只看 dialogue 永远读不出"这一镜他是画外音"。
+  //   ★ 只读剧本原文, 一个字都不改 (台词与配音不受影响)。
+  const offScreenIndex = buildOffScreenSpeakerIndex(ctx.script)
+
   // 准备 INSERT values (含 V3 salvage 清洗 + imagePrompt 拼接), 放进 DB 事务里
   const insertPayloads = validatedDetails.map((det, idx) => {
     const cleaned = salvageImagePromptPermanent(det.image_prompt_permanent, {
       episodeId, shotNumber: det.shot_number,
     })
-
-    // ★ msg-20261205-016 项1: 落库用的 permanent —— 过渡镜剔掉【人物外貌项】(场景/光线/色调一项不动)。
-    //   背景: assemble 层早就把过渡镜的外貌剔掉了再拼 image_prompt (Sprint 33 T5),
-    //   但落库的 permanent 列一直是原样写入 → 将来任何直接读 permanent 拼 prompt 的新路径
-    //   (或让 LLM 重跑 step2 覆盖 permanent) 都会让过渡镜长出人脸 → 破坏「0 镜第二张脸」。
-    //   ★ 只对过渡镜生效 (is_transition=true) → 普通镜的 permanent 逐字不变 (AC2)。
-    //   ★ 不动 assemble 的输入 (cleaned) → image_prompt 一个字节都不变 (本来就是空镜剔除路径)。
-    const permanentForDb = stripTransitionPersonAppearanceTraits(cleaned.imagePromptPermanent, {
-      isTransition: (det as any).__specIsTransition === true,
-      characterAppearances: ctx.characters.map(c => c.appearancePermanent).filter(Boolean),
-    }).permanent
 
     // ── Sprint 17 Task A/B/C: 把 V4 三步重构丢掉的影视规则补回 video_prompt ──
     //   A 角色外貌: ctx.characters[].appearancePermanent (跟角色立绘同源) + personality (老路径"气质"维)
@@ -1487,15 +1491,67 @@ export async function runStep3(opts: {
     //     → 过渡镜不走"反查补齐"(LLM 在 action 里写个角色名就会被补回 character_ids,
     //       画面里就凭空多出一个人)。过渡镜的 character_ids 一律空。
     const isSpecTransition = (det as any).__specIsTransition === true
-    const charIdResult = isSpecTransition
+    const transitionKind = (det as any).__specTransitionKind ?? null
+    const characterNameList = ctx.characters.map((c) => ({ id: c.id, name: c.name }))
+    const allCharacterNames = ctx.characters.map((c) => c.name)
+    //   ★ msg-20261208-033 (AC1): 只有 character_entry 类过渡镜才是【画面里没有人】——
+    //     space 类过渡镜实测画面里【有人】(#3 画皮女在画面边缘 / #12 王生蹲在亮窗下)
+    //     ⇒ space 类按【画面描述 + 动作】判在场 (【不含台词】: 台词里提到 ≠ 出镜)。
+    //     character_entry 类保持现状 (015/016 单的保护, AC2 一个字节都不破)。
+    const charIdResult = (isSpecTransition && transitionKind === 'character_entry')
       ? { effectiveIds: [] as number[], recovered: [] as number[], needsReview: false, mentionedAnyName: false }
       : resolveEffectiveCharacterIds({
         declaredIds: det.character_ids,
         traitCount,
-        mentionText: `${det.description || ''} ${det.action || ''} ${det.dialogue || ''}`,
-        characters: ctx.characters.map((c) => ({ id: c.id, name: c.name })),
+        mentionText: isSpecTransition
+          ? `${det.description || ''} ${det.action || ''}`
+          : `${det.description || ''} ${det.action || ''} ${det.dialogue || ''}`,
+        characters: characterNameList,
+        allowRecoverWithoutTraits: isSpecTransition,
       })
-    const characterIds = charIdResult.effectiveIds
+    //   ★ msg-20261208-033 (AC4): 画外音角色【不出现在本镜画面】——
+    //     不进 permanent 外貌块 / 不进 storyboard_characters ⇒ 不出现在参考图与生图 prompt 里。
+    //     ★ 只影响出镜判定 —— 台词与配音不受影响 (他还要说话)。
+    const offScreenNames = resolveOffScreenSpeakers({
+      dialogue: det.dialogue,
+      offScreenIndex,
+      characterNames: allCharacterNames,
+    })
+    //   ★ msg-20261208-033 (AC6): 本镜【拍得到什么】(局部特写 ⇒ 拍不到的脸/发/身材不填)
+    const visibleCategories = resolveVisibleCategories({
+      shotType: det.shot_type,
+      description: det.description,
+      action: det.action,
+    })
+    const { ids: onScreenIds } = filterOffScreenCharacterIds({
+      ids: charIdResult.effectiveIds,
+      characters: characterNameList,
+      offScreenNames,
+    })
+    const characterIds = onScreenIds
+
+    // ── ★ msg-20261208-033: permanent 外貌项按【本镜出镜角色】与【本镜拍得到什么】裁 (AC4/AC6) ──
+    //   ① 画外音角色那部分剔掉 (同一条 value 里只剔他那一段, 不整条清空);
+    //   ② 局部特写镜里拍不到的脸/发/身材剔掉 (拍鞋 ⇒ 只留 outfit; 拍脸 ⇒ 只留 face)。
+    //   ★ 判不出就【不裁】(visibleCategories=null ⇒ 原样返回) —— 零回归。
+    const trimmedPermanent = applyVisibilityAndOffScreenToPermanent(cleaned.imagePromptPermanent, {
+      visibleCategories,
+      offScreenNames,
+      allCharacterNames,
+    })
+    // ★ msg-20261205-016 项1: 落库用的 permanent —— 过渡镜剔掉【人物外貌项】(场景/光线/色调一项不动)。
+    //   ★ msg-20261208-033 修正: character_entry (人物尚未入画) 一律剔 (015/016 单的保护, AC2);
+    //     space 类过渡镜【画面里有人】时保留 (AC1) —— 没人时才剔 (与改动前一致);
+    //     普通镜的 permanent 逐字不变 (只是多做了"按拍得到什么"的裁剪, 判不出就不裁)。
+    const shouldStripPersonAppearance = isSpecTransition
+      ? (transitionKind === 'space' ? characterIds.length === 0 : true)
+      : false
+    const permanentForDb = shouldStripPersonAppearance
+      ? stripTransitionPersonAppearanceTraits(trimmedPermanent, {
+        isTransition: true,
+        characterAppearances: ctx.characters.map(c => c.appearancePermanent).filter(Boolean),
+      }).permanent
+      : trimmedPermanent
     if (charIdResult.recovered.length > 0) {
       logTaskWarn('StoryboardPlanner', 'character-ids-recovered', {
         episodeId,
@@ -1504,7 +1560,7 @@ export async function runStep3(opts: {
         traitCount,
         hint: '本镜画了角色但 character_ids 为空, 已按正文里的角色名反查补齐 (老路径 character_ids 必填规则)',
       })
-    } else if (charIdResult.needsReview) {
+    } else if (charIdResult.needsReview && !isSpecTransition) {
       // ★ Sprint 33 追加单5 (PM msg-20261104-153): 告警语义升级 + 两种情况必须分开:
       //   ① 【真空镜】(正文里一个角色名都没有) → 常态, 代码层已自动剔除外貌 → 只需留痕
       //   ② 【正文里出现了角色名, 但 character_ids 空且反查补不齐】→ LLM 漏填了 id (不是空镜)
@@ -1596,7 +1652,7 @@ export async function runStep3(opts: {
           personality: c.personality,
           role: c.role,
         })),
-      cleanedPermanent: cleaned,
+      cleanedPermanent: { ...cleaned, imagePromptPermanent: trimmedPermanent },
       // ★ Sprint 33 T5: 过渡镜标记 → assemble 据此决定要不要剔掉 permanent 里的角色外貌
       isTransition: (det as any).__specIsTransition === true,
       transitionKind: (det as any).__specTransitionKind ?? null,
@@ -1665,6 +1721,9 @@ export async function runStep3(opts: {
         imagePromptPermanent: permanentForDb
           ? JSON.stringify(permanentForDb)
           : null,
+        // ★ msg-20261208-033 (AC5): 本镜的画外音角色 (JSON 数组字符串) —— 落库后可读字段。
+        //   既有行保持 NULL (不批量回填, AC7) ⇒ 存量镜行为逐字不变。
+        offScreenSpeakers: serializeOffScreenSpeakers(offScreenNames),
         sceneId: det.scene_id || null,
         // ★ Sprint 47 单 189 (PM msg-20261115-189): planner 明明每镜都给了 intent_function,
         //   之前存库时【直接丢了】 → 情绪推断的最高优先级(剧情目的)永远拿不到数据。

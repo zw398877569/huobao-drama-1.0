@@ -749,3 +749,63 @@ PM 原稿没意识到这一层。
    **不改写库里任何原文字段**。
 
 完整内容（含负面词通道、provider 兼容、查库 SQL）见 `docs/image-prompt-moderation.md`。
+
+---
+
+## 本镜画面里有谁（出镜判定 · msg-20261208-033）
+
+拆解层要回答两个问题：**本镜画面里有谁（出镜）** 与 **本镜拍得到他哪些部位（可见维度）**。
+以前没人回答 ⇒ 生图模型只能自己编人物。三组现象同一个根因：
+
+- **A** `space` 类过渡镜的人物外貌项被误剔（#3 画皮女在画面边缘 / #12 王生蹲在亮窗下）
+  ⇒ 首帧里的人物是模型凭空编的；
+- **B** 画外音（剧本 `王生（画外）：…`）被当成出镜角色 ⇒ 首尾帧两人同框；
+- **C** 局部特写（拍鞋）仍塞整张脸/头发/身材 ⇒ 绿脸被要求画进一只鞋里。
+
+### 四条判据
+
+1. **过渡镜分两类**（`storyboards.transition_kind`）
+   - `character_entry`（人物尚未入画）→ 画面里**没有人**：`character_ids=[]`、剔 permanent 外貌项、不传立绘。
+     ★ 015/016 单的硬约束（「0 镜第二张脸」）**不许破**。
+   - `space`（跨空间空景）→ 画面里**可能有人**：按 `description + action`（**不含台词** —— 台词里提到 ≠ 出镜）
+     反查在场角色；查到 ⇒ 保留 permanent 外貌项 + 建 `storyboard_characters` 关联 + 传立绘参考图；查不到 ⇒ 仍当空镜。
+2. **画外音不出镜，但照样说话**
+   台词带「（画外）/（画外音）/（off-screen）」标记的角色 → 不进 permanent 外貌块、不进 `storyboard_characters`
+   ⇒ 不出现在参考图与生图 prompt 里；**台词与配音完全不受影响**。
+   ★ 同一条 permanent value 里写了多个角色时（如「画皮女翠色鬼面、满口锯齿；王生清瘦长脸、浓眉」），
+   **只剔画外音那一段**，不要整条清空。
+3. **「（画外）」标记不能被无条件剥掉**
+   标记在下游（说话人归一 / 括号噪声清理）会被剥掉 ⇒ 单独存一列 `storyboards.off_screen_speakers`
+   （JSON 数组字符串；`ensureColumn` 幂等加列；存量行 NULL ⇒ 零回归）。
+   判据来源 = **剧本原文**（标记还在那儿），不是拆解产物（标记已经没了）。
+   画外判定正则与 `h3-voice-guard` **共用同一份**（`VOICE_ONLY_ROLE_PATTERN`）—— 不写两套互相打架的判定。
+4. **外貌维度按「本镜拍得到什么」填**（permanent 5 维 enum 不变）
+   特写类景别 + 部位线索 ⇒ 只保留拍得到的维度（拍鞋 ⇒ `outfit`；拍脸 ⇒ `face`）；
+   判不出 / 非特写 / 人物整体入画 ⇒ **不裁**（宁可少裁，不可误伤）。
+   ★ 角色**档案外貌文本**（`characters.appearance_permanent`）在生图侧注入 prompt 时也要按同一套裁
+   （前端 `frontend/app/utils/shot-visibility.ts`，与后端同语义实现）。
+
+### 两端必须一起改
+
+生图侧（前端 `useImageGeneration`）与视频侧（后端 `resolveStoryboardCharacterReferenceImages`）
+消费**同一张关联表** `storyboard_characters` ⇒ 只改一边会留下矛盾
+（视频提示词里同时出现「Image 4 是 <Subject 2> 的外貌参考」与「<Subject 2> 只是声音、本镜没有实体」）。
+
+### 代码位置
+
+| 位置 | 作用 |
+|---|---|
+| `backend/src/utils/shot-visibility.ts` | 判据本体（纯函数，零 import，可离线断言） |
+| `backend/src/services/storyboard-planner-service.ts` | 拆解层接线（runStep3 的 insertPayloads 段） |
+| `backend/src/services/video-generation.ts` | 视频侧按 `off_screen_speakers` 过滤角色参考图 |
+| `frontend/app/utils/shot-visibility.ts` | 前端同语义实现（★ 两边改动要同步） |
+| `frontend/app/composables/useImageGeneration.ts` | 生图侧：过滤出镜角色 + 裁档案外貌文本 |
+| `backend/migrations/manual-2026-12-08-storyboard-off-screen-speakers.sql` | 手动加列（可重复执行） |
+
+断言：`cd backend && npx tsx ../scripts/assert/assert-shot-on-screen-033.ts`
+（★ 基线对比用固定 commit，不用 `git diff HEAD` / `git status --porcelain`）。
+
+### 纪律
+
+既有镜**不批量回填**（permanent / 角色关联 / 台词都不动）—— 存量行为逐字不变；
+台词原文一个字不改；画外音角色照样要配音；本单零生成请求、零生产库写入。

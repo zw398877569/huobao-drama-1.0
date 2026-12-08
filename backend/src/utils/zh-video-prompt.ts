@@ -20,21 +20,39 @@ import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { maskDialogueBlocks } from './dialogue-mask.js'
 import { translateVideoPromptToEnglish, type VideoTranslateContract } from '../services/ai.js'
+// ★ msg-20261208-033: 本镜画外音角色解析 (与拆解层同一口径)
+import { parseOffScreenSpeakers } from './shot-visibility.js'
 
 /** 行内「短前缀：正文」 */
 const DIALOGUE_LINE_RE = /^(\s*)([^：:\n]{1,12}?)\s*[：:]\s*(\S.*)$/
 
-/** 该分镜的角色名 (用来判断哪一行是「角色名：台词」) */
+/**
+ * 该分镜的角色名 (用来判断哪一行是「角色名：台词」)
+ *
+ * ★ msg-20261208-033 (AC4): 画外音角色【不进 storyboard_characters】(他不出现在画面里),
+ *   但他这一镜【要说话】⇒ 中文视频提示词里「王生：…」这一行仍必须被认成台词行。
+ *   ⇒ 本列表 = 关联角色 ∪ 本镜画外音角色 (名字取自 storyboards.off_screen_speakers)。
+ */
 export function getStoryboardSpeakerNames(storyboardId: number): string[] {
   try {
     const links = db.select({ characterId: schema.storyboardCharacters.characterId })
       .from(schema.storyboardCharacters)
       .where(eq(schema.storyboardCharacters.storyboardId, storyboardId)).all()
     const ids = links.map(l => l.characterId).filter(Boolean) as number[]
-    if (!ids.length) return []
-    const chars = db.select({ id: schema.characters.id, name: schema.characters.name })
-      .from(schema.characters).where(inArray(schema.characters.id, ids)).all()
-    return chars.map(c => String(c.name || '').trim()).filter(Boolean)
+    const names = new Set<string>()
+    if (ids.length) {
+      const chars = db.select({ id: schema.characters.id, name: schema.characters.name })
+        .from(schema.characters).where(inArray(schema.characters.id, ids)).all()
+      for (const c of chars) {
+        const n = String(c.name || '').trim()
+        if (n) names.add(n)
+      }
+    }
+    // ★ 本镜画外音角色 (不在关联表里, 但要说话)
+    const [sb] = db.select({ offScreenSpeakers: schema.storyboards.offScreenSpeakers })
+      .from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+    for (const n of parseOffScreenSpeakers(sb?.offScreenSpeakers ?? null)) names.add(n)
+    return [...names]
   } catch {
     return []
   }

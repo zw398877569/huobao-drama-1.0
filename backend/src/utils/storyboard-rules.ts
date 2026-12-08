@@ -324,11 +324,19 @@ export function resolveEffectiveCharacterIds(opts: {
   /** 本镜的 description + action + dialogue —— 用来按角色名反查 */
   mentionText: string
   characters: Array<{ id: number; name: string }>
+  /**
+   * ★ msg-20261208-033: character_traits 为空时【也允许】按正文反查 (默认 false = 行为不变)。
+   *   用途: space 类过渡镜 —— 过渡镜的 permanent 会被剔空, 但画面里【确实有人】
+   *   (实测 #3 画皮女在画面边缘 / #12 王生蹲在亮窗下) ⇒ 判据只能是【画面描述 + 动作】。
+   */
+  allowRecoverWithoutTraits?: boolean
 }): { effectiveIds: number[]; recovered: number[]; needsReview: boolean; mentionedAnyName: boolean } {
   const declared = opts.declaredIds || []
   if (declared.length > 0) return { effectiveIds: declared, recovered: [], needsReview: false, mentionedAnyName: false }
   // 没填 character_ids —— 只有【画了角色】时才反查 (纯环境空镜用空数组是对的, 不能乱补)
-  if (opts.traitCount <= 0) return { effectiveIds: [], recovered: [], needsReview: false, mentionedAnyName: false }
+  if (opts.traitCount <= 0 && opts.allowRecoverWithoutTraits !== true) {
+    return { effectiveIds: [], recovered: [], needsReview: false, mentionedAnyName: false }
+  }
   const nameMatched = opts.characters
     // 角色名太短 (1 个字) 容易误命中 (比如名字叫"王"而正文里有"王朝"), 跳过
     .filter((c) => c.name && c.name.length >= 2 && opts.mentionText.includes(c.name))

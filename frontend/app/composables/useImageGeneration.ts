@@ -21,6 +21,12 @@ import {
 import type { BatchShotMode, BatchShotFrameType } from '~/utils/batch-shot-scope'
 // ★ Sprint 36 (PM msg-20261106-155): 角色档案里的【剧情道具】剥离 (前后端同语义, 改动要同步)
 import { stripPropsFromAppearance } from '~/utils/prop-guard'
+// ★ msg-20261208-033 (AC4/AC11/AC12): 「本镜画面里有谁」判据 (前后端同语义, 改动要同步)
+import {
+  resolveVisibleCategories,
+  trimAppearanceTextByVisibility,
+  parseOffScreenSpeakers,
+} from '~/utils/shot-visibility'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
 import {
@@ -94,7 +100,7 @@ export interface BatchShotFailure {
 }
 
 export function useImageGeneration(deps: Deps) {
-  const { ctx, refresh, getFirstFrame, getLastFrame, getRefs, getStoryboardCharacterNames, getSceneName, watchAsyncResult, sleep, videoConfigLabel, imageConfigIdRef } = deps
+  const { ctx, refresh, getFirstFrame, getLastFrame, getRefs, getSceneName, watchAsyncResult, sleep, videoConfigLabel, imageConfigIdRef } = deps
 
   const pendingCharImageIds = ref<number[]>([])
   const pendingSceneImageIds = ref<number[]>([])
@@ -387,7 +393,16 @@ export function useImageGeneration(deps: Deps) {
       }, 2)
     }
 
-    const charIds = sb?.character_ids || sb?.characterIds || []
+    // ★ msg-20261208-033 (AC4/AC12): 本镜【出镜】角色 = 关联角色 − 本镜画外音角色。
+    //   画外音角色不出现在参考图与生图 prompt 里 (只影响出镜判定, 台词与配音不受影响)。
+    const charIds = visibleShotCharacterIds(sb)
+    // ★ msg-20261208-033 (AC11): 局部特写镜里, 角色【档案外貌文本】按「本镜拍得到什么」裁 ——
+    //   拍鞋的特写里不该出现「翠色鬼面、满口锯齿、乌黑长发、纤细挺直」这一整套脸与身材。
+    const visibleCategories = resolveVisibleCategories({
+      shotType: sb?.shot_type || sb?.shotType || '',
+      description: sb?.description || '',
+      action: sb?.action || '',
+    })
     // ★ Sprint 33 T5: character_entry 类过渡镜【不传角色形象图】——
     //   本镜画面里【没有人】(人物尚未入画); 传了角色立绘, 模型一上来就把人画完整
     //   → 『尚未入画』就实现不了。人物一致性由尾帧(=后一镜首帧, 里面有人)保证。
@@ -405,10 +420,14 @@ export function useImageGeneration(deps: Deps) {
         // V2 治本 (msg-20261010-001): characters.appearance 列被 DROP, 改读 appearance_permanent (snake/camel 双兼容)
         // ★ Sprint 36 (PM msg-20261106-155): 档案里混进的【剧情道具】不能进镜头 prompt ——
         //   角色形象图已经干净了, 但这里不剥的话 prompt 仍在要求模型「给主角挂个保温箱」→ 画面照样多一个箱子。
-        characterAppearance: stripPropsFromAppearance(
-          ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
-          ctx.keyProps?.value || [],
-        ).text,
+        // ★ msg-20261208-033 (AC11): 再按「本镜拍得到什么」裁维度 (拍鞋 ⇒ 只留 outfit; 拍脸 ⇒ 只留 face)。
+        characterAppearance: trimAppearanceTextByVisibility(
+          stripPropsFromAppearance(
+            ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
+            ctx.keyProps?.value || [],
+          ).text,
+          visibleCategories,
+        ),
       }, 1)
     }
 
@@ -460,6 +479,22 @@ export function useImageGeneration(deps: Deps) {
     return ordered.map((c, i) => ({ ...c.asset, index: i + 1, imageLabel: `图片${i + 1}` }))
   }
 
+  /**
+   * ★ msg-20261208-033 (AC4/AC12): 本镜【出镜】角色 id。
+   *   关联角色 − 本镜画外音角色 (storyboards.off_screen_speakers)。
+   *   ★ 既有镜的 off_screen_speakers 是 NULL ⇒ 行为与改动前逐字一致 (零回归)。
+   */
+  function visibleShotCharacterIds(sb: any): number[] {
+    const raw: number[] = sb?.character_ids || sb?.characterIds || []
+    const offScreen = parseOffScreenSpeakers(sb?.off_screen_speakers ?? sb?.offScreenSpeakers ?? null)
+    if (!offScreen.length) return raw
+    return raw.filter((id: number) => {
+      const ch = ctx.chars.value.find(item => item.id === id)
+      const name = String(ch?.name || '').trim()
+      return !(name && offScreen.includes(name))
+    })
+  }
+
   // 向后兼容: 保留 getShotReferenceImages,内部走 buildShotReferenceAssets
   function getShotReferenceImages(sb: any) {
     return buildShotReferenceAssets(sb).map(a => a.path)
@@ -473,7 +508,12 @@ export function useImageGeneration(deps: Deps) {
     const movement = sb.movement || ''
     const location = sb.location || getSceneName(sb)
     const time = sb.time || ''
-    const charactersText = getStoryboardCharacterNames(sb).join('、')
+    // ★ msg-20261208-033 (AC4): 角色名也按【本镜出镜】口径 (画外音角色不进 prompt)
+    const visibleIds = visibleShotCharacterIds(sb)
+    const charactersText = ctx.chars.value
+      .filter(c => visibleIds.includes(c.id))
+      .map(c => c.name)
+      .join('、')
     const action = sb.action || ''
     const atmosphere = sb.atmosphere || ''
     const frameHint = frameType === 'first_frame'

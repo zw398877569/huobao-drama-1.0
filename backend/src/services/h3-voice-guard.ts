@@ -12,13 +12,18 @@
  *   803 是音驱动工作流 → decideSourceVoice keep=true (保留模型源音轨不叠 TTS)
  *   → 后处理抹不掉, 直接进成片。
  *
- * 本模块做三件事 (全是纯函数, 零 import, 可离线断言):
+ * 本模块做三件事 (全是纯函数, 只 import 一份纯正则模块, 可离线断言):
  *   ① 把"复述台词内容"的叙述从句从画面描述里摘掉 (英文按句法, 中文按台词原文逐字命中)
  *   ② 保证台词里出现的每个 <Subject N> 在 subject_definitions 里都有定义行 (旁白/无形象图角色也要有)
  *   ③ 有台词那套限制项补齐音频侧禁止项 (音乐/歌唱/本镜台词以外的额外人声与额外发声)
  *
  * ★ do_not_touch: 逐字校验口径 / 时长体系 / 阈值 / 槽位规则 / 源音轨口径 一律不动。
  */
+
+// ★ msg-20261208-033: 画外音判定口径与「本镜画面里有谁」共用同一份 ——
+//   utils/shot-visibility.ts 是【逐镜】判定 (台词里的「（画外）」标记),
+//   这边是【角色级】判定 (role=旁白 / 档案写"无实体") —— 判据同源, 不写两套。
+import { VOICE_ONLY_ROLE_PATTERN, VOICE_ONLY_APPEARANCE_PATTERN } from '../utils/shot-visibility.js'
 
 // ─── ③ 限制项 ────────────────────────────────────────────────────────────────
 
@@ -1043,8 +1048,8 @@ export interface SpokenSubject {
 function isVoiceOnlySubject(subject: SpokenSubject): boolean {
   const role = String(subject.role || '')
   const appearance = String(subject.appearance || '')
-  if (/旁白|narrat|voice|广播|画外|off[- ]?screen/i.test(role)) return true
-  return /无实体|仅录音|只有.{0,4}声音|voice[- ]only|no physical/i.test(appearance)
+  if (VOICE_ONLY_ROLE_PATTERN.test(role)) return true
+  return VOICE_ONLY_APPEARANCE_PATTERN.test(appearance)
 }
 
 /** 台词里出现 <Subject N> 时, subject_definitions 里必须有一行 <Subject N> … */

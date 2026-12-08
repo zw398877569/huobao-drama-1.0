@@ -469,6 +469,9 @@ ensureColumn('episodes', 'prompt_template', "TEXT NOT NULL DEFAULT 'minimax-h3'"
 //   剧本最后一次保存时间 → 前端用它跟【分镜创建时间】比, 判断"剧本改过但分镜还是旧的"。
 ensureColumn('episodes', 'script_updated_at', 'TEXT')
 ensureColumn('storyboards', 'negative_prompt', 'TEXT')
+// ★ msg-20261208-033 (AC5): storyboards 加 off_screen_speakers (本镜的画外音角色, JSON 数组字符串)
+//   —— 走既有 ensureColumn 幂等机制; 存量行保持 NULL (不批量回填, AC7)。
+ensureColumn('storyboards', 'off_screen_speakers', 'TEXT')
 
 // P0 Scene Intention: derived from scene_intention agent
 ensureColumn('storyboards', 'scene_intention', 'TEXT')

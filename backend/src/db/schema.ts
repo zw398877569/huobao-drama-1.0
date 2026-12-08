@@ -200,6 +200,11 @@ export const storyboards = sqliteTable('storyboards', {
   bgmPrompt: text('bgm_prompt'),
   soundEffect: text('sound_effect'),
   dialogue: text('dialogue'),
+  // ★ msg-20261208-033 (AC5): 本镜的【画外音角色】(JSON 数组字符串, 例 ["王生"])。
+  //   剧本里的「王生（画外）：…」标记在下游会被剥掉 ⇒ 单独存一列可读字段,
+  //   让拆解层 / 生图侧 / 视频侧都能读出「这一镜他是画外音」(不出现在画面里, 但要配音)。
+  //   ★ 既有行保持 NULL (不批量回填, AC7) ⇒ 存量镜行为逐字不变。
+  offScreenSpeakers: text('off_screen_speakers'),
   description: text('description'),
   duration: integer('duration').default(0),
   composedImage: text('composed_image'),
