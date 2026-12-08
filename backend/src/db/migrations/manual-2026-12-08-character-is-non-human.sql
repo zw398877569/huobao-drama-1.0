@@ -1,0 +1,21 @@
+-- ★ msg-20261208-029 — characters 加【非人角色标记】列 (is_non_human)
+--
+-- 背景: drama.character_aesthetic = 'east-asian' 时, 角色立绘 / 镜头图首尾帧会注入一段人类美学正向 token
+--       ('East Asian facial features, soft jawline, ...')。对『翠色鬼面, 皮肤如浸水青布, 满口锯齿』这类
+--       非人角色直接冲突 (会把立绘掰成美颜脸)。用户可在角色编辑处手动勾选『非人角色』⇒ 该角色不再注入。
+--
+-- ★ 后端启动时会自动补列 (backend/src/db/index.ts):
+--     ensureColumn('characters', 'is_non_human', 'INTEGER DEFAULT 0')
+--   幂等, 已有列就跳过 ⇒ 正常部署不需要手工执行本文件。
+--   本文件是给运维/回滚用的显式脚本 (SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS,
+--   重复执行会报 duplicate column error, 忽略即可 —— 列已经在那里了)。
+--
+-- 执行 (生产库):
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters ADD COLUMN is_non_human INTEGER DEFAULT 0'"
+--
+-- 回滚:
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters DROP COLUMN is_non_human'"
+--   ★ 回滚 = 所有标记失效 ⇒ 全部角色回到『按现状注入』。
+--   ★ 该列只是一个用户开关 (0/1), 不承载业务数据 ⇒ 丢弃无信息损失。
+--   ★ 存量行一律保持 0 (= 现状), 本单【不批量回填】任何既有角色行 (AC7)。
+ALTER TABLE characters ADD COLUMN is_non_human INTEGER DEFAULT 0;

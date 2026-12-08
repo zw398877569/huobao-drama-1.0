@@ -547,6 +547,10 @@ ensureColumn('characters', 'permanent_outfit', 'TEXT')
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰) JSON 列
 ensureColumn('characters', 'voice_params', 'TEXT')
 
+// ★ msg-20261208-029: characters 加 is_non_human (非人角色标记, 用户手动勾选) ——
+//   存量行默认 0 (= 按现状注入角色美学), 本单【不批量回填】任何既有角色行。
+ensureColumn('characters', 'is_non_human', 'INTEGER DEFAULT 0')
+
 // 2026-10-10 V2 治本 (PM msg-20261010-001) — storyboards 加 shot 瞬时剧情态两列
 //   image_prompt_plot_state / video_prompt_plot_state 由 planner agent LLM 在 shot JSON 中填,
 //   拼接 imagePrompt / videoPrompt 时按 permanent + plot_state 两段拼装, 物理隔离防 plot_state 污染 character.appearance_permanent

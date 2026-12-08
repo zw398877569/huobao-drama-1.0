@@ -976,7 +976,10 @@ export async function runGenerateShotPrompts(params: {
           if (roleLower.includes('女') || roleLower.includes('woman') || roleLower.includes('female')) return '女性'
           return '人物'
         })()
-      return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${characterAestheticTokens ? '，' + characterAestheticTokens : ''}`
+      // ★ msg-20261208-029: 非人角色豁免 (默认关) —— 标记为非人的角色不注入角色美学正向 token。
+      //   ★ 只作用【镜头图 imagePrompt】这一条链路; 同文件的 videoPrompt (charRoles) 一个字没动。
+      const charAestheticTokens = c.isNonHuman ? '' : characterAestheticTokens
+      return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${charAestheticTokens ? '，' + charAestheticTokens : ''}`
     }).join('；')
 
     // 场景参考图

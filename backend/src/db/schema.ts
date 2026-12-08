@@ -101,6 +101,11 @@ export const characters = sqliteTable('characters', {
   //   {vol?, pitch?, speed?, modifyPitch?, intensity?, timbre?, soundEffects?}
   //   ★ 空 = 不配置 → 主链路请求体与改动前逐字一致 (vol=1 / pitch=0 / 无 voice_modify)
   voiceParams: text('voice_params'),
+  // ★ msg-20261208-029: 非人角色标记 (用户手动勾选) ——
+  //   标记后: 该角色的立绘与镜头图【不再注入】角色美学正向 token (东亚脸/欧美脸那串)。
+  //   用途: 鬼/狐/妖/器物/机器人 等 —— 自身设定 (翠色鬼面/青布皮肤) 与人类美学 token 冲突。
+  //   ★ 默认 0 = 按现状注入 (老数据零变化); 存量行一律不回填 (AC7)。
+  isNonHuman: integer('is_non_human', { mode: 'boolean' }),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
   deletedAt: text('deleted_at'),

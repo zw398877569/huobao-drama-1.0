@@ -1184,6 +1184,11 @@
                 <div class="asset-body">
                   <div class="asset-name">{{ c.name }}</div>
                   <div class="asset-meta dim">{{ c.role || '角色' }}</div>
+                  <!-- ★ msg-20261208-029: 非人角色标记 (用户手动勾选; 默认关 = 按现状注入角色美学) -->
+                  <label class="nonhuman-flag" @click.stop>
+                    <input type="checkbox" :checked="!!(c.is_non_human ?? c.isNonHuman)" @change="toggleCharNonHuman(c, $event)" />
+                    <span>非人角色</span>
+                  </label>
                 </div>
                 <div class="asset-foot">
                   <span :class="['dot', (c.image_url || c.imageUrl) && 'ok', isPendingCharImage(c.id) && 'pending']" />
@@ -3749,6 +3754,22 @@ function toggleVoiceParams(c: any) {
     voiceParamsDraft.value[id] = { ...readCharVoiceParams(c) }
   }
 }
+// ★ msg-20261208-029: 勾选/取消『非人角色』⇒ 立即保存 (只改标记, 不碰角色原文/外貌)
+//   标记后: 该角色的立绘与镜头图【不再注入】角色美学正向 token (东亚脸/欧美脸)。
+//   ★ 不自动重生成任何图片 (重生成要扣费, 由用户自己决定)。
+async function toggleCharNonHuman(c: any, ev: any) {
+  const el = ev?.target as HTMLInputElement | undefined
+  const next = !!el?.checked
+  try {
+    await characterAPI.update(c.id, { is_non_human: next })
+    c.is_non_human = next
+    toast.success(next ? `「${c.name}」已标记为非人角色（立绘与镜头图不再注入角色美学）` : `「${c.name}」已取消非人标记`)
+  } catch (err: any) {
+    if (el) el.checked = !next
+    toast.error(err?.message || '保存失败')
+  }
+}
+
 async function saveCharVoiceParams(c: any) {
   const id = c.id
   if (voiceParamsBusy.value[id]) return

@@ -18,6 +18,8 @@ import { stripPropsFromAppearance } from '../utils/prop-guard.js'
 import { logTaskError, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { getStylePreset } from '../services/negative-prompt-presets.js'
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
+// ★ msg-20261208-029: 非人角色豁免 —— 标记后立绘不注入角色美学正向 token (纯函数闸门)
+import { decidePortraitAesthetic } from '../utils/character-aesthetic-gate.js'
 import { getAgeAnchorTokens } from '../constants/age-anchor.js'
 import { selectForCodeSide, logFewshotSelection } from '../services/face-archive-service.js'
 
@@ -56,6 +58,8 @@ app.get('/:id', async (c) => {
     role: char.role,
     description: char.description,
     appearance_permanent: char.appearancePermanent,
+    // ★ msg-20261208-029: 非人角色标记 (用户手动勾选; 默认 false = 按现状注入)
+    is_non_human: !!char.isNonHuman,
     personality: char.personality,
     voice_style: char.voiceStyle,
     voice_provider: char.voiceProvider,
@@ -82,6 +86,12 @@ app.put('/:id', async (c) => {
     else if (key in body) updates[key] = body[key]
   }
   if ('voice_style' in body || 'voiceStyle' in body) {
+  // ★ msg-20261208-029: 非人角色标记 —— 只认用户手动勾选 (不做关键词猜测 / 不做 LLM 推断)。
+  //   显式归一成 0/1 写库 (drizzle boolean mode)。未传的存量角色行不动。
+  if ('is_non_human' in body || 'isNonHuman' in body) {
+    const raw = 'is_non_human' in body ? body.is_non_human : body.isNonHuman
+    updates.isNonHuman = (raw === true || raw === 1 || raw === '1' || raw === 'true') ? 1 : 0
+  }
     updates.voiceSampleUrl = null
   }
   db.update(schema.characters).set(updates).where(eq(schema.characters.id, id)).run()
@@ -181,7 +191,10 @@ app.post('/:id/generate-image', async (c) => {
     .from(schema.dramas).where(eq(schema.dramas.id, char.dramaId)).all()
   const stylePreset = getStylePreset(drama?.style || undefined)
   // 2026-09-23 PM msg-20260923-002 fix #2: 注入角色美学 token (独立维度, 与 stylePreset 解耦)
-  const aestheticTokens = getCharacterAestheticTokens(drama?.characterAesthetic)
+  const aestheticTokensRaw = getCharacterAestheticTokens(drama?.characterAesthetic)
+  // ★ msg-20261208-029: 非人角色豁免 —— 标记为非人 ⇒ 立绘不注入角色美学正向 token。
+  //   ★ 默认关 (未标记 = 老口径, 老数据零变化); 角色原文 / 画风 / 年龄锚点 一律不碰。
+  const aestheticTokens = decidePortraitAesthetic(aestheticTokensRaw, char.isNonHuman, char.name).tokens
   // Sprint 5 Task D: face-archive code-side 1-2 条精选 (latest archivedAt DESC)
   // V2 治本 (msg-20261010-001): appearance 列已被 RENAME → DROP, 不再传给 CharacterContext
   // ★ Sprint 24 fix_1 (PM msg-20261026-101): face-archive 档案块【不再拼进生图 prompt】。
@@ -284,7 +297,8 @@ app.post('/batch-generate-images', async (c) => {
   const charDetail = buildCharacterDetail(char)   // Sprint 36: 剥掉混进档案的剧情道具
     const personality = char.personality || ''
     const stylePreset = dramaStyleMap.get(char.dramaId) || getStylePreset(undefined)
-    const aestheticTokens = dramaAestheticMap.get(char.dramaId) || ''
+    // ★ msg-20261208-029: 批量路径同样走非人豁免闸门 (逐角色粒度)
+    const aestheticTokens = decidePortraitAesthetic(dramaAestheticMap.get(char.dramaId) || '', char.isNonHuman, char.name).tokens
     // Sprint 5 Task D: face-archive code-side 1-2 条精选 (batch 路径)
     // ★ Sprint 24 fix_1: 同单个路径 —— 档案块只留痕, 不进 prompt (古风污染源)
     const faceArchiveEntries = selectForCodeSide({ id: char.dramaId, style: dramaStyleMap.get(char.dramaId)?.slug, characterAesthetic: dramaAestheticMap.get(char.dramaId) || undefined }, { id: char.id, name: char.name, personality: char.personality, dramaId: char.dramaId, appearancePermanent: char.appearancePermanent, permanentTraits: char.permanentTraits }, 2)

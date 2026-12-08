@@ -17,7 +17,10 @@ import { isTransitionTailShot } from '../services/transition-tail-frame.js'
 // ★ msg-20261207-023: 剧集画风 —— 镜头图的画风 token / 固定尾巴按 drama.style 走
 import { lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
 // ★ msg-20261207-024 组 D③ (1.5): 镜头图的角色外貌块要吃 drama.characterAesthetic (角色立绘一直吃, 镜头图没吃)
-import { injectCharacterAestheticIntoPrompt, ensureAestheticTokensInPrompt } from '../utils/shot-aesthetic-injection.js'
+// ★ msg-20261208-029: 镜头图的角色美学注入闸门 —— 非人角色豁免 + 无人镜不注入 (不再追加独立外貌块)
+import { injectAestheticIntoShotPrompt, ensureAestheticTokensInShotPrompt } from '../utils/character-aesthetic-gate.js'
+// ★ msg-20261208-029: 取角色美学正向 token (east-asian / western 那串)
+import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261207-024 组 E: 画风样例图 —— 直接本地组提示词 (画风 token + 同风格尾), 不走 LLM 改写
 import { composeFinalImagePrompt } from '../utils/visual-style-prompt.js'
 
@@ -39,6 +42,21 @@ function resolveDramaCharacterAesthetic(body: any): string | null {
   const [drama] = db.select({ aesthetic: schema.dramas.characterAesthetic })
     .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
   return drama?.aesthetic ?? null
+}
+
+/**
+ * ★ msg-20261208-029: 取该镜【确实出现】的角色 + 各自的非人标记。
+ *   来源 = storyboard_characters 关联表 (拆解期写入) ⇒ 无人镜 ⇒ 空数组 ⇒ 一律不注入角色美学。
+ */
+function resolveShotAestheticCharacters(storyboardId: number): { name: string; isNonHuman: boolean }[] {
+  if (!storyboardId || Number.isNaN(storyboardId)) return []
+  const links = db.select({ characterId: schema.storyboardCharacters.characterId })
+    .from(schema.storyboardCharacters).where(eq(schema.storyboardCharacters.storyboardId, storyboardId)).all()
+  const ids = links.map(l => l.characterId).filter(Boolean)
+  if (!ids.length) return []
+  const rows = db.select({ name: schema.characters.name, isNonHuman: schema.characters.isNonHuman })
+    .from(schema.characters).where(inArray(schema.characters.id, ids)).all()
+  return rows.map(r => ({ name: r.name, isNonHuman: !!r.isNonHuman }))
 }
 
 /**
@@ -152,8 +170,20 @@ app.post('/', async (c) => {
     let injectedPropTexts: { name: string; texts: string[] }[] = []
     // ★ msg-20261207-024 组 D③ (1.5): 镜头图的角色外貌块补上角色美学 token (只对镜头图, 只【补】不砍)
     const dramaAesthetic = isShotFrame ? resolveDramaCharacterAesthetic(body) : null
+    // ★ msg-20261208-029: 该镜【确实出现】的角色 (无人镜 ⇒ 空数组 ⇒ 一律不注入, 也不追加独立外貌块)
+    const shotAestheticCharacters = isShotFrame && body.storyboard_id
+      ? resolveShotAestheticCharacters(Number(body.storyboard_id)) : []
     if (dramaAesthetic) {
-      const injected = injectCharacterAestheticIntoPrompt(promptInput, dramaAesthetic)
+      const injected = injectAestheticIntoShotPrompt(promptInput, getCharacterAestheticTokens(dramaAesthetic), shotAestheticCharacters)
+      if (!injected.injected && injected.reason === 'all-characters-non-human') {
+        logTaskProgress('ImageAPI', 'character-aesthetic-skipped', {
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: injected.reason,
+          skippedNonHuman: injected.skippedNonHuman,
+          hint: '本镜角色被标记为非人 ⇒ 不注入角色美学正向 token',
+        })
+      }
       if (injected.injected) {
         promptInput = injected.text
         logTaskProgress('ImageAPI', 'character-aesthetic-injected', {
@@ -225,7 +255,8 @@ app.post('/', async (c) => {
     }
     // ★ msg-20261207-024 组 D③ (1.5): 兜底 —— 两道 LLM 工序可能把 token 改写掉 ⇒ 补一句保证送到 provider 的提示词里有它
     if (dramaAesthetic) {
-      const ensured = ensureAestheticTokensInPrompt(safePrompt, dramaAesthetic)
+      // ★ msg-20261208-029: 兜底同样受闸门约束 (无人镜 / 全非人 ⇒ 不补, 不凭空塞人脸描述)
+      const ensured = ensureAestheticTokensInShotPrompt(safePrompt, getCharacterAestheticTokens(dramaAesthetic), shotAestheticCharacters)
       if (ensured.injected) {
         safePrompt = ensured.text
         logTaskProgress('ImageAPI', 'character-aesthetic-token-appended', {
