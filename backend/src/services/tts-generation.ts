@@ -11,6 +11,8 @@ import { getTTSAdapter } from './adapters/registry.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, redactUrl } from '../utils/task-logger.js'
 // ★ Sprint 41 T1: provider 错误的可重试分类 (生图/配音共用这一份关键词表)
 import { classifyProviderError, markRetryable } from './provider-error-classify.js'
+// ★ msg-20261208-030 (AC3): TTS 失败原因分类 (音色/参数不合法 vs 内容审核拒绝)
+import { classifyTTSFailureKind, markTTSFailureKind } from './tts-voice-provider-policy.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 → 声音修饰
 import { toVoiceModify, type CharacterVoiceParams } from './character-voice-params.js'
 
@@ -83,11 +85,15 @@ export async function generateTTS(params: TTSParams): Promise<string> {
     // ★ Sprint 41 T1 (PM msg-20261113-175): 文本形式的临时错误 (例: 'rate limit exceeded(RPM)')
     //   → 判成【可重试】并打标记 → 前端批量配音会退避重试这一条 (原来直接判死)
     const cls = classifyProviderError(errText, resp.status)
+    // ★ msg-20261208-030 (AC3): 失败原因分两类 —— 音色/参数不合法 vs 内容审核拒绝 (日志 + 界面都要能分开看)
+    const failureKind = classifyTTSFailureKind(errText, resp.status)
     const rawMsg = `TTS API error ${resp.status}: ${errText}`
-    const finalMsg = cls.retryable ? markRetryable(rawMsg) : rawMsg
+    const kindMsg = markTTSFailureKind(rawMsg, failureKind)
+    const finalMsg = cls.retryable ? markRetryable(kindMsg) : kindMsg
     logTaskError('AudioTask', 'tts-generate', {
       provider: config.provider, voice: params.voice, status: resp.status, error: finalMsg,
       retryable: cls.retryable, reason: cls.reason, matched: cls.matched,
+      failureKind,
     })
     throw new Error(finalMsg)
   }

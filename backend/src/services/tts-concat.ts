@@ -38,22 +38,63 @@ import {
 import { parseRealScriptDialogue } from './dialogue-provenance.js'
 import { stripPunct, stripSpace } from './dialogue-preservation.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+// ★ msg-20261208-030: 当前生效的 TTS 平台 (跟 generateTTS 的 getAudioConfigById 同一把尺子)
+import { getAudioConfigById } from './ai.js'
+// ★ msg-20261208-030: 音色【平台归属】策略 (纯函数, 不 import 任何东西 ⇒ 可离线断言)
+import {
+  pickFallbackVoiceForProvider,
+  checkVoiceProviderMatch,
+  describeTTSVoiceProblem,
+  type TTSVoiceProblemKind,
+} from './tts-voice-provider-policy.js'
 
 const NARRATOR_VOICE_FALLBACK = process.env.NARRATOR_VOICE  // 2026-10-12 sprint 43 FIX-5: env 可空, fallback 走 aiVoices 查表
 
 // 2026-10-12 sprint 43 FIX-5 (QA msg-20261012-043): getVoiceForSpeaker 旁白/角色 fallback
 // 之前 NARRATOR_VOICE_FALLBACK 默认 'alloy' (OpenAI 英文 voice), minimax API 收到不认识 → 0 字节 (audioMs=0)
-// 修法: 旁白优先查 character '旁白'.voiceStyle; 都没配查 aiVoices provider=minimax 第一行; 再不行 throw
+// 修法: 旁白优先查 character '旁白'.voiceStyle; 都没配查 aiVoices【当前生效平台】的第一行 (★ msg-20261208-030 改成跟 provider 走); 再不行 throw
 const NARRATOR_SPEAKER_NAME = '旁白'
 
-/** 查 aiVoices 表 provider='minimax' 的第一行 voiceId, 给旁白/无 voiceStyle 角色兜底 */
-function getFirstMinimaxVoiceId(): string | null {
+/**
+ * ★ msg-20261208-030 (AC1): 读 ai_voices 的音色行 (只取 voiceId + provider 两列)。
+ *   回落音色的挑选交给纯函数 pickFallbackVoiceForProvider (可离线断言)。
+ */
+function loadVoiceRows(): { voiceId: string; provider: string }[] {
   try {
-    const [row] = db.select({ voiceId: schema.aiVoices.voiceId })
+    return db.select({ voiceId: schema.aiVoices.voiceId, provider: schema.aiVoices.provider })
       .from(schema.aiVoices)
-      .where(eq(schema.aiVoices.provider, 'minimax'))
       .all()
-    return row?.voiceId || null
+  } catch { return [] }
+}
+
+/**
+ * ★ msg-20261208-030 (AC1): 回落音色 —— 必须与【当前生效的 TTS 平台】一致。
+ *   ★ 旧实现写死 provider='minimax' 的第一行 ⇒ bailian 集拿到 minimax 音色 ⇒ 必然 400
+ *     (drama 32 第 12 镜: '[cosyvoice:]Engine error [411]' 就是这么来的)。
+ *   挑不到同平台音色 → null (调用方据此拒绝合成, 【不发请求】)。
+ */
+function getFirstVoiceIdForProvider(provider: string): string | null {
+  return pickFallbackVoiceForProvider(loadVoiceRows(), provider)?.voiceId || null
+}
+
+/** ★ msg-20261208-030: 查某个音色在 ai_voices 里的平台归属 (查不到 → null) */
+function getVoiceProvider(voiceId: string): string | null {
+  try {
+    const [row] = db.select({ provider: schema.aiVoices.provider })
+      .from(schema.aiVoices)
+      .where(eq(schema.aiVoices.voiceId, voiceId))
+      .all()
+    return row?.provider || null
+  } catch { return null }
+}
+
+/**
+ * ★ msg-20261208-030 (AC1): 当前这一集【实际会打到哪个 TTS 平台】。
+ *   ★ 跟 generateTTS 里的 getAudioConfigById(configId) 同一把尺子 —— 那才是决定端点的口径。
+ */
+function resolveEffectiveTTSProvider(configId: number | null | undefined): string | null {
+  try {
+    return getAudioConfigById(configId ?? undefined).provider
   } catch { return null }
 }
 
@@ -198,6 +239,10 @@ export interface TTSSegmentMeta {
   // ★ 单 208 A2: 降参【前】的角色配置原值 (用于判断用户有没有手动改过角色配置)
   pitchBase?: number
   intensityBase?: number
+  /** ★ msg-20261208-030 (AC2): 这段是不是用了【兜底音色】(说话人没角色行 / 没配音色) */
+  voiceFallback?: boolean
+  /** ★ msg-20261208-030 (AC2): 兜底音色的可读原因 (前端展示) */
+  voiceFallbackReason?: string
   // ★ 单 245 T1 (PM msg-20261126-245): 这条是【按音频实测语音段拆好的一条】(0 基序号)
   chunkIndex?: number
   // ★ 单 245 T1: 本段音频一共拆成了几条 (有它 = 已是逐句条目, 字幕层不要再拆)
@@ -446,39 +491,115 @@ function getSceneShotDensity(storyboardId: number): number | null {
   return same || null
 }
 
-function getVoiceForSpeaker(episodeId: number, speaker: string, isNarrator: boolean): string {
+/**
+ * ★ msg-20261208-030 (AC1): 送出之前校验【音色平台 == 当前生效平台】。
+ *   不匹配 ⇒ 直接抛错, 【不发请求】(发过去必然 400: '[cosyvoice:]Engine error [411]')。
+ *   allowUnknown: 只给 env 显式配置的逃生口用 (NARRATOR_VOICE) —— 查不到平台归属时放行但记告警。
+ */
+function assertVoiceProviderCompatible(
+  voiceId: string,
+  speaker: string,
+  effectiveProvider: string,
+  allowUnknown = false,
+): void {
+  const voiceProvider = getVoiceProvider(voiceId)
+  if (!voiceProvider) {
+    if (allowUnknown) {
+      logTaskWarn('TTSConcat', 'voice-provider-unknown', {
+        speaker, voiceId, effectiveProvider,
+        reason: '音色不在 ai_voices 里 (env 显式配置的逃生口) → 放行',
+      })
+      return
+    }
+    logTaskError('TTSConcat', 'voice-provider-unknown', { speaker, voiceId, effectiveProvider })
+    throw new Error(describeTTSVoiceProblem({
+      kind: 'voice-not-found', speaker, effectiveProvider, voiceId,
+    }))
+  }
+  const check = checkVoiceProviderMatch(voiceProvider, effectiveProvider)
+  if (check.ok) return
+  logTaskError('TTSConcat', 'voice-provider-mismatch', {
+    speaker, voiceId, voiceProvider, effectiveProvider, reason: check.reason,
+  })
+  throw new Error(describeTTSVoiceProblem({
+    kind: 'provider-mismatch', speaker, effectiveProvider, voiceId, voiceProvider,
+  }))
+}
+
+/** 说话人 → 音色 (★ msg-20261208-030: 回落音色必须与当前生效平台一致; 不一致就不发请求) */
+interface ResolvedSpeakerVoice {
+  voiceId: string
+  /** 用了【兜底音色】时的可读原因 (成功路径 → 写进 tts_segments, 前端能显示) */
+  fallbackReason?: string
+  fallbackKind?: TTSVoiceProblemKind
+}
+
+function getVoiceForSpeaker(
+  episodeId: number,
+  speaker: string,
+  isNarrator: boolean,
+  effectiveProvider: string,
+): ResolvedSpeakerVoice {
   const chars = loadDramaCharacters(episodeId)
   if (isNarrator) {
     // 2026-10-12 sprint 43 FIX-5: 旁白路径优先查 character '旁白' 的 voiceStyle (voice-assigner 配的)
     const narratorChar = chars.find((c) => c.name === NARRATOR_SPEAKER_NAME)
     if (narratorChar?.voiceStyle) {
       validateVoiceOrThrow(narratorChar.voiceStyle, 'narrator-character')
-      return narratorChar.voiceStyle
+      assertVoiceProviderCompatible(narratorChar.voiceStyle, NARRATOR_SPEAKER_NAME, effectiveProvider)
+      return { voiceId: narratorChar.voiceStyle }
     }
     if (NARRATOR_VOICE_FALLBACK) {
       validateVoiceOrThrow(NARRATOR_VOICE_FALLBACK, 'narrator-env')
-      return NARRATOR_VOICE_FALLBACK
+      assertVoiceProviderCompatible(NARRATOR_VOICE_FALLBACK, NARRATOR_SPEAKER_NAME, effectiveProvider, true)
+      return { voiceId: NARRATOR_VOICE_FALLBACK }
     }
-    // 兜底: aiVoices provider=minimax 第一行
-    const firstMinimax = getFirstMinimaxVoiceId()
-    if (firstMinimax) {
-      logTaskWarn('TTSConcat', 'narrator-fallback-first-minimax', { voiceId: firstMinimax })
-      return firstMinimax
+    // 兜底: 【当前生效平台】的第一条音色 (旧代码写死 minimax ⇒ 跨平台 400)
+    const fallback = getFirstVoiceIdForProvider(effectiveProvider)
+    if (!fallback) {
+      throw new Error(describeTTSVoiceProblem({
+        kind: 'no-fallback-voice', speaker: NARRATOR_SPEAKER_NAME, effectiveProvider,
+        detail: `角色表里没有 name='${NARRATOR_SPEAKER_NAME}' 的 character`,
+      }))
     }
-    throw new Error(`[tts-concat] 旁白没配 voice: drama 内没有 name='${NARRATOR_SPEAKER_NAME}' 的 character (且 NARRATOR_VOICE env 未设, aiVoices 表也没 minimax 行). 请在音色分配里给旁白配 voice, 或 seed minimax voice 到 aiVoices 表`)
+    const reason = describeTTSVoiceProblem({
+      kind: 'voice-not-configured', speaker: NARRATOR_SPEAKER_NAME, effectiveProvider,
+      fallbackVoiceId: fallback,
+      detail: `角色表里没有 name='${NARRATOR_SPEAKER_NAME}' 的 character`,
+    })
+    logTaskWarn('TTSConcat', 'narrator-fallback-voice', {
+      voiceId: fallback, provider: effectiveProvider, reason,
+    })
+    return { voiceId: fallback, fallbackReason: reason, fallbackKind: 'voice-not-configured' }
   }
   const found = chars.find((c) => c.name === speaker)
   if (found?.voiceStyle) {
     validateVoiceOrThrow(found.voiceStyle, 'character-voiceStyle')
-    return found.voiceStyle
+    assertVoiceProviderCompatible(found.voiceStyle, speaker, effectiveProvider)
+    return { voiceId: found.voiceStyle }
   }
-  // 角色没配 voiceStyle: 兜底用 aiVoices provider=minimax 第一行, 不再硬写 'alloy'
-  const firstMinimax = getFirstMinimaxVoiceId()
-  if (firstMinimax) {
-    logTaskWarn('TTSConcat', 'character-voice-fallback-first-minimax', { speaker, voiceId: firstMinimax })
-    return firstMinimax
+  // 角色没配 voiceStyle: 兜底用【当前生效平台】的第一条音色 (旧代码写死 minimax ⇒ 跨平台 400)
+  const fallback = getFirstVoiceIdForProvider(effectiveProvider)
+  if (!fallback) {
+    throw new Error(describeTTSVoiceProblem({
+      kind: 'no-fallback-voice', speaker, effectiveProvider,
+      detail: found ? `角色「${speaker}」没有配音色` : `角色表里没有名为「${speaker}」的角色行`,
+    }))
   }
-  throw new Error(`[tts-concat] 角色 '${speaker}' 没配 voiceStyle 且 aiVoices 表没 minimax 行, 拒绝合成避免 0 字节音频. 请在音色分配里给该角色配 voice, 或 seed minimax voice 到 aiVoices 表`)
+  const reason = describeTTSVoiceProblem({
+    kind: found ? 'voice-not-configured' : 'speaker-not-found',
+    speaker, effectiveProvider, fallbackVoiceId: fallback,
+    detail: found ? `角色「${speaker}」没有配音色` : undefined,
+  })
+  logTaskWarn('TTSConcat', 'character-voice-fallback', {
+    speaker, voiceId: fallback, provider: effectiveProvider,
+    hasCharacterRow: !!found, reason,
+  })
+  return {
+    voiceId: fallback,
+    fallbackReason: reason,
+    fallbackKind: found ? 'voice-not-configured' : 'speaker-not-found',
+  }
 }
 
 function getEpisodeConfigId(episodeId: number): number | null | undefined {
@@ -592,6 +713,12 @@ export async function generateTTSForDialogue(
   // 合并相邻同 speaker
   const merged = coalesceAdjacent(parsed.segments)
   const configId = getEpisodeConfigId(episodeId)
+  // ★ msg-20261208-030 (AC1): 这一集实际会打到哪个 TTS 平台 —— 回落音色的选择依据
+  const effectiveProvider = resolveEffectiveTTSProvider(configId)
+  if (!effectiveProvider) {
+    logTaskError('TTSConcat', 'audio-config-unavailable', { storyboardId, episodeId, configId })
+    throw new Error('[tts-concat] 无法确定本集的 TTS 平台(音频配置不可用/没有启用的音频服务), 拒绝合成避免发出无效请求. 请在设置里检查音频服务配置')
+  }
   // 2026-09-25 PM msg-20260924-004: 改用 dialogue + personality + intentFunction 三字段联合推断, atmosphere 仅作兜底
   //   dialogue 优先 (caller 传入), personality + intentFunction 从 DB 查 (loadStoryboardTTSContext helper)
   const ttsContext = loadStoryboardTTSContext(storyboardId)
@@ -615,7 +742,9 @@ export async function generateTTSForDialogue(
 
   for (let i = 0; i < merged.length; i++) {
     const m = merged[i]
-    const voice = getVoiceForSpeaker(episodeId, m.speaker, m.isNarrator)
+    // ★ msg-20261208-030 (AC1): 说话人 → 音色 (回落音色与当前生效平台一致; 平台错配就不发请求)
+    const resolvedVoice = getVoiceForSpeaker(episodeId, m.speaker, m.isNarrator, effectiveProvider)
+    const voice = resolvedVoice.voiceId
     // ★ Sprint 47 T1: 角色级语音参数 (vol/pitch/语速/声音修饰) —— 没配就是空对象 = 保持现状
     const speakerParams = getSpeakerVoiceParams(episodeId, m.speaker, m.isNarrator, dramaCharacters)
     const speakerChar = findSpeakerCharacter(episodeId, m.speaker, m.isNarrator, dramaCharacters)
@@ -799,6 +928,10 @@ export async function generateTTSForDialogue(
       //   "用户有没有手动改过角色的音高/音量" (改了就用用户的新值, 没改才沿用降参结果)
       pitchBase: basePitch,
       intensityBase: baseIntensity,
+      // ★ msg-20261208-030 (AC2): 用了兜底音色 → 把可读原因写进 segments, 前端能显示出来
+      ...(resolvedVoice.fallbackReason
+        ? { voiceFallback: true, voiceFallbackReason: resolvedVoice.fallbackReason }
+        : {}),
     }
     // ★★ 单 245 T1 (A 治本): 回写【逐句】写 —— 之前整段文本写成 1 条, 拆出来的句子信息丢了,
     //   合成阶段一条 segment 生成一条字幕 → 字幕节奏跟语音节奏错位 (PM msg-20261126-245)

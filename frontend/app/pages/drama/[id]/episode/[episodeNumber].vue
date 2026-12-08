@@ -1363,6 +1363,12 @@
                       class="tag tag-failed"
                       :title="batchTTSFailureMode(sb.id) === 'regenerate' ? '这镜【重新生成失败】, 现在播的还是旧音频 (可点上面的『只重试失败的 N 条』)' : '这镜【生成失败】, 没有音频'"
                     >{{ batchTTSFailureMode(sb.id) === 'regenerate' ? '重生成失败' : '生成失败' }}</span>
+                    <!-- ★ msg-20261208-030 (AC2): 说话人没角色行/没配音色 → 用了同平台兜底音色 (要说清楚) -->
+                    <span
+                      v-if="hasTTSVoiceFallback(sb)"
+                      class="tag tag-warning"
+                      :title="ttsVoiceFallbackReason(sb)"
+                    >兜底音色</span>
                     <!-- ★ Sprint 51 T3: 音高异常提示 (只在真的有异常镜时出现, 没有异常不加任何东西) -->
                     <span
                       v-if="getPitchAnomalyInfo(sb).anomaly"
@@ -1382,6 +1388,11 @@
                   <span class="dub-segments-list">{{ getTTSSegments(sb).map(s => s.speaker).join(' / ') }}</span>
                 </div>
                 <audio v-if="hasTTS(sb)" :src="'/' + getTTSUrl(sb)" controls preload="none" class="dub-audio" />
+                  <!-- ★ msg-20261208-030 (AC2): 生成失败时把【可读原因】留在卡片上, 不只剩『尚未生成语音文件』 -->
+                  <div v-else-if="getShotTTSFailure(sb.id)" class="dub-fail-reason" style="font-size:12px">
+                    <span class="tag tag-failed">{{ getShotTTSFailure(sb.id).label }}</span>
+                    <span>{{ getShotTTSFailure(sb.id).reason }}</span>
+                  </div>
                   <div v-else class="dim" style="font-size:12px">尚未生成语音文件</div>
                   <button class="btn btn-sm ml-auto" :disabled="isPendingTTS(sb.id)" @click="openEditDialog(sb)" title="手动编辑台词 (多角色请分行)">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
@@ -3519,6 +3530,8 @@ const {
   batchTTSFailures,
   // ★ Sprint 54 T2: 失败镜标记 (重新生成失败时页面还显示着旧音频 → 要让用户看出来)
   isBatchTTSFailed, batchTTSFailureMode,
+  // ★ msg-20261208-030 (AC2/AC3): 单镜失败原因 + 兜底音色提示
+  getShotTTSFailure, hasTTSVoiceFallback, ttsVoiceFallbackReason,
   getDialogueLineCount,
   editTarget, editText, editPreview, editPreviewing, editSaving,
   openEditDialog, closeEditDialog, scheduleEditPreview, applyNormalizedDialogue, saveEditDialog,

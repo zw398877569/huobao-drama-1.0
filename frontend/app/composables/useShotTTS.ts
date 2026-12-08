@@ -7,6 +7,8 @@ import {
   loadBatchConcurrency, isRetryableMessage, stripRetryableMarker,
 } from '~/composables/useBatchPolicy'
 import type { Ref, ComputedRef } from 'vue'
+// ★ msg-20261208-030 (AC2/AC3): 配音失败原因的可读分类 (纯函数)
+import { parseTTSFailure, parseTTSVoiceFallback, type TTSFailureInfo } from '~/utils/tts-failure-kind'
 
 type Deps = {
   ctx: {
@@ -45,6 +47,22 @@ export function useShotTTS(deps: Deps) {
   const pendingTTSIds = ref<number[]>([])
   function isPendingTTS(id: number) {
     return pendingTTSIds.value.includes(id)
+  }
+
+  /**
+   * ★ msg-20261208-030 (AC2/AC3): 单镜配音【失败原因】(镜 id → 可读原因)。
+   *   ★ 为什么要有: 后端失败时不写 DB → 卡片上只剩『尚未生成语音文件』, 用户完全看不到原因
+   *     (2026-12-08 用户截图: 说话人「鬼」那镜点生成必然 400, 界面毫无提示)。
+   *   ★ kind 区分『音色/参数不合法』与『内容审核拒绝』(AC3) —— 不再都显示成同一句『生成失败』。
+   */
+  const shotTTSFailures = ref<Record<number, TTSFailureInfo>>({})
+
+  function getShotTTSFailure(storyboardId: number): TTSFailureInfo | null {
+    return shotTTSFailures.value[storyboardId] || null
+  }
+
+  function clearShotTTSFailure(storyboardId: number) {
+    delete shotTTSFailures.value[storyboardId]
   }
 
   // Pattern that matches speaker prefixes for which we should NOT generate TTS
@@ -155,10 +173,13 @@ export function useShotTTS(deps: Deps) {
     if (!isPendingTTS(sb.id)) pendingTTSIds.value.push(sb.id)
     try {
       await storyboardAPI.generateTTS(sb.id)
+      clearShotTTSFailure(sb.id)
       toast.success(`镜头 #${sb.storyboard_number || sb.storyboardNumber || sb.id} 配音已生成`)
       await refresh()
     } catch (e: any) {
-      toast.error(e.message)
+      // ★ msg-20261208-030 (AC2): 失败原因留在卡片上 (不只是 toast 一闪而过)
+      shotTTSFailures.value[sb.id] = parseTTSFailure(e?.message || '生成失败')
+      toast.error(e?.message || '生成失败')
     } finally {
       pendingTTSIds.value = pendingTTSIds.value.filter(item => item !== sb.id)
     }
@@ -349,6 +370,17 @@ export function useShotTTS(deps: Deps) {
   }
 
   /**
+   * ★ msg-20261208-030 (AC2): 这镜有没有段是【兜底音色】合成的 (说话人没角色行 / 没配音色)
+   */
+  function hasTTSVoiceFallback(sb: any): boolean {
+    return parseTTSVoiceFallback(getTTSSegments(sb)).used
+  }
+
+  function ttsVoiceFallbackReason(sb: any): string {
+    return parseTTSVoiceFallback(getTTSSegments(sb)).reason || ''
+  }
+
+  /**
    * ★ Sprint 54 T2: 某镜是否在【最近一次批量】的失败清单里
    *   (批量重新生成失败时, 页面还显示着旧音频 → 用户要能看出"这镜没重生成成功")
    */
@@ -370,6 +402,9 @@ export function useShotTTS(deps: Deps) {
     // ★ Sprint 51 T3: 音高体检结果 (哪几镜异常 + 重试了几次)
     getPitchAnomalyInfo,
     pendingTTSIds, isPendingTTS,
+    // ★ msg-20261208-030 (AC2/AC3): 单镜失败原因 (卡片上显示) + 兜底音色提示
+    shotTTSFailures, getShotTTSFailure, clearShotTTSFailure,
+    hasTTSVoiceFallback, ttsVoiceFallbackReason,
     genShotTTS, batchShotTTS,
     // ★ Sprint 54: 批量重新生成【已有】配音 (与『批量生成』并存)
     batchRegenerateShotTTS,
