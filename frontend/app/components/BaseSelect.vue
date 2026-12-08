@@ -22,7 +22,7 @@
         </div>
 
         <!-- Options -->
-        <div class="base-select-options" ref="optionsEl">
+        <div class="base-select-options" ref="optionsEl" :style="{ maxHeight: optionsMaxHeight + 'px' }">
           <template v-if="flatOptions.length">
             <template v-for="(group, gi) in filteredGroups" :key="gi">
               <div v-if="group.label" class="base-select-group-label">{{ group.label }}</div>
@@ -51,6 +51,8 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { ChevronDown, Search } from 'lucide-vue-next'
+// ★ msg-20261208-032: 下拉定位纯函数 (空间不够 ⇒ 向上展开; 可离线断言)
+import { computeDropdownPosition, computeOptionsMaxHeight, DROPDOWN_SEARCH_HEIGHT } from '~/utils/select-dropdown-position'
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: '' },
@@ -67,7 +69,20 @@ const dropdownEl = ref()
 const searchInputEl = ref()
 const optionsEl = ref()
 const highlightedIdx = ref(-1)
-const dropdownStyle = ref({})
+// ★ msg-20261208-032: 下拉框位置 (旧写法永远向下展开 ⇒ 靠近视口底部时被压成一条缝,
+//   用户只看得见第一条选项 —— 『编辑剧集风格 → 角色美学 选不了中性』就是这个症状)
+const dropdownMetrics = ref({
+  top: 0, left: 0, width: 0, maxHeight: 400, placement: 'down',
+})
+const dropdownStyle = computed(() => ({
+  position: 'fixed',
+  top: `${dropdownMetrics.value.top}px`,
+  left: `${dropdownMetrics.value.left}px`,
+  width: `${dropdownMetrics.value.width}px`,
+  maxHeight: `${dropdownMetrics.value.maxHeight}px`,
+}))
+/** 选项区可用高度 (下拉总高 - 搜索框 - 内边距) —— 不然滚动条会被裁掉 */
+const optionsMaxHeight = computed(() => computeOptionsMaxHeight(dropdownMetrics.value.maxHeight, props.searchable))
 
 // Normalize options: support both flat list and grouped format
 const normalizedGroups = computed(() => {
@@ -151,19 +166,18 @@ function pick(opt) {
 }
 
 function positionDropdown() {
-  const rect = rootEl.value?.getBoundingClientRect()
-  if (!rect) return
-  const top = rect.bottom + 4
-  const left = rect.left
-  // Keep within viewport
-  const maxHeight = window.innerHeight - top - 16
-  dropdownStyle.value = {
-    position: 'fixed',
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${rect.width}px`,
-    maxHeight: `${Math.min(maxHeight, 400)}px`,
-  }
+  const el = rootEl.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const scrollHeight = optionsEl.value?.scrollHeight ?? 0
+  const contentHeight = scrollHeight > 0
+    ? scrollHeight + (props.searchable ? DROPDOWN_SEARCH_HEIGHT : 0)
+    : undefined
+  dropdownMetrics.value = computeDropdownPosition({
+    anchor: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+    contentHeight,
+  })
 }
 
 function onSearchKeydown(e) {
@@ -188,8 +202,13 @@ watch(isOpen, val => {
   else document.removeEventListener('scroll', positionDropdown, true)
 })
 
+onMounted(() => {
+  window.addEventListener('resize', positionDropdown)
+})
+
 onBeforeUnmount(() => {
   document.removeEventListener('scroll', positionDropdown, true)
+  window.removeEventListener('resize', positionDropdown)
 })
 </script>
 
