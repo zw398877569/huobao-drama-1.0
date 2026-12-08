@@ -29,7 +29,7 @@ import {
 } from './visual-style-prompt.js'
 
 // 2026-10-17 Sprint 045 QA msg-20261017-069: 8s → 30s
-//   修前: LLM_TIMEOUT_MS = 8_000, MiniMax 官方 API (id=18, M3 / M3.1-Flash-Preview)
+//   修前: LLM_TIMEOUT_MS = 8_000, MiniMax 官方 API (id=18, M3 / 历史配置名 M3.1-Flash-Preview)
 //         每次都精确 8.0s 超时 → llm-rewrite-throw ×2 → fallback-to-local,
 //         中文 prompt 改写失效, step 5/6/7/9/10 全部降级用英文本地 prompt (视觉一致性受损)。
 //   证据 (flow-log 2026-10-17 trace e602cf37):
@@ -730,7 +730,7 @@ async function attemptSanitizerLLM(url: string, config: any, rawPrompt: string, 
  * sprint-16 f413db0 改的) 不一样, 那边快模型失败会自动换 text 配置。
  *
  * 事故 (drama 15 林达 characterId=44, 2026-10-25 id=286): sanitizer 配置 id=18 是
- * MiniMax-M3.1-Flash-Preview, inputLen≈2042 时 thinking 吃光预算返回空正文 →
+ * 历史配置名 MiniMax-M3.1-Flash-Preview (现正式名 MiniMax-M3.1-Flash), inputLen≈2042 时 thinking 吃光预算返回空正文 →
  * empty×2 → fallback-to-local → 本地 prompt 原样带着 face-archive 的古风脸型词
  * (danfeng phoenix eyes / bean-paste shade / silver hairpin) → 画风从写实概念设计稿
  * 变成动画线稿设定稿。

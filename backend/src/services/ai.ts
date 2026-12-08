@@ -435,7 +435,7 @@ const PROMPT_TRANSLATION_RETRY_GAP_MS = Number(process.env.PROMPT_TRANSLATION_RE
 /**
  * max_tokens 预算。
  *
- * 2600 → 8192 (sprint-16 QA msg-20261021-074): 实测 M3.1-Flash-Preview 返回
+ * 2600 → 8192 (sprint-16 QA msg-20261021-074): 实测 (历史配置名 M3.1-Flash-Preview) 返回
  *   finish_reason=length + content="" + reasoning_content 塞满 —— 2600 全被 thinking 吃了,
  *   正文一个字没输出。对齐任务比纯翻译重 (要按时间轴重写描述), thinking 更长。
  *   同项目其它 MiniMax 调用: prompt-sanitizer 3000 (任务简单得多), scene-intention 131072,
@@ -455,7 +455,8 @@ function sleepMs(ms: number): Promise<void> {
  * 正常 13s, 偶发 30s+ (QA msg-20261021-073 id=180 就是这么超时的)。
  *
  * 而 'sanitizer' 这个 serviceType 的定位本来就是「专门放一个给 prompt 改写用的快模型」
- * (原始设计是 deepseek-chat, 不输出 thinking 块; 用户现在配的是 MiniMax-M3.1-Flash-Preview)。
+ * (原始设计是 deepseek-chat, 不输出 thinking 块; 用户当时配的是历史配置名 MiniMax-M3.1-Flash-Preview,
+ *   2026-12-08 起全局统一用正式名 MiniMax-M3.1-Flash)。
  * 视频 prompt 翻译/对齐跟生图 prompt 去敏改写是同一类活 —— 都是「按约束改写 prompt 结构」。
  *
  * 所以这里优先用 sanitizer 配置 (快模型), 没有就回退 text 配置。
@@ -486,7 +487,7 @@ function resolvePromptLLMConfigCandidates(
  * 翻译/对齐调用的主入口。
  *
  * 候选配置按顺序试, 第一个成功的就用它:
- *   1) sanitizer 配置 (快模型, MiniMax-M3.1-Flash-Preview) —— 只在 preferFastConfig 时启用
+ *   1) sanitizer 配置 (快模型, MiniMax-M3.1-Flash; 历史配置名 M3.1-Flash-Preview) —— 只在 preferFastConfig 时启用
  *   2) text 配置 (MiniMax-M3) —— 兜底, 永远在候选里
  *
  * ⚠️ 为什么要兜底 (QA msg-20261021-074 实测): 快模型在本任务上会返回

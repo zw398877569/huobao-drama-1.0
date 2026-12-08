@@ -276,9 +276,12 @@ export async function readStoryboardContextForPlanner(
 /**
  * 该模型是否支持思考深度控制 (reasoning_effort).
  *
- * MiniMax 官方文档: 仅 MiniMax-M3.1-Flash-Preview 支持 output_config.effort /
+ * MiniMax 官方文档 (2026-12-08 核对): 正式名 MiniMax-M3.1-Flash 支持 output_config.effort /
  * reasoning_effort 档位 (low/medium/high/xhigh/max), 老模型 (含 MiniMax-M3) 完全不支持,
- * 且 effort=none 会返回 400.
+ * 且 effort=none 会返回 400。
+ * ★ 历史配置名 M3.1-Flash-Preview 已停用 (2026-12-08 起全局统一为正式名 MiniMax-M3.1-Flash)。
+ *   实测 (PM 探针 2026-12-08 直连 api.minimaxi.com): 正式名传 reasoning_effort=low ⇒ reasoning_tokens=0,
+ *   旧名传了也不生效 (22 ⇒ 旧名不认这个参数)。
  *
  * 不同 provider 的字段名不同: MiniMax OpenAI 兼容端点用 reasoning_effort,
  * Anthropic 端点用 output_config.effort. 本项目 callLLMJson 走 OpenAI 兼容 (/v1/chat/completions),
@@ -290,7 +293,8 @@ export async function readStoryboardContextForPlanner(
 function supportsReasoningEffort(model: string | undefined | null): boolean {
   if (!model) return false
   const m = String(model).trim().toLowerCase()
-  // 目前官方仅确认 M3.1-Flash-Preview 支持. 用 includes 容忍官方后续改版本后缀 (如 -flash-preview-20260101)
+  // 正式名 MiniMax-M3.1-Flash 支持 (历史配置名 M3.1-Flash-Preview 也命中, 但已停用).
+  // 用 includes 容忍官方后续改版本后缀 (如 -flash-preview-20260101)
   return m.includes('m3.1-flash')
 }
 

@@ -204,10 +204,11 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
       'autodl-comfyui': { label: 'AutoDL TTS 推荐', baseUrl: 'https://autodl.art/api/v1', models: ['indextts2-v1'] },
     },
     // Sprint 11: sanitizer 专用预设 — 后端优先取 sanitizer 类型配置, 没配才回退 text。
-    //   deepseek-chat 不输出 thinking block (省 token, 改写结果干净), MiniMax-M3 走 openai 兼容协议。
+    //   deepseek-chat 不输出 thinking block (省 token, 改写结果干净), MiniMax-M3.1-Flash 走 openai 兼容协议。
+    //   ★ msg-20261208-034: 模型名全局统一到正式名 MiniMax-M3.1-Flash (历史配置名 M3.1-Flash-Preview 已停用)。
     sanitizer: {
       deepseek: { label: 'DeepSeek 推荐', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] },
-      openai: { label: 'MiniMax M3 推荐', baseUrl: 'https://api.minimaxi.com', models: ['MiniMax-M3'] },
+      openai: { label: 'MiniMax M3.1 推荐', baseUrl: 'https://api.minimaxi.com', models: ['MiniMax-M3.1-Flash'] },
       chatfire: { label: 'ChatFire 推荐', baseUrl: 'https://api.chatfire.site', models: ['gemini-3-pro-preview'] },
     },
   }
