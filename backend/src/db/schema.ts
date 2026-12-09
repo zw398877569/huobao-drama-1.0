@@ -620,6 +620,20 @@ export const faceTypeEntries = sqliteTable('face_type_entries', {
   createdAt: text('created_at').notNull(),
 })
 
+// ★ msg-20261208-038: prompt 覆盖层 (角色 / 道具 / 场景 三类语义一致)
+//   —— 用户在剧集制作页改过的【主体描述段】存这里。
+//   ★ 独立表 (不改 characters / props / scenes 任何现有列) ⇒ 原值永远保留, 随时可『恢复默认』。
+//   ★ 重拆 / 重抽 (角色提取 / 道具抽取 / 场景生成) 都不碰这张表 ⇒ 用户存过的覆盖层不会被冲掉 (F7)。
+export const promptOverrides = sqliteTable('prompt_overrides', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  assetType: text('asset_type').notNull(),
+  assetId: integer('asset_id').notNull(),
+  dramaId: integer('drama_id'),
+  subjectOverride: text('subject_override'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
 // Sprint 6 PM msg-20260930-001 Task A — episodes.text_config_id
 //   跟 image/video/audio config_id 风格一致 (持久化分镜拆解模型选择, 用户测 DeepSeek)
 //   ensureColumn 自动 ALTER TABLE 加列 (backend/src/db/index.ts 启动时跑)

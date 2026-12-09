@@ -5,6 +5,8 @@ import { success, badRequest, now } from '../utils/response.js'
 import { generateImage } from '../services/image-generation.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
+// ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
+import { applyPromptOverride } from '../services/prompt-override-service.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 道具表面文字的提取与包装
 import { extractPropScreenText, wrapScreenText } from '../utils/screen-text.js'
 import { logTaskError, logTaskProgress, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
@@ -40,12 +42,14 @@ app.post('/:id/generate-image', async (c) => {
     prompt = `${prompt}, on-screen text: ${block} — reproduce that Chinese text on the screen EXACTLY as written, character for character; do not translate it, do not rewrite it, do not add or remove any character`
     logTaskProgress('PropImage', 'screen-text-injected', { propId: id, propName: prop.name, screenTexts })
   }
+  // ★ msg-20261208-038: 套用 prompt 覆盖层 (覆盖层为空 ⇒ 原样返回, 与改动前逐字一致 · AC2)
+  const effectivePrompt = applyPromptOverride('prop', id, drama?.style ?? null, prompt)
   try {
     logTaskStart('PropImage', 'generate', { propId: id, episodeId: ep.id, dramaId: prop.dramaId, name: prop.name })
     // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
     const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)
     const effectiveConfigId = explicitConfigId ?? ep.imageConfigId
-    const genId = await generateImage({ propId: id, dramaId: prop.dramaId, prompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
+    const genId = await generateImage({ propId: id, dramaId: prop.dramaId, prompt: effectivePrompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
     logTaskSuccess('PropImage', 'generate', { propId: id, generationId: genId })
     return success(c, { image_generation_id: genId })
   } catch (err: any) {

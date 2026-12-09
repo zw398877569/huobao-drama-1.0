@@ -305,8 +305,6 @@ function sanitizeImagePromptLocal(rawPrompt) {
  *
  * 按 kind 分支之后, LLM 知道自己在写什么类型的画面, 约束也能落到正确的语义上。
  */
-export type ImagePromptKind = 'character' | 'scene' | 'prop' | 'shot' | 'grid'
-
 /**
  * 各 kind 的 LLM 分支规则 (拼在 SYSTEM_INSTRUCTION 末尾)。
  *
@@ -343,51 +341,11 @@ const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
   grid: [],
 }
 
-/**
- * 各 kind 在【LLM 之后】追加的硬约束 (不会被 LLM 洗掉)。
- *
- * ★ prop 已升级 (msg-20261208-036: 道具图『无人无手』硬约束)。⚠️ shot / grid 仍暂不加 —— 同上, fix_3 先调查。
- */
-const KIND_CONSTRAINTS: Record<ImagePromptKind, string> = {
-  scene: ', empty environment, no people, no characters, no human figures, no silhouettes, no human body parts, no one sitting or standing, architecture and furnishings only, no human activity',
-  // ★ Sprint 24 fix_2 (PM msg-20261026-101): 角色形象图加 no text 硬约束。
-  //   现象: drama 16 两张角色图都带文字标签 (林达中英混合清单 / 王秀兰俄文乱码 + 幻觉小字)。
-  //   原因: characters.ts 模板把中文结构化档案 + 清单式措辞拼进 prompt,
-  //         模型理解成"要标注在图上的清单" → 生成类似文字的东西 (语种随机, 是模型渲染不出中文的乱码)。
-  //   ⚠️ 已确认 nano-banana adapter 【不支持 negative prompt】
-  //      (backend/src/services/adapters/nano-banana-image.ts 里没有 negative 相关代码)
-  //      → 只能靠 prompt 里写 no text, 这条是唯一可行的硬手段。
-  //   这条约束在【LLM 改写之后】追加 (applyKindConstraint 的位置) → 不会被 LLM 洗掉。
-  character: ', plain neutral seamless studio backdrop, even soft lighting, no environment, no room, no street, no outdoor scenery, no furniture in background, character sheet presentation, no text, no letters, no typography, no labels, no captions, no annotations, no signage, no watermark',
-  // ★ msg-20261208-036 (AC2): 道具图加『无人无手』硬约束 —— 放在【LLM 改写之后】追加, 不会被洗掉。
-  //   这是 AC2 的最后一道闸: 即使 LLM 改写漏了持有人, 生图模型也会收到这条。
-  //   ★ 画风 token 在【更后面】由 composeFinalImagePrompt 前置拼接 (kind=prop 本来就拼) ⇒ 不会被这条约束挤掉。
-  prop: ', single prop reference image, one isolated prop only, product photography of the object alone, plain neutral seamless studio backdrop, no people, no person, no human figure, no human body parts, no hands, no fingers, no arms, no shoulder, no face, no holder, no one holding it, no one carrying it',
-  shot: '',
-  grid: '',
-}
-
-/** 追加 kind 硬约束 (幂等 —— 已有就不重复追加) */
-export function applyKindConstraint(prompt: string, kind: ImagePromptKind): string {
-  const constraint = KIND_CONSTRAINTS[kind]
-  if (!constraint) return prompt
-  const trimmed = String(prompt || '').replace(/[,\s]+$/, '')
-  // 幂等判据 (Sprint 21 follow-up, QA msg-20261025-087): 用【完整约束串】判重。
-  //
-  // ⚠️ 修前用的是 constraint.split(',')[1] (第一个内容短语):
-  //   scene     → 'empty environment'
-  //   character → 'plain neutral seamless studio backdrop'
-  //   这两个都是 LLM 很可能自己写出来的词 —— 一旦命中, 整条硬约束被误判成"已加过"而跳过,
-  //   丢掉的正好是 fix_1/fix_2 的核心 (no people 全家桶 / no street / no outdoor scenery /
-  //   no furniture in background / character sheet presentation) → fix_1/fix_2 静默失效,
-  //   表现为"这次好了下次又跑偏", 不报错不 fallback, 极难查。
-  //
-  // 为什么不用"特征短语"判据 (QA 的 fix_A): 特征短语仍有可能被 LLM 写出来 → 还是同一类假跳过。
-  //   重复几个词无害, 整条约束消失有害 → 宁可重复, 不能漏。
-  //   (QA 的 fix_C = 完整串 + 特征短语两条一起上, 特征短语那半仍留着假跳过风险, 故未采用)
-  if (trimmed.includes(constraint.trim())) return trimmed
-  return trimmed + constraint
-}
+// ★ msg-20261208-038: kind 硬约束抽到独立纯模块 (prompt-override 拆分要用, 又不能引 services/db)
+//   —— 这里仍然 re-export, 既有调用方 (characters.ts / scenes.ts / props.ts / 断言脚本) 一字不改。
+import { applyKindConstraint, KIND_CONSTRAINTS, type ImagePromptKind } from './image-kind-constraints.js'
+export { applyKindConstraint, KIND_CONSTRAINTS } from './image-kind-constraints.js'
+export type { ImagePromptKind }
 
 const SYSTEM_INSTRUCTION_BASE = [
   '你是一名视觉概念设计师,任务是把"可能触发图像生成 API 内容审核"的描述',

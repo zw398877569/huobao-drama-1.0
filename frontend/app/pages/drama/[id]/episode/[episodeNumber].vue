@@ -1197,6 +1197,11 @@
                   <span class="dim" style="font-size:10px">{{ (c.image_url || c.imageUrl) ? '已生成' : (isPendingCharImage(c.id) ? '生成中' : '待生成') }}</span>
                   <button class="btn btn-sm ml-auto" :disabled="isPendingCharImage(c.id)" @click="genCharImg(c.id)">{{ isPendingCharImage(c.id) ? '生成中' : ((c.image_url || c.imageUrl) ? '重新生成' : '生成') }}</button>
                 </div>
+                <!-- ★ msg-20261208-038: 每个图片下方加一行按钮 —— 查看 / 编辑这张图的 prompt -->
+                <div class="asset-prompt-row">
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('character', c.id, c.name, 'view')">查看 prompt</button>
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('character', c.id, c.name, 'edit')">编辑 prompt</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1243,6 +1248,11 @@
                   <span :class="['dot', (s.image_url || s.imageUrl) && 'ok', isPendingSceneImage(s.id) && 'pending']" />
                   <span class="dim" style="font-size:10px">{{ (s.image_url || s.imageUrl) ? '已生成' : (isPendingSceneImage(s.id) ? '生成中' : '待生成') }}</span>
                   <button class="btn btn-sm ml-auto" :disabled="isPendingSceneImage(s.id)" @click="genSceneImg(s.id)">{{ isPendingSceneImage(s.id) ? '生成中' : ((s.image_url || s.imageUrl) ? '重新生成' : '生成') }}</button>
+                </div>
+                <!-- ★ msg-20261208-038: 每个图片下方加一行按钮 —— 查看 / 编辑这张图的 prompt -->
+                <div class="asset-prompt-row">
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('scene', s.id, s.location, 'view')">查看 prompt</button>
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('scene', s.id, s.location, 'edit')">编辑 prompt</button>
                 </div>
               </div>
             </div>
@@ -1294,6 +1304,11 @@
                   <span :class="['dot', (p.image_url || p.imageUrl) && 'ok', isPendingPropImage(p.id) && 'pending']" />
                   <span class="dim" style="font-size:10px">{{ (p.image_url || p.imageUrl) ? '已生成' : (isPendingPropImage(p.id) ? '生成中' : '待生成') }}</span>
                   <button class="btn btn-sm ml-auto" :disabled="isPendingPropImage(p.id)" @click="genPropImg(p.id)">{{ isPendingPropImage(p.id) ? '生成中' : ((p.image_url || p.imageUrl) ? '重新生成' : '生成') }}</button>
+                </div>
+                <!-- ★ msg-20261208-038: 每个图片下方加一行按钮 —— 查看 / 编辑这张图的 prompt -->
+                <div class="asset-prompt-row">
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('prop', p.id, p.name, 'view')">查看 prompt</button>
+                  <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('prop', p.id, p.name, 'edit')">编辑 prompt</button>
                 </div>
               </div>
             </div>
@@ -2205,6 +2220,57 @@
           </div>
         </div>
 
+        <!-- ★ msg-20261208-038: 生图 prompt 查看 / 编辑 (角色 / 道具 / 场景 三类入口)
+             · 查看 = 上次实际送进模型的完整 prompt (只读, 可复制)
+             · 编辑 = 三段呈现: 画风 token (只读) / 主体描述 (可编辑) / 固定尾巴 (只读)
+             · 保存【只落库】—— 不自动生图 (生成扣费由用户自己点『重新生成』触发) -->
+        <div v-if="promptModal.open" class="modal-overlay" @click.self="closePromptModal">
+          <div class="modal" style="max-width:760px">
+            <div class="modal-head">
+              <div class="modal-title">
+                {{ promptModal.mode === 'edit' ? '编辑' : '查看' }} prompt · {{ promptModal.name }}
+                <span v-if="promptModalHasOverride" class="tag" style="margin-left:8px;font-size:10px">已保存覆盖层</span>
+              </div>
+              <button class="btn btn-sm btn-ghost" @click="closePromptModal">关闭</button>
+            </div>
+            <div class="modal-body">
+              <div v-if="promptModal.loading" class="dim" style="font-size:12px">读取中…</div>
+              <div v-else-if="!promptModal.data" class="dim" style="font-size:12px">读取失败。</div>
+              <div v-else-if="!promptModal.data.lastPrompt" class="dim" style="font-size:12px">
+                这个资产还没有生图记录 ⇒ 没有『上次实际送模型的 prompt』可看。先生成一次, 之后就能在这里查看 / 编辑。
+              </div>
+              <template v-else>
+                <div class="prompt-seg-label">画风 token（只读 · 灰显）</div>
+                <div class="prompt-seg readonly">{{ promptModal.data.segments?.tokens || '（这一类图片的画风 token 不单独前置, 内嵌在各自的模板里）' }}</div>
+
+                <div class="prompt-seg-label">主体描述（可编辑 · 只改这一段）</div>
+                <textarea v-if="promptModal.mode === 'edit'" v-model="promptModal.subject" class="prompt-seg-input" rows="8" spellcheck="false"></textarea>
+                <div v-else class="prompt-seg readonly">{{ promptModal.data.segments?.subject }}</div>
+
+                <div class="prompt-seg-label">固定尾巴（只读 · 灰显）</div>
+                <div class="prompt-seg readonly">{{ promptModal.data.segments?.tail || '（无）' }}</div>
+
+                <div class="prompt-seg-label">
+                  上次实际送模型的完整 prompt
+                  <button class="btn btn-sm btn-ghost" style="margin-left:8px" @click="copyPromptText(promptModal.data.lastPrompt)">复制</button>
+                </div>
+                <div class="prompt-seg readonly mono">{{ promptModal.data.lastPrompt }}</div>
+
+                <div v-if="promptModal.mode === 'edit'" class="dim" style="font-size:11px;margin-top:10px">
+                  保存只落库, 【不会自动生图】—— 关闭后点『重新生成』才会用新的提示词 (生成要花钱, 由你决定)。
+                </div>
+              </template>
+            </div>
+            <div class="modal-foot">
+              <button class="btn" @click="closePromptModal">{{ promptModal.mode === 'edit' ? '取消' : '关闭' }}</button>
+              <button v-if="promptModalHasOverride" class="btn" :disabled="promptModal.saving" @click="resetPromptOverride">恢复默认</button>
+              <button v-if="promptModal.mode === 'edit'" class="btn btn-primary" :disabled="promptModal.saving" @click="savePromptOverride">
+                {{ promptModal.saving ? '保存中…' : '保存' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- ★ qa-20261130-003: 全量『批量生成首尾帧』的确认框 (花钱入口 → 先确认再发请求; 取消则一个请求都不发) -->
         <div v-if="batchFullConfirmOpen" class="modal-overlay" @click.self="batchFullConfirmOpen = false">
           <div class="modal" style="max-width:560px">
@@ -2996,7 +3062,7 @@ import { toast } from 'vue-sonner'
 import {
   Users, MapPin, Video, ImageIcon, Layers, Mic2, FileText, FolderKanban, Clapperboard, Download, Package, Loader2,
 } from 'lucide-vue-next'
-import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propsAPI, imageAPI, videoAPI, composeAPI, mergeAPI, mediaLibraryAPI, gridAPI, aiConfigAPI, voicesAPI, agentAPI, downloadBinaryFile, autodlResolutionAPI } from '~/composables/useApi'
+import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propsAPI, imageAPI, videoAPI, composeAPI, mergeAPI, mediaLibraryAPI, gridAPI, aiConfigAPI, voicesAPI, agentAPI, downloadBinaryFile, autodlResolutionAPI, promptOverrideAPI } from '~/composables/useApi'
 // ★ Sprint 41 追加单 177: 视频卡片懒加载 (默认只挂封面图, 点了才挂 <video>)
 import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
@@ -3877,6 +3943,89 @@ function onPickTemplate(id: string) {
 
 const regeneratingOne = ref(false)
 const imageViewer = ref({ open: false, src: '', title: '' })
+
+// ★ msg-20261208-038: 生图 prompt 查看 / 编辑 (角色 / 道具 / 场景 三类入口)
+type PromptAssetType = 'character' | 'prop' | 'scene'
+const promptModal = ref({
+  open: false,
+  mode: 'view' as 'view' | 'edit',
+  assetType: 'prop' as PromptAssetType,
+  assetId: 0,
+  name: '',
+  loading: false,
+  saving: false,
+  data: null as any,
+  subject: '',
+})
+const promptModalHasOverride = computed(() => !!promptModal.value.data?.hasOverride)
+
+async function openPromptModal(assetType: PromptAssetType, assetId: number, name: string, mode: 'view' | 'edit') {
+  const st = promptModal.value
+  st.open = true
+  st.mode = mode
+  st.assetType = assetType
+  st.assetId = assetId
+  st.name = name || ''
+  st.loading = true
+  st.data = null
+  st.subject = ''
+  try {
+    const data: any = await promptOverrideAPI.get(assetType, assetId)
+    st.data = data
+    st.subject = data?.overrideSubject || data?.segments?.subject || ''
+  } catch (err: any) {
+    toast.error(err?.message || '读取 prompt 失败')
+    st.open = false
+  } finally {
+    st.loading = false
+  }
+}
+
+function closePromptModal() {
+  promptModal.value.open = false
+}
+
+async function savePromptOverride() {
+  const st = promptModal.value
+  st.saving = true
+  try {
+    await promptOverrideAPI.save(st.assetType, st.assetId, { subject: st.subject })
+    toast.success('已保存 —— 点『重新生成』后生效')
+    const data: any = await promptOverrideAPI.get(st.assetType, st.assetId)
+    st.data = data
+    st.subject = data?.overrideSubject || data?.segments?.subject || ''
+    st.mode = 'view'
+  } catch (err: any) {
+    toast.error(err?.message || '保存失败')
+  } finally {
+    st.saving = false
+  }
+}
+
+async function resetPromptOverride() {
+  const st = promptModal.value
+  st.saving = true
+  try {
+    await promptOverrideAPI.clear(st.assetType, st.assetId)
+    toast.success('已恢复默认 —— 下次重新生成用原提示词')
+    const data: any = await promptOverrideAPI.get(st.assetType, st.assetId)
+    st.data = data
+    st.subject = data?.overrideSubject || data?.segments?.subject || ''
+  } catch (err: any) {
+    toast.error(err?.message || '恢复默认失败')
+  } finally {
+    st.saving = false
+  }
+}
+
+async function copyPromptText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text || '')
+    toast.success('已复制')
+  } catch {
+    toast.error('复制失败 —— 请手动选中复制')
+  }
+}
 // 制作 tab 临时覆盖的图片配置 id（null = 用 episode 锁定），key 为 prodTab 值
 // 制作 tab 临时覆盖的图片配置 value (null = 用 episode 锁定), key 为 prodTab 值
 // value 格式: "<configId>:<modelName>" 复合格式 (Phase 2a 后多模型展开)
@@ -6403,6 +6552,15 @@ onMounted(() => { refresh(); loadAutodlResolutionTiers() })
 .asset-name { font-size: 13px; font-weight: 600; }
 .asset-meta { font-size: 11px; }
 .asset-foot { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-top: 1px solid var(--border); }
+
+/* ★ msg-20261208-038: 图片卡片下方的『查看/编辑 prompt』按钮行 + prompt 三段弹层 */
+.asset-prompt-row { display: flex; gap: 6px; padding: 0 10px 8px; }
+.asset-prompt-row .btn { font-size: 10px; padding: 3px 7px; }
+.prompt-seg-label { font-size: 11px; color: var(--text-2); margin: 10px 0 4px; display: flex; align-items: center; }
+.prompt-seg { font-size: 12px; line-height: 1.55; border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; word-break: break-word; }
+.prompt-seg.readonly { background: var(--bg-2); color: var(--text-2); }
+.prompt-seg.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; }
+.prompt-seg-input { width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.55; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-1); color: var(--text-0); resize: vertical; }
 
 /* ★ msg-20261130-004: 分镜列表勾选框 + 勾选范围批量菜单 */
 .frame-pick-box {

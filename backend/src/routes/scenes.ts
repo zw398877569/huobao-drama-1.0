@@ -5,6 +5,8 @@ import { success, created, badRequest, now } from '../utils/response.js'
 import { generateImage } from '../services/image-generation.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
+// ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
+import { applyPromptOverride } from '../services/prompt-override-service.js'
 import { logTaskError, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 const app = new Hono()
@@ -60,13 +62,15 @@ app.post('/:id/generate-image', async (c) => {
   const [drama] = db.select({ style: schema.dramas.style })
     .from(schema.dramas).where(eq(schema.dramas.id, scene.dramaId)).all()
   const prompt = await sanitizeImagePrompt(rawPrompt, { kind: 'scene', style: drama?.style ?? null })
+  // ★ msg-20261208-038: 套用 prompt 覆盖层 (覆盖层为空 ⇒ 原样返回, 与改动前逐字一致 · AC2)
+  const effectivePrompt = applyPromptOverride('scene', id, drama?.style ?? null, prompt)
   try {
     logTaskStart('SceneImage', 'generate', { sceneId: id, episodeId: ep.id, dramaId: scene.dramaId, location: scene.location })
     db.update(schema.scenes).set({ status: 'processing', updatedAt: now() }).where(eq(schema.scenes.id, id)).run()
     // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
     const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)
     const effectiveConfigId = explicitConfigId ?? ep.imageConfigId
-    const genId = await generateImage({ sceneId: id, dramaId: scene.dramaId, prompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
+    const genId = await generateImage({ sceneId: id, dramaId: scene.dramaId, prompt: effectivePrompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
     logTaskSuccess('SceneImage', 'generate', { sceneId: id, generationId: genId })
     return success(c, { image_generation_id: genId })
   } catch (err: any) {

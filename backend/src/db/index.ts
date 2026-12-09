@@ -418,6 +418,21 @@ sqlite.exec(`
   -- ★ Sprint 57 T2-A (PM msg-20261123-226): cron 调度档位表 (应跑 N 的来源)
   --   slots = 逗号分隔的 HHMM (与 cron-guard.sh 同源格式, 例 '2200,2300,0000,0100')
   --   ★ 时区一律 Asia/Shanghai (跨天档位 22:45/00:45 按 UTC 会算错一天)
+  -- ★ msg-20261208-038: prompt 覆盖层 (角色 / 道具 / 场景 三类)
+  --   ★ 独立表 ⇒ 不动 characters / props / scenes 的任何现有列; 存量行零影响。
+  --   ★ 唯一索引 (asset_type, asset_id) ⇒ 一个资产只有一条覆盖层 (三类 id 各自独立)。
+  CREATE TABLE IF NOT EXISTS prompt_overrides (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_type TEXT NOT NULL,
+    asset_id INTEGER NOT NULL,
+    drama_id INTEGER,
+    subject_override TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_overrides_asset
+    ON prompt_overrides (asset_type, asset_id);
+
   CREATE TABLE IF NOT EXISTS cron_schedules (
     task_name TEXT PRIMARY KEY,
     slots TEXT NOT NULL,

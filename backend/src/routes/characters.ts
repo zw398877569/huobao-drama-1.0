@@ -17,6 +17,8 @@ import { extractGenderTrait, ensureGenderInPrompt } from '../utils/gender-guard.
 import { stripPropsFromAppearance } from '../utils/prop-guard.js'
 import { logTaskError, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { getStylePreset } from '../services/negative-prompt-presets.js'
+// ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
+import { applyPromptOverride } from '../services/prompt-override-service.js'
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261208-029: 非人角色豁免 —— 标记后立绘不注入角色美学正向 token (纯函数闸门)
 import { decidePortraitAesthetic } from '../utils/character-aesthetic-gate.js'
@@ -269,12 +271,14 @@ app.post('/:id/generate-image', async (c) => {
     characterId: id,
     dramaId: char.dramaId,
   })
+  // ★ msg-20261208-038: 套用 prompt 覆盖层 (覆盖层为空 ⇒ 原样返回, 与改动前逐字一致 · AC2)
+  const effectivePrompt = applyPromptOverride('character', id, drama?.style ?? null, prompt)
   try {
     logTaskStart('CharacterImage', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
     // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
     const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)
     const effectiveConfigId = explicitConfigId ?? ep.imageConfigId
-    const genId = await generateImage({ characterId: id, dramaId: char.dramaId, prompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
+    const genId = await generateImage({ characterId: id, dramaId: char.dramaId, prompt: effectivePrompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
     logTaskSuccess('CharacterImage', 'generate', { characterId: id, generationId: genId })
     return success(c, { image_generation_id: genId })
   } catch (err: any) {
@@ -349,11 +353,13 @@ app.post('/batch-generate-images', async (c) => {
       characterId: cid,
       dramaId: char.dramaId,
     })
+    // ★ msg-20261208-038: 批量路径同样套用覆盖层 (每个角色各用自己的那条)
+    const effectivePrompt = applyPromptOverride('character', cid, dramaStyleMap.get(char.dramaId)?.slug || null, prompt)
     try {
       // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
       const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)
       const effectiveConfigId = explicitConfigId ?? ep.imageConfigId
-      const genId = await generateImage({ characterId: cid, dramaId: char.dramaId, prompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
+      const genId = await generateImage({ characterId: cid, dramaId: char.dramaId, prompt: effectivePrompt, configId: effectiveConfigId ?? undefined, model: explicitModel })
       results.push(genId)
     } catch {}
   }

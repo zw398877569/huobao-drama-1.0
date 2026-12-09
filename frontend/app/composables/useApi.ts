@@ -139,6 +139,21 @@ export const propsAPI = {
   generateImage: (id: number, episodeId: number, configId?: number | string | null) => api.post(`/props/${id}/generate-image`, { episode_id: episodeId, config_id: configId }),
 }
 
+/**
+ * ★ msg-20261208-038: 生图 prompt 覆盖层 (角色 / 道具 / 场景 三类)
+ *   · get   → 上次实际送模型的 prompt + 当前生效的主体描述 + 三段拆分
+ *   · save  → 只写覆盖层 (【绝不】触发生成 —— 生成扣费只由用户点『重新生成』触发)
+ *   · clear → 清空覆盖层 (恢复默认)
+ */
+export const promptOverrideAPI = {
+  get: (assetType: 'character' | 'prop' | 'scene', assetId: number) =>
+    api.get(`/prompt-overrides/${assetType}/${assetId}`),
+  save: (assetType: 'character' | 'prop' | 'scene', assetId: number, body: { subject: string }) =>
+    api.put(`/prompt-overrides/${assetType}/${assetId}`, body),
+  clear: (assetType: 'character' | 'prop' | 'scene', assetId: number) =>
+    api.del(`/prompt-overrides/${assetType}/${assetId}`),
+}
+
 export const imageAPI = {
   get: (id: number) => api.get(`/images/${id}`),
   generate: (d: any) => api.post('/images', d),
