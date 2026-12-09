@@ -280,8 +280,10 @@ check('schema 里两列都在',
 
 // 基线对比: ★ 用【固定基线 commit】比, 不用【只看未提交改动】的写法 (026 单踩过)
 const IMPL_FILE = 'backend/src/utils/character-alias.ts'
+// ★ qa-20261209-001: 用【新增该锚点文件的 commit】定位本单 commit (--diff-filter=A) ——
+//   『最后一次改动』会被后续单子碰一下锚点文件就打乱 (哪怕只是改这个断言脚本本身)。
 function implCommit(): string | null {
-  const c = gitOut(`git log -1 --format=%H -- ${IMPL_FILE}`)
+  const c = gitOut(`git log --diff-filter=A -1 --format=%H -- ${IMPL_FILE}`)
   return c || null
 }
 function changedFiles(): { base: string; files: string[] } {
