@@ -19,7 +19,11 @@ import {
   MODERATION_BLOCKED_MESSAGE,
   MODERATION_SOFTEN_NOOP_MESSAGE,
   MODERATION_PROMPT_SECTION_HEADER,
+  // ★ msg-20261209-039: 命中片段段落 —— 错误信息里要能指到【哪一类 / 原文哪一段】(AC5)
+  MODERATION_HIT_SECTION_HEADER,
+  describeSoftenHits,
   type ImageAttemptOutcome,
+  type SoftenAppliedEntry,
 } from '../utils/image-moderation-soften.js'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词)
 import { buildNegativePrompt } from './negative-prompt-presets.js'
@@ -151,6 +155,8 @@ async function processImageGeneration(id: number, config: AIConfig) {
     const promptCache: { english: string | null } = { english: null }
     // ★ msg-20261208-037: 软化前原文的缓存 —— 第二次请求要送的那份 prompt 与上一次逐字可比 (AC3)。
     const baseCache: { text: string | null } = { text: null }
+    // ★ msg-20261209-039: 软化命中明细缓存 —— 落库错误信息要能指到【哪一类 / 原文哪一段】(AC5)。
+    const softenCache: { applied: SoftenAppliedEntry[] | null } = { applied: null }
     const attemptResult = await runImageGenerationAttempts(
       (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache),
       {
@@ -159,7 +165,10 @@ async function processImageGeneration(id: number, config: AIConfig) {
         resolveRetryPrompt: async () => {
           const base = await resolveBasePrompt(id, promptCache, baseCache)
           if (!base) return null
-          return softenImagePrompt(base).text
+          const softened = softenImagePrompt(base)
+          // ★ msg-20261209-039: 把命中明细留下来 (落库错误信息要用)
+          softenCache.applied = softened.applied
+          return softened.text
         },
       },
     )
@@ -176,9 +185,14 @@ async function processImageGeneration(id: number, config: AIConfig) {
     // ★ msg-20261208-037 AC4: 被拒时把【本次实际送模型的完整 prompt】带进错误信息 ——
     //   用户不用再人肉翻 flow-log 就能看到是哪一句踩了雷。
     const sentPrompt = String(outcome.sentPrompt || '')
+    // ★ msg-20261209-039 AC5: 错误信息里追加【本次软化命中的措辞】——
+    //   指到【哪一类 / 原文哪一段】; 没命中时明确说『未命中任何已声明的软化类别』。
+    const hitSection = isModeration
+      ? `\n\n${MODERATION_HIT_SECTION_HEADER}\n${describeSoftenHits(softenCache.applied || [])}`
+      : ''
     const errorMsg = (isModeration && sentPrompt)
-      ? `${errorHead}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
-      : errorHead
+      ? `${errorHead}${hitSection}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
+      : (isModeration ? `${errorHead}${hitSection}` : errorHead)
     const failureStatus = isModeration ? MODERATION_BLOCKED_STATUS : 'failed'
     logTaskError('ImageTask', 'process', {
       id,

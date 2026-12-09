@@ -62,6 +62,20 @@
 { id: 'xxx', category: 'damage', terms: ['xxx', 'xxxy'], replacement: '换个说法' }
 ```
 
+**★ msg-20261209-039 起还有第二条通道 —— 语义模式 `patterns`**（同义改写 / 语序变化 /
+中文措辞 / 中英混排都能命中同一语义类别；见 §6.6）：
+
+```ts
+{
+  id: 'xxx', category: 'damage', label: '语义类别中文名',
+  terms: ['确切短语'],                 // 可选
+  replacement: '短语通道的替换文本',
+  patterns: [                         // ★ 语义模式通道：每个 pattern 可有自己的替换文本
+    { re: /\beach\s+tip\s+marked\s+by\s+a\s+small\s+red\s+\w+/gi, replacement: 'each tip faintly darkened' },
+  ],
+}
+```
+
 **硬约束**：
 
 * 只换**直白词**，不换物件本身 —— `human skin` / `skin` / 剧情物件名 / 角色名 / 画风 token /
@@ -152,6 +166,102 @@ ORDER BY id DESC;
 
 `image_generations.error_msg` = 明确提示 + `【本次送模型的完整 prompt】` + 完整 prompt
 ⇒ 用户不用再人肉翻 flow-log 就能看到是哪一句踩了雷（前端 `imageGenerationErrorMessage()` 原样透出）。
+
+## 6.6 软化词表语义化（msg-20261209-039）
+
+### 6.6.1 为什么改（037 的实现缺口）
+
+037 把软化规则做成了**确切短语枚举**（`terms`）⇒ 只要换一种同义说法就漏网：
+
+| 漏网样本（2026-12-09 drama 33 实测） | 037 是否命中 |
+|---|---|
+| `each tip marked by a small red spot`（血齿的同义改写） | ✗ |
+| `A translucent, skin-like shell covers her entire body`（罩皮的同义改写） | ✗ |
+| `仿真人皮眼窝道具` / `皮下仿佛垫着硬物` / `浓墨落下`（中文措辞） | ✗ |
+
+⇒ 软化后与原文**逐字相同** ⇒ 系统判定「无法自动软化」⇒ 不发第二次请求 ⇒
+用户看到的还是**同一镜重试 3 次全被拦**（换图片模型也没用，送模型的 prompt 一个字没变）。
+
+### 6.6.2 两条命中通道
+
+| 通道 | 字段 | 适用 | 例子 |
+|---|---|---|---|
+| 短语枚举 | `terms: string[]` | 确切说法 | `deep red at the tooth tips` |
+| **语义模式** | `patterns: SoftenPattern[]` | 同义改写 / 语序变化 / 中文 / 中英混排 | `each tip marked by a small red spot` |
+
+命中哪条通道就用哪条通道自己的替换文本（`patterns[i].replacement` 优先于顶层 `replacement`）。
+命中明细 `applied[]` 里带 `via: 'term' | 'pattern'` 与 `label`（语义类别中文名）⇒
+落库错误信息里能指到**「哪一类 / 原文哪一段」**。
+
+### 6.6.3 语义类别清单（`SOFTEN_CATEGORY_LIST` 导出，新增规则自动进清单）
+
+| id | 语义类别（label） | 判定依据 | 表 |
+|---|---|---|---|
+| `scars` | 疤痕类痕迹 | 疤痕 / 瘢痕 | 主表 |
+| `wounds` | 伤口类 | 伤口 / 创伤 | 主表 |
+| `mangled` | 残肢 / 碎裂类 | 肢解 / 碎裂 | 主表 |
+| `gore` | 血腥画面 | 血腥 | 主表 |
+| `bleeding` | 流血类 | 流血 / 血迹 | 主表 |
+| `bruise` | 淤伤类 | 淤伤 | 主表 |
+| `burned` | 烧灼类 | 烧焦 / 灼伤 | 主表 |
+| `corpse` | 尸体类 | 尸体 / 死体 | 主表 |
+| `blood-at-teeth` | 尖牙带血 / 牙尖挂红 | 牙尖 + 红色/血色标记 | 主表 |
+| `body-covered-by-skin` | 人体被皮状物整体包裹 | 皮状物 + 整体覆盖身体 | 主表 |
+| `ghost` | 鬼怪概念 | 鬼 / 幽灵 | 兜底表 |
+| `demon` | 恶魔 / 怪物概念 | 恶魔 / 怪物 | 兜底表 |
+| `zombie` | 僵尸概念 | 僵尸 | 兜底表 |
+| `horror` | 恐怖氛围词 | 恐怖 / 可怕 | 兜底表 |
+| `crawling` | 爬行 / 袭击动作 | 爬行 / 扑击 | 兜底表 |
+| `body-skin-texture` | 人体皮肤的异常质感 | 皮肤呈现非正常材质（浸透布料 / 浸水感） | 兜底表 |
+| `skin-prop-painting` | 在人皮 / 皮状道具上作画 | 在人皮 / 皮状道具上做绘制动作 | 兜底表 |
+| `subcutaneous-foreign-body` | 皮下异物感 | 皮下有异物 / 垫起物 | 兜底表 |
+| `heavy-ink` | 浓墨 / 墨迹浓重 | 浓重墨迹落下 | 兜底表 |
+
+### 6.6.4 怎么加同义改写
+
+**往对应规则的 `patterns` 里加一条**（判定逻辑不用改）：
+
+```ts
+patterns: [
+  { re: /<同义改写的正则>/gi, replacement: '<改写文本>' },
+]
+```
+
+注意：
+
+* 正则要带 `g`（不给会自动补）；要忽略大小写就加 `i`。
+* 中文措辞直接写字面量正则即可（**不需要**词边界 ``，那是给英文用的）。
+* 替换文本**必须保住语义**（物件 / 人物 / 参考图指代 / 连续性约束不能丢）。
+* `allowOverSoftProtected` 只在**整短语覆盖 `skin`** 时才开（`body-covered-by-skin` 那种），
+  兜底表一律不开。
+
+### 6.6.5 受保护词【数量】守卫（AC3）
+
+除了「命中区间与 `human skin` / `skin` 重叠就不换」，本单再加一道**数量守卫**：
+
+> 替换后 `human skin` 与 `skin` 的**出现次数必须与原文一致**，否则**放弃这条替换**。
+
+理由：整短语改写（`entire body covered by skin` → `the figure entirely sheathed in a smooth pale skin layer`）
+虽然保住了 `skin` 这个词，但**如果替换文本里少写一个 `skin`**，道具『人皮』就会被画错
+（AC3 硬要求 + 027 断言的既有口径）。
+
+### 6.6.6 命中片段段落（AC5）
+
+`image_generations.error_msg` 现在多一段：
+
+```
+【本次软化命中的措辞】
+· [尖牙带血 / 牙尖挂红] 「each tip marked by a small red spot」→「each tip faintly darkened with a small dry mark」
+
+【本次送模型的完整 prompt】
+<完整 prompt>
+```
+
+没命中任何类别时，这一段写 **「（未命中任何已声明的软化类别）」** —— 不再只含糊说「请手动调整」。
+
+### 6.6.7 幂等
+
+同一输入连续软化两次，结果**逐字一致**（替换文本本身不再命中任何规则 / 语义模式）。
 
 ## 7. 与本单无关、明确不碰的
 

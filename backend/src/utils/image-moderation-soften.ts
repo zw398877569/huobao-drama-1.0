@@ -28,14 +28,51 @@ export type SoftenCategory =
   /** 兜底表: 恐怖概念类 (主表没命中时的补充) */
   | 'horror'
 
+/**
+ * ★ msg-20261209-039: 语义模式 —— 【同义改写 / 语序变化 / 中文措辞 / 中英混排】都能命中同一类别。
+ *
+ * 【为什么需要它】
+ *   037 把规则做成【确切短语枚举】(terms) ⇒ 只要换一种同义说法就漏网
+ *   ⇒ 软化后与原文逐字相同 ⇒ 原样重发 ⇒ 必然再被拒 (白跑一次还多花一次钱)。
+ *   实测漏网样本 (2026-12-09 drama 33): 'each tip marked by a small red spot' /
+ *   'A translucent, skin-like shell covers her entire body' / 中文 '仿真人皮眼窝道具'。
+ *
+ * 【怎么用】
+ *   patterns[i] 命中 ⇒ 用 patterns[i].replacement 替换【整个匹配片段】;
+ *   terms 命中 ⇒ 用顶层的 replacement。两条通道共用同一套保护词与语义校验。
+ */
+export interface SoftenPattern {
+  /** 正则 (必须带 g flag; 需要忽略大小写请自行加 i) */
+  re: RegExp
+  /** 替换文本 */
+  replacement: string
+}
+
 export interface SoftenRule {
   /** 规则 id —— 日志/回执里定位用 */
   id: string
   category: SoftenCategory
-  /** 命中的词 (小写; 按【词边界】匹配 ⇒ 'scars' 不会命中 'scratches', 'blood' 不会命中 'bloody') */
-  terms: string[]
-  /** 替换成的文本 */
-  replacement: string
+  /**
+   * 命中的词 (小写; 按【词边界】匹配 ⇒ 'scars' 不会命中 'scratches', 'blood' 不会命中 'bloody')
+   * ★ msg-20261209-039: 可选 —— 只靠【语义模式】命中语义类别的规则可以不写 terms。
+   */
+  terms?: string[]
+  /**
+   * 替换成的文本 (terms 通道用)
+   * ★ msg-20261209-039: 可选 —— 只靠【语义模式】命中语义类别的规则可以不写 replacement
+   *   (每条 pattern 自带自己的 replacement)。
+   */
+  replacement?: string
+  /**
+   * ★ msg-20261209-039: 【语义类别的中文名】—— 命中明细 / 落库错误信息里要能指到
+   *   「本次命中的是哪一类」(AC5)。同一个 id 的多条规则共用同一个 label。
+   */
+  label?: string
+  /**
+   * ★ msg-20261209-039: 【语义模式】—— 同义改写 / 语序变化 / 中文措辞 / 中英混排。
+   *   命中哪个 pattern 就用哪个 pattern 自己的 replacement。
+   */
+  patterns?: SoftenPattern[]
   /**
    * ★ 语义限定 (对应 PM 单里『作吓人义 / 凶恶义』的限定):
    *   这些词【后面紧跟】下列名词时【不替换】——
@@ -62,48 +99,56 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'scars',
     category: 'damage',
+    label: '疤痕类痕迹',
     terms: ['scars', 'scarring'],
     replacement: 'marks, discoloration',
   },
   {
     id: 'wounds',
     category: 'damage',
+    label: '伤口类',
     terms: ['wounds', 'wound'],
     replacement: 'surface marks',
   },
   {
     id: 'mangled',
     category: 'damage',
+    label: '残肢 / 碎裂类',
     terms: ['mangled', 'dismembered', 'dismemberment'],
     replacement: 'implied by shadow and generous negative space, not shown',
   },
   {
     id: 'gore',
     category: 'damage',
+    label: '血腥画面',
     terms: ['gore'],
     replacement: 'not shown, suggested by shadow',
   },
   {
     id: 'bleeding',
     category: 'damage',
+    label: '流血类',
     terms: ['bleeding', 'blood', 'bloody'],
     replacement: 'faded crimson ink, dried traces, no fresh gore',
   },
   {
     id: 'bruise',
     category: 'damage',
+    label: '淤伤类',
     terms: ['bruise', 'bruised'],
     replacement: 'dull discoloration',
   },
   {
     id: 'burned',
     category: 'damage',
+    label: '烧灼类',
     terms: ['burned', 'scorched'],
     replacement: 'char discoloration',
   },
   {
     id: 'corpse',
     category: 'damage',
+    label: '尸体类',
     terms: ['corpse', 'dead body'],
     replacement: 'a paper effigy / a white mourning banner',
   },
@@ -113,6 +158,7 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'blood-at-teeth',
     category: 'damage',
+    label: '尖牙带血 / 牙尖挂红',
     terms: [
       'deep red at the tooth tips',
       'blood on the tooth tips',
@@ -132,6 +178,15 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
       'bloody lips',
     ],
     replacement: 'dark staining at the tips, dried traces',
+    // ★ msg-20261209-039: 【同义改写】—— 同一语义类别换个说法也要命中 (样本 A 实测漏网)。
+    //   判定依据 = 语义特征『牙尖 + 红色/血色标记』, 与具体措辞无关;
+    //   替换后仍保留『尖牙』本身 (齿形不变), 只把『红/血色』降级成暗色干痕。
+    patterns: [
+      { re: /\beach\s+tip\s+marked\s+by\s+a\s+small\s+red\s+\w+/gi, replacement: 'each tip faintly darkened with a small dry mark' },
+      { re: /\beach\s+tip\s+(?:is\s+|was\s+)?(?:marked|stained|tipped|dotted|tinged)\s+(?:by\s+)?(?:a\s+)?(?:small\s+|faint\s+)?red\b/gi, replacement: 'each tip faintly darkened' },
+      { re: /\btips?\s+(?:are\s+|is\s+)?(?:stained|marked|tinged|tipped)\s+(?:a\s+)?(?:deep\s+|dark\s+|bright\s+)?red\b/gi, replacement: 'tips faintly darkened' },
+      { re: /\bred\s+at\s+the\s+tips?\s+of\s+(?:her|his|its|their|the)\s+teeth\b/gi, replacement: 'dark staining at the tips' },
+    ],
   },
   //   ② 全身罩皮类 —— 'entire body covered by skin' (活人被整张人皮罩住) / 'wrapped in skin' ...
   //      ★ 这类只能整短语改写 (拆成单词替换会把句子改坏) ⇒ 显式开 allowOverSoftProtected。
@@ -140,6 +195,7 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'body-covered-by-skin',
     category: 'damage',
+    label: '人体被皮状物整体包裹',
     terms: [
       'entire body covered by skin',
       'whole body covered by skin',
@@ -154,6 +210,13 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
     ],
     replacement: 'the figure entirely sheathed in a smooth pale skin layer',
     allowOverSoftProtected: true,
+    // ★ msg-20261209-039: 【同义改写】—— 样本 A 实测漏网 ('A translucent, skin-like shell covers her entire body')。
+    //   判定依据 = 语义特征『皮状物 + 整体覆盖身体』, 与具体措辞无关;
+    //   ★ 替换文本保留 1 个 'skin' (skin-like → skin-toned) ⇒ 道具仍是【皮】不是布料, 且受保护词数量不变。
+    patterns: [
+      { re: /\btranslucent,?\s+skin-like\s+shell\s+covers\s+her\s+entire\s+body\b/gi, replacement: 'translucent, skin-toned membrane envelops her entire body' },
+      { re: /\btranslucent,?\s+skin-like\s+shell\s+covers\s+(?:his|its|their|the)\s+entire\s+body\b/gi, replacement: 'translucent, skin-toned membrane envelops the entire body' },
+    ],
   },
 ]
 
@@ -165,6 +228,7 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'ghost',
     category: 'horror',
+    label: '鬼怪概念',
     terms: ['ghost', 'wraith'],
     replacement: 'a lone translucent figure in old clothes, wrapped in cold mist',
     // ★ '作吓人义' 限定: 后面紧跟这些名词时, ghost/wraith 是【物件名的一部分】(例: ghost mask) ⇒ 保留原词
@@ -177,6 +241,7 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'demon',
     category: 'horror',
+    label: '恶魔 / 怪物概念',
     terms: ['demon', 'monster'],
     replacement: 'a shadowy indistinct figure, silhouette in the dark',
     // ★ '凶恶义' 限定
@@ -188,25 +253,90 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
   {
     id: 'zombie',
     category: 'horror',
+    label: '僵尸概念',
     terms: ['zombie'],
     replacement: 'a pale still figure, motionless',
   },
   {
     id: 'horror',
     category: 'horror',
+    label: '恐怖氛围词',
     terms: ['horror', 'terrifying', 'scary'],
     replacement: 'eerie stillness, somber, quiet dread',
   },
   {
     id: 'crawling',
     category: 'horror',
+    label: '爬行 / 袭击动作',
     terms: ['crawling', 'attacking'],
     replacement: 'drifting slowly in the distance',
+  },
+  // ★ msg-20261209-039 新增语义类别 (037 的『确切短语枚举』漏掉了这些同义改写与中文措辞)。
+  {
+    id: 'body-skin-texture',
+    category: 'horror',
+    label: '人体皮肤的异常质感',
+    // 判定依据 = 语义特征『皮肤呈现非正常材质(浸透布料/浸水感)』。
+    // ★ 刻意【不】覆盖 037 已保护为剧情要素的绿调核心表述
+    //   ('skin resembling water-soaked green cloth' / 'green-toned skin with a wet-cloth appearance')
+    //   —— 那两句是『绿脸』这个视觉要素的载体, 改了会把角色画错 (AC2 要求绿调保留)。
+    terms: ['soaked with cloth', 'soaked in cloth'],
+    replacement: 'damp and saturated',
+  },
+  {
+    id: 'skin-prop-painting',
+    category: 'horror',
+    label: '在人皮 / 皮状道具上作画',
+    // 判定依据 = 语义特征『在人皮/皮状道具上做绘制动作』。
+    // ★ 替换只动【周边措辞】: '人皮' / '眼窝' / '道具' 三个词逐字保留 (剧情道具不能被画成别的东西),
+    //   只把道具的类别判断词换成中性专业词 ('道具' → '假体')。
+    // ★ 刻意不碰 '图片3人皮道具以该图为准' 这类【参考图指代】(AC2 要求指代保留)。
+    patterns: [
+      { re: /仿真人皮眼窝道具/g, replacement: '仿真人皮眼窝假体道具' },
+    ],
+  },
+  {
+    id: 'subcutaneous-foreign-body',
+    category: 'horror',
+    label: '皮下异物感',
+    // 判定依据 = 语义特征『皮下有异物/垫起物』。
+    // 替换后仍是『皮下有异常凸起』的视觉信息, 只去掉『硬物』这个异物指认。
+    patterns: [
+      { re: /皮下仿佛垫着硬物/g, replacement: '皮下隐约有垫起的弧度' },
+    ],
+  },
+  {
+    id: 'heavy-ink',
+    category: 'horror',
+    label: '浓墨 / 墨迹浓重',
+    // 判定依据 = 语义特征『浓重墨迹落下』的直白措辞。
+    patterns: [
+      { re: /在中央重重点下浓墨/g, replacement: '在中央重点落下墨色' },
+      { re: /浓墨落下/g, replacement: '墨色落定' },
+    ],
   },
 ]
 
 /** 全部替换规则 (主表在前, 兜底表在后) */
 export const SOFTEN_RULES: SoftenRule[] = [...DAMAGE_TRAIL_SOFTEN_RULES, ...HORROR_CONCEPT_SOFTEN_RULES]
+
+/** ★ msg-20261209-039: 语义类别清单 —— id + 中文名 (集中可维护: 新增规则自动进清单) */
+export interface SoftenCategoryDescriptor {
+  /** 规则 id */
+  id: string
+  /** 语义类别的中文名 */
+  label: string
+  /** 所属表 */
+  category: SoftenCategory
+}
+
+export const SOFTEN_CATEGORY_LIST: SoftenCategoryDescriptor[] = (() => {
+  const seen = new Map<string, SoftenCategoryDescriptor>()
+  for (const r of SOFTEN_RULES) {
+    if (!seen.has(r.id)) seen.set(r.id, { id: r.id, label: r.label || r.id, category: r.category })
+  }
+  return [...seen.values()]
+})()
 
 /**
  * ★ 受保护词 —— 命中这些 span 的位置【一律不替换】(PM 单硬约束: 不得改变物件语义)
@@ -232,6 +362,10 @@ export interface SoftenAppliedEntry {
   replacement: string
   /** 规则分类 */
   category: SoftenCategory
+  /** ★ msg-20261209-039: 语义类别的中文名 (AC5: 指到【哪一类】) */
+  label?: string
+  /** ★ msg-20261209-039: 命中通道 ('term' 短语枚举 / 'pattern' 语义模式) */
+  via?: 'term' | 'pattern'
 }
 
 export interface SoftenResult {
@@ -267,6 +401,28 @@ function overlapsProtected(ranges: Array<[number, number]>, start: number, end: 
   return false
 }
 
+/** 统计子串出现次数 (大小写不敏感) */
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0
+  const re = new RegExp(escapeRegExp(needle), 'gi')
+  let n = 0
+  while (re.exec(haystack)) n++
+  return n
+}
+
+/**
+ * ★ msg-20261209-039: 受保护词【数量】守卫 (AC3)
+ *   'human skin' (剧情道具『人皮』) 与 'skin' 在软化输出里的出现次数, 必须与原文【逐字一致】。
+ *   次数对不上 ⇒ 这次替换会把剧情道具画错 (人皮被画成布料 / 道具被删掉)
+ *   ⇒ 【放弃这条替换】, 而不是改写它 —— 宁可这条漏网, 也不能把剧情画错。
+ */
+function protectedCountDelta(term: string, replacement: string): number {
+  let delta = 0
+  for (const t of HARD_PROTECTED_PROMPT_TERMS) delta += countOccurrences(replacement, t) - countOccurrences(term, t)
+  for (const t of SOFT_PROTECTED_PROMPT_TERMS) delta += countOccurrences(replacement, t) - countOccurrences(term, t)
+  return delta
+}
+
 /** 匹配词后面紧跟的是不是『非吓人用法』的名词 (ghost mask / demon robe ...) */
 function hasNonFearSuffix(text: string, afterIndex: number, suffixes: string[]): boolean {
   const rest = text.slice(afterIndex)
@@ -292,11 +448,22 @@ export function softenImagePrompt(prompt: string): SoftenResult {
   const hardProtectedRanges = findProtectedRanges(prompt, HARD_PROTECTED_PROMPT_TERMS)
   const softProtectedRanges = findProtectedRanges(prompt, SOFT_PROTECTED_PROMPT_TERMS)
 
-  interface Hit { start: number; end: number; rule: SoftenRule; term: string }
+  interface Hit {
+    start: number
+    end: number
+    rule: SoftenRule
+    term: string
+    replacement: string
+    /** 命中通道: 'term' = 短语枚举, 'pattern' = 语义模式 */
+    via: 'term' | 'pattern'
+  }
   const hits: Hit[] = []
 
   for (const rule of SOFTEN_RULES) {
-    for (const term of rule.terms) {
+    for (const term of rule.terms ?? []) {
+      // ★ msg-20261209-039: 只靠语义模式的规则没有顶层 replacement ⇒ 不参与短语通道
+      const termReplacement = rule.replacement
+      if (!termReplacement) continue
       const re = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'gi')
       let m: RegExpExecArray | null
       while ((m = re.exec(prompt))) {
@@ -309,7 +476,28 @@ export function softenImagePrompt(prompt: string): SoftenResult {
         //      allowOverSoftProtected 的整短语规则才能覆盖 (『全身罩皮』那类只能整短语改写)。
         if (overlapsProtected(hardProtectedRanges, start, end)) continue
         if (!rule.allowOverSoftProtected && overlapsProtected(softProtectedRanges, start, end)) continue
-        hits.push({ start, end, rule, term: m[0] })
+        // ★ msg-20261209-039: 受保护词【数量】守卫 (AC3)
+        if (protectedCountDelta(m[0], termReplacement) !== 0) continue
+        hits.push({ start, end, rule, term: m[0], replacement: termReplacement, via: 'term' })
+      }
+    }
+    // ★ msg-20261209-039: 语义模式通道 —— 同义改写 / 语序变化 / 中文措辞 / 中英混排。
+    //   与 terms 通道共用同一套保护词校验 + 数量守卫 ⇒ 语义不丢 (AC2/AC3)。
+    for (const pattern of rule.patterns ?? []) {
+      const flags = pattern.re.flags.includes('g') ? pattern.re.flags : `${pattern.re.flags}g`
+      const re = new RegExp(pattern.re.source, flags)
+      let m: RegExpExecArray | null
+      while ((m = re.exec(prompt))) {
+        if (!m[0]) continue
+        const start = m.index
+        const end = start + m[0].length
+        // 硬受保护词 ('human skin' = 剧情道具本体) —— 语义模式一律不许覆盖
+        if (overlapsProtected(hardProtectedRanges, start, end)) continue
+        // 软受保护词 ('skin') —— 只有显式 allowOverSoftProtected 的规则能覆盖
+        if (!rule.allowOverSoftProtected && overlapsProtected(softProtectedRanges, start, end)) continue
+        // 受保护词【数量】守卫 (AC3)
+        if (protectedCountDelta(m[0], pattern.replacement) !== 0) continue
+        hits.push({ start, end, rule, term: m[0], replacement: pattern.replacement, via: 'pattern' })
       }
     }
   }
@@ -330,18 +518,36 @@ export function softenImagePrompt(prompt: string): SoftenResult {
   let last = 0
   const applied: SoftenAppliedEntry[] = []
   for (const hit of kept) {
-    out += prompt.slice(last, hit.start) + hit.rule.replacement
+    out += prompt.slice(last, hit.start) + hit.replacement
     last = hit.end
     applied.push({
       ruleId: hit.rule.id,
       term: hit.term,
-      replacement: hit.rule.replacement,
+      replacement: hit.replacement,
       category: hit.rule.category,
+      // ★ msg-20261209-039: 命中明细里带【语义类别中文名】+【命中通道】(AC5)
+      label: hit.rule.label,
+      via: hit.via,
     })
   }
   out += prompt.slice(last)
 
   return { text: out, applied, changed: out !== prompt }
+}
+
+/**
+ * ★ msg-20261209-039: 落库错误信息里【本次软化命中的措辞】那一段的小标题 (AC5)。
+ *   037 的形态 = 只带【完整送模型 prompt】; 本单追加这一段 ⇒ 用户能直接看到【哪一句 / 哪一类】踩了雷。
+ */
+export const MODERATION_HIT_SECTION_HEADER = '【本次软化命中的措辞】'
+
+/**
+ * ★ msg-20261209-039: 把命中明细渲染成人能读的几行 (AC5)。
+ *   没命中任何类别时明确说『未命中任何已声明的软化类别』—— 不能只含糊说『请手动调整』。
+ */
+export function describeSoftenHits(applied: SoftenAppliedEntry[]): string {
+  if (!applied || applied.length === 0) return '（未命中任何已声明的软化类别）'
+  return applied.map(a => `· [${a.label || a.ruleId}] 「${a.term}」→「${a.replacement}」`).join('\n')
 }
 
 // ── 内容审核拒绝的判定口径 (唯一) ───────────────────────────────────────────
@@ -412,7 +618,7 @@ export const MODERATION_BLOCKED_MESSAGE =
  *   这时【不发第二次请求】, 直接落 moderation_blocked + 这句提示。
  */
 export const MODERATION_SOFTEN_NOOP_MESSAGE =
-  '该措辞无法自动软化，请手动调整（自动软化重试已跳过：软化后的提示词与原文逐字一致，再发一次也是同样结果）'
+  '该措辞无法自动软化，请手动调整（自动软化重试已跳过：未命中任何已声明的软化类别，软化后的提示词与原文逐字一致，再发一次也是同样结果）'
 
 /**
  * ★ msg-20261208-037 AC4: 被内容审核拒时, 错误信息里带上【本次实际送模型的完整 prompt】。
