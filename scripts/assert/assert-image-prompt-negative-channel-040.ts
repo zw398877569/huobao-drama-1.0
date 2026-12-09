@@ -64,7 +64,9 @@ const NEG_LIST = [
   'no text',
 ]
 
-function main() {
+// ★ main 必须是 async —— 结尾是 main().catch(...)(039 单踩过: 同步 main ⇒ undefined.catch
+//   ⇒ 进程 exit 1, 但断言内部统计却是「N 通过 / 0 失败」—— 看着绿, 实际红)。
+async function main() {
   // ── A 反向清单型措辞剥离 (AC1) ─────────────────────────────────────────
   group('A 反向清单型措辞剥离 (AC1)')
   const scene = stripNegativeListPhrases(SCENE_873)

@@ -337,13 +337,18 @@ async function runSingleImageAttempt(
       const negativeListStrip = supportsNegative ? stripNegativeListPhrases(finalPrompt) : null
       const promptForProvider = negativeListStrip ? negativeListStrip.text : finalPrompt
       const negativeForProvider = supportsNegative
-        ? (mergeNegativePrompts(genRecord.negativePrompt || '', negativeListStrip?.stripped || []) || null)
+        ? (genRecord.negativePrompt || null)
         : null
+      // ★ msg-20261209-040: 被剥掉的反向清单措辞并进送给 provider 的负词
+      //   (正向通道不再提被排除的对象 ⇒ 负词通道统一承担)
+      const negativeWithStripped = negativeForProvider
+        ? mergeNegativePrompts(negativeForProvider, negativeListStrip?.stripped || [])
+        : negativeForProvider
       const { url, method, headers, body } = adapter.buildGenerateRequest(config, {
         id: genRecord.id,
         model: genRecord.model,
         prompt: promptForProvider,
-        negativePrompt: negativeForProvider,
+        negativePrompt: negativeWithStripped,
         size: genRecord.size,
         frameType: genRecord.frameType,
         referenceImages: resolvedReferenceImages ? JSON.stringify(resolvedReferenceImages) : null,
