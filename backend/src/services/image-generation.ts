@@ -158,17 +158,14 @@ async function processImageGeneration(id: number, config: AIConfig) {
     // ★ msg-20261209-039: 软化命中明细缓存 —— 落库错误信息要能指到【哪一类 / 原文哪一段】(AC5)。
     const softenCache: { applied: SoftenAppliedEntry[] | null } = { applied: null }
     const attemptResult = await runImageGenerationAttempts(
-      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache),
+      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache, softenCache),
       {
         // ★ msg-20261208-037 AC3: 软化后【一个字符都没变】⇒ 状态机跳过第二次请求 (不白跑)。
         //   实测 (2026-12-08 id=882): attemptIndex 0/1 的 prompt 逐字相同 ⇒ 白跑一次请求。
         resolveRetryPrompt: async () => {
           const base = await resolveBasePrompt(id, promptCache, baseCache)
           if (!base) return null
-          const softened = softenImagePrompt(base)
-          // ★ msg-20261209-039: 把命中明细留下来 (落库错误信息要用)
-          softenCache.applied = softened.applied
-          return softened.text
+          return softenImagePrompt(base).text
         },
       },
     )
@@ -280,6 +277,8 @@ async function runSingleImageAttempt(
   ctx: { attemptIndex: number; moderationRetry: boolean },
   promptCache: { english: string | null },
   baseCache: { text: string | null },
+  // ★ msg-20261209-039: 软化命中明细的落点 —— 软化重试真正发生的那一次才写进去
+  softenCache: { applied: SoftenAppliedEntry[] | null },
 ): Promise<ImageAttemptOutcome> {
   // ★ 上游临时错误 (网络抖动 / 模型维护中) 的重试次数 —— 与内容审核软化重试是两套机制, 别混
   const MAX_TRANSIENT_RETRIES = 3
@@ -309,6 +308,9 @@ async function runSingleImageAttempt(
       if (ctx.moderationRetry && finalPrompt) {
         const softened = softenImagePrompt(finalPrompt)
         finalPrompt = softened.text
+        // ★ msg-20261209-039: 命中明细留下来 —— 落库错误信息要指到【哪一类 / 原文哪一段】(AC5)。
+        //   这里才是【真正送出去的那一次】软化 ⇒ 记的是实际送模型的版本。
+        softenCache.applied = softened.applied
         logTaskWarn('ImageTask', 'moderation-soften-applied', {
           id,
           attemptIndex: ctx.attemptIndex,
