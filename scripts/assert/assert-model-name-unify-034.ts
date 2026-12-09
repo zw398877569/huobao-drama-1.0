@@ -186,9 +186,12 @@ function endpointCount(ref?: string): number {
   }
   return sum
 }
+// ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
+//   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
+const OWN_COMMIT = gitOut('git log --format=%H --grep=msg-20261208-034').split('\n').filter(Boolean)[0] || ''
 const baseEp = endpointCount(base)
-const curEp = endpointCount()
-check(`端点数与基线一致 (${curEp} = ${baseEp})`, baseEp > 0 && baseEp === curEp)
+const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
+check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
 
 // @self-check-ignore-start
 const selfSrc = (() => {

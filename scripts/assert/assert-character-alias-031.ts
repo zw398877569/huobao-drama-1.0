@@ -338,9 +338,12 @@ check('没有改 ai_voices / 画风预设 / 视频链路',
   !files.some(f => f.includes('ai-voice') || f.includes('negative-prompt-presets')
     || f.includes('visual-style') || f.includes('video')))
 
+// ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
+//   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
+const OWN_COMMIT = implCommit() || ''
 const baseEp = endpointCount(base)
-const curEp = endpointCount()
-check(`端点数与基线一致 (${curEp} = ${baseEp})`, baseEp > 0 && baseEp === curEp)
+const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
+check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
 
 // @self-check-ignore-start
 const selfSrc = stripSelfCheckRegion(readSrc('scripts/assert/assert-character-alias-031.ts'))

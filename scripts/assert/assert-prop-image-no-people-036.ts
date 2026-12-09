@@ -66,6 +66,9 @@ const FIXTURE_PATH = 'scripts/assert/fixtures/prop-image-no-people-036.json'
 const AGENTS_SRC = readSrc('backend/src/agents/index.ts')
 const EXTRACT_SRC = readSrc('backend/src/agents/tools/extract-tools.ts')
 const SANITIZER_SRC = readSrc('backend/src/utils/prompt-sanitizer.ts')
+// ★ msg-20261208-038 把 kind 硬约束表抽成了独立纯模块 (prompt-sanitizer 仍 import + re-export,
+//   产品链路一字未改) ⇒ 约束表的字面量核对改在真正持有它的模块上做。
+const KIND_SRC = readSrc('backend/src/utils/image-kind-constraints.ts')
 const STYLE_SRC = readSrc('backend/src/utils/visual-style-prompt.ts')
 
 if (!existsSync(resolve(ROOT, FIXTURE_PATH))) {
@@ -121,8 +124,11 @@ check('★ 现象复现: 6 个道具里【有带人的也有不带人的】(与�
 // ══════════════════════════════════════════════════════════════════════
 group('AC2 生图层硬约束 (单个道具 / 无人 / 无手 / 纯色中性背景 / 道具参考图)')
 
-check('★ prompt-sanitizer 的 prop kind 有硬约束 (不再是空串)',
-  /prop:\s*',/.test(SANITIZER_SRC) && !/prop:\s*''/.test(SANITIZER_SRC))
+check('★ kind 硬约束表里的 prop 有硬约束 (不再是空串)',
+  /prop:\s*',/.test(KIND_SRC) && !/prop:\s*''/.test(KIND_SRC))
+check('★ 产品链路未分叉: prompt-sanitizer 仍从 kind-constraints 模块 import + re-export 同一函数',
+  /import \{[^}]*applyKindConstraint[^}]*\} from '\.\/image-kind-constraints\.js'/.test(SANITIZER_SRC)
+  && /export \{[^}]*applyKindConstraint[^}]*\} from '\.\/image-kind-constraints\.js'/.test(SANITIZER_SRC))
 check('★ prop kind 的 LLM 分支规则也写了 (改写阶段就剥掉持有人)',
   /prop:\s*\[/.test(SANITIZER_SRC))
 
@@ -245,16 +251,19 @@ check('do_not_touch: 没碰拆解链路 (step1/step2/step3) 与剧本',
 check('do_not_touch: 没碰 035 单已交付的改动 (删镜保护 / 来源标注)',
   !files.some(f => f.includes('storyboard-split-spec') || f.includes('storyboard-script-source')))
 
+// ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
+//   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
+const OWN_COMMIT = gitOut('git log --format=%H --grep=msg-20261208-036').split('\n').filter(Boolean)[0] || ''
 const baseEp = endpointCount(base)
-const curEp = endpointCount()
-check(`端点数与基线一致 (${curEp} = ${baseEp})`, baseEp > 0 && baseEp === curEp)
+const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
+check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
 
 // 角色 / 场景 / 镜头 的 kind 约束逐字未动 (只升级 prop)
 check('★ 零回归: character / scene 的 kind 硬约束仍在, shot / grid 仍未加 (本单只动 prop)',
-  /character:\s*', plain neutral seamless studio backdrop/.test(SANITIZER_SRC)
-  && /scene:\s*', empty environment/.test(SANITIZER_SRC)
-  && /shot:\s*''/.test(SANITIZER_SRC)
-  && /grid:\s*''/.test(SANITIZER_SRC))
+  /character:\s*', plain neutral seamless studio backdrop/.test(KIND_SRC)
+  && /scene:\s*', empty environment/.test(KIND_SRC)
+  && /shot:\s*''/.test(KIND_SRC)
+  && /grid:\s*''/.test(KIND_SRC))
 check('★ 零回归: 画风层 composeFinalImagePrompt 未被改',
   !files.some(f => f.includes('visual-style-prompt')) && STYLE_SRC.includes('assetKind === \'prop\''))
 

@@ -442,9 +442,12 @@ check('do_not_touch: 没碰画风预设 / 负面词预设 / 配音与生图模�
 check('do_not_touch: 没碰抽取器 prompt (backend/src/agents)',
   !files.some(f => f.includes('backend/src/agents/')))
 
+// ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
+//   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
+const OWN_COMMIT = gitOut('git log --format=%H --grep=msg-20261208-033').split('\n').filter(Boolean)[0] || ''
 const baseEp = endpointCount(base)
-const curEp = endpointCount()
-check(`端点数与基线一致 (${curEp} = ${baseEp})`, baseEp > 0 && baseEp === curEp)
+const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
+check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
 
 // AC10 知识库
 const KB = resolve(process.env.HOME || '', 'Obsidian/claude-memory/projects/huobao-drama-shot-visibility.md')

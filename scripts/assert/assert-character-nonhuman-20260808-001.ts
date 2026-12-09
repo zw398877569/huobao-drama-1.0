@@ -144,9 +144,12 @@ check('没有改前端 (交互形态不动)',
   !files.some(f => f.startsWith('frontend/')))
 check('没有改 schema / 迁移脚本',
   !files.some(f => f.includes('db/schema') || f.includes('db/index') || f.includes('db/migrations')))
+// ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
+//   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
+const OWN_COMMIT = implCommit() || ''
 const baseEp = endpointCount(base)
-const curEp = endpointCount()
-check(`端点数与基线一致 (${curEp} = ${baseEp})`, baseEp > 0 && baseEp === curEp)
+const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
+check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC1~AC3 路由级实测 (临时库 /tmp, 不碰生产库)')
