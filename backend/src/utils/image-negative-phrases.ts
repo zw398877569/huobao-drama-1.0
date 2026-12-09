@@ -134,16 +134,14 @@ export function isNegativeListPhrase(phrase: string): boolean {
  */
 function splitPhrases(text: string): Array<{ body: string; sep: string }> {
   const out: Array<{ body: string; sep: string }> = []
-  const re = /([^,;.、。；\n]+)([,;.、。；\n]?)/g
+  // ★ 在【同一个字符串】上迭代 exec —— 不用 rest.slice() 切片:
+  //   切片会因【开头的分隔符没被计入匹配】而产生偏移 (实测: '...' 前缀被吞,
+  //   后面切出孤立的 'ed' 残片)。body 用 * ⇒ 连续分隔符也能原样保留。
+  const re = /([^,;.、。；\n]*)([,;.、。；\n]?)/g
   let m: RegExpExecArray | null
-  let rest = text
-  while (rest.length > 0) {
-    // ★ 必须重置 lastIndex —— 否则全局正则会从上一次的位置继续匹配, 只会处理前几段 (实测踩过)
-    re.lastIndex = 0
-    m = re.exec(rest)
-    if (!m) break
+  while ((m = re.exec(text)) !== null) {
     out.push({ body: m[1], sep: m[2] || '' })
-    rest = rest.slice(m[0].length)
+    if (m[0].length === 0) re.lastIndex++ // 防零宽匹配死循环
   }
   if (out.length === 0 && text) out.push({ body: text, sep: '' })
   return out
@@ -169,7 +167,7 @@ export function stripNegativeListPhrases(prompt: string): NegativeListStripResul
   for (const p of parts) {
     const body = p.body
     const trimmed = body.trim()
-    if (!trimmed) { keptBodies.push(body); continue }
+    if (!trimmed) { keptBodies.push(body + p.sep); continue }
     if (isNegativeListPhrase(trimmed)) {
       stripped.push(trimmed)
       continue // 不保留这一段 (连同它的分隔符)
@@ -228,16 +226,12 @@ export function isPropUsageSentence(sentence: string): boolean {
  */
 function splitSentences(text: string): Array<{ body: string; sep: string }> {
   const out: Array<{ body: string; sep: string }> = []
-  const re = /([^。；;!?！？\n]+)([。；;!?！？\n]?)/g
+  // ★ 同 splitPhrases: 在同一个字符串上迭代, 不用切片 (切片偏移会吃掉开头的分隔符)
+  const re = /([^。；;!?！？\n]*)([。；;!?！？\n]?)/g
   let m: RegExpExecArray | null
-  let rest = text
-  while (rest.length > 0) {
-    // ★ 必须重置 lastIndex —— 否则全局正则会从上一次的位置继续匹配, 只会处理前几段 (实测踩过)
-    re.lastIndex = 0
-    m = re.exec(rest)
-    if (!m) break
+  while ((m = re.exec(text)) !== null) {
     out.push({ body: m[1], sep: m[2] || '' })
-    rest = rest.slice(m[0].length)
+    if (m[0].length === 0) re.lastIndex++
   }
   if (out.length === 0 && text) out.push({ body: text, sep: '' })
   return out
@@ -271,7 +265,7 @@ export function stripPropUsageDescription(description: string): PropUsageStripRe
   for (const p of parts) {
     const body = p.body
     const trimmed = body.trim()
-    if (!trimmed) { keptBodies.push(body); continue }
+    if (!trimmed) { keptBodies.push(body + p.sep); continue }
     if (isPropUsageSentence(trimmed)) {
       stripped.push(trimmed)
       continue

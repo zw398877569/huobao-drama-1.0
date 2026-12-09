@@ -78,6 +78,13 @@ async function main() {
     check(`AC1 场景图样本: '${neg}' 进了 negative 通道 (被剥清单里)`, scene.stripped.includes(neg), { stripped: scene.stripped })
   }
   check('AC1 镜01 样本: \'no people\' 不再出现在正向 prompt', !shot.text.includes('no people'), { text: shot.text })
+  // ★ 逐字期望 —— 钉死【重组不产生残片 / 不丢分隔符 / 不吞前缀】。
+  //   实现里踩过一次: 分段用 rest.slice() 切片 ⇒ 开头的 '...' 没被计入匹配 ⇒ 切片偏移
+  //   ⇒ 后面切出孤立的 'ed' 残片 ('spread across the bed,ed, peeling')。
+  check('AC1 场景图样本: 剥离结果逐字等于期望串 (无残片 / 分隔符与前缀完整)',
+    scene.text === `... long sheet of pale hide-like material spread across the bed, peeling plaster walls, old water stains, single side-lit oil lamp, warm amber light, hard falloff into deep shadow, dominant sickly amber and sepia brown, desaturated grey-green plaster, empty background, empty environment, no one sitting or standing, architecture and furnishings only, no human activity, cinematic still, dramatic tension, artistic composition`, { text: scene.text })
+  check('AC1 剥离结果里没有孤立的残片 (逗号后紧跟字母的碎片)',
+    !/,\s*[a-z]{1,3},/.test(scene.text) && !scene.text.includes(',,'), { text: scene.text })
   check('AC1 镜01 样本: \'no people\' 进了 negative 通道', shot.stripped.includes('no people'))
   const merged = mergeNegativePrompts('flat lighting, low contrast', scene.stripped)
   check('AC1 这些否定项出现在 negative_prompt 里 (合并后逐条可查)',
