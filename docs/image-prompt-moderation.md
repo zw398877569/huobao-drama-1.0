@@ -263,6 +263,76 @@ patterns: [
 
 同一输入连续软化两次，结果**逐字一致**（替换文本本身不再命中任何规则 / 语义模式）。
 
+## 6.7 正向 / 负词通道的职责划分（msg-20261209-040）
+
+### 6.7.1 为什么要分
+
+实测（drama 33 ep40）：镜 #01 的 prompt 里明写 `no people`，画面却出了一张完整鬼脸；
+道具『羊毫彩笔』的参考图里画出一张人脸 ⇒ 引用该图的镜头再把脸带进画面。
+
+两件都是**提示词组装层**的事：
+
+* **反向清单型措辞**（`no people` / `no characters` / `no human figures` / `no silhouettes` /
+  `no human body parts` / `no text` / `no watermark` …）写在**正向 prompt** 里
+  ⇒ 在正向通道里反复向模型提及【被排除的对象】。
+* **道具档案的『用途 / 剧情经过』**被当成**画面内容**进了道具图 prompt
+  ⇒ 道具图画出人脸。
+
+### 6.7.2 剥什么 / 不剥什么（判定顺序 = 先查不剥名单，再查剥名单）
+
+**剥**（对下列对象的否定形式）：
+
+| 类别 | 目标词 |
+|---|---|
+| 人 / 人物 | people / persons / person / characters / character |
+| 人体 | human figures / human figure / human bodies / human body / hands / fingers / arms / shoulder / face |
+| 剪影 | silhouettes / silhouette |
+| 画面文字 | text / letters / typography / labels / captions / annotations / signage / watermark / logos |
+
+**明确不剥**（`NEGATIVE_LIST_KEEP_PHRASES`，命中即保留）：
+
+| 类型 | 例子 |
+|---|---|
+| 构图约束 | empty background / empty environment / architecture and furnishings only / no furniture in background / **no one sitting or standing** / no human activity / no room / no street / no outdoor scenery |
+| 剧情性否定描述 | no visible outer garment / clothing is concealed beneath the skin / covered by |
+| 镜级主体描述 | 『笔尖按在人皮眉骨上』—— 那正是那一镜要拍的东西 |
+
+★ **拿不准的一律不剥**：剥错了 = 把「画面里没有 X」的信息弄丢 ⇒ 模型自己编一个 X 出来 ⇒ 正是本单要治的病。
+★ 只处理**短语级**（逗号 / 分号 / 句号 / 顿号 / 换行分隔）的否定清单；句中零散否定（`a room with no people in it`）**不动**
+—— 句内删除会留下语法残渣，残句比否定词更容易让模型编出被排除的对象。
+
+### 6.7.3 落点
+
+| 动作 | 落点 | 说明 |
+|---|---|---|
+| 剥正向清单型措辞 | `backend/src/services/image-generation.ts` **发送层**（`finalPrompt` 定稿后、`buildGenerateRequest` 之前） | 组装函数一字不改 ⇒ 038 的 prompt 覆盖层（从尾部精确剥 kind 硬约束）不受影响 |
+| 并进 negative_prompt | `generateImage()` 落库处 + 发送层 | `image_generations.negative_prompt` 里也含这些措辞 ⇒ QA 可只读查 |
+| 剥道具用途描述 | `backend/src/routes/props.ts` **道具图入口**（`rawPrompt` 送进 `sanitizeImagePrompt` 之前） | 只作用道具入口；镜级链路一字不碰 |
+
+### 6.7.4 ★ provider 门控（重要）
+
+**只有支持 negative prompt 的 provider 才剥正向措辞**（`providerSupportsNegativePrompt()`，目前白名单 = `ali`）。
+
+原因：生产实际用的 `grsai` 走 OpenAI 兼容接口（`services/adapters/openai-image.ts` 的请求体**没有** `negative` 字段），
+`nano-banana` 同样不支持。⇒ 对这些 provider 硬剥 ⇒ 这些约束**彻底消失**
+⇒ 角色图会重新带文字（Sprint 24 fix_2 的 P0 回归）/ 场景图会带人。
+
+⇒ **零回归优先**：负词通道真的能生效时才剥；否则正向原样保留（但措辞仍写进 `negative_prompt` 落库备查）。
+
+### 6.7.5 道具档案『用途描述』的判定依据
+
+`stripPropUsageDescription()` 按**句**切分（逗号不是句边界），逐句判定，命中任一即判为『用途 / 剧情描述』：
+
+1. 道具被【使用】的代词指代：用它 / 拿它 / 以此 / 用其 / 将其 / 握在 / 攥着 …
+2. 明确的用途介词：用来 / 用于 / 以便
+3. 用途判断句：是……的工具 / 作为……的道具 / 充当……的媒介
+4. 【人物指代 + 动作】：她/他/它 + 握/拿/持/举/攥/捏/完成/画/写/涂
+
+★ 判定不到 ⇒ **一律保留**（宁可多留一句，也不能把道具本体特征删掉）。
+★ 例（props id=108『羊毫彩笔』）：剥掉『用它一笔一笔在摊平的人皮上描出眉、眼、唇，是画皮女完成画像的核心工具』与
+『结尾仍被她握在指尖转过半圈』⇒ 只剩『一支细长的羊毫毛笔，笔杆色泽沉暗，笔尖蘸有未干的墨与一点红』。
+★ 库里 `props.description` 原文**不动**（只在组装时剥离）。
+
 ## 7. 与本单无关、明确不碰的
 
 * 19 个画风预设本身（`backend/src/utils/visual-style-prompt.ts`）—— 替换表是**独立的 prompt 组装层**。

@@ -25,6 +25,8 @@ import {
   type ImageAttemptOutcome,
   type SoftenAppliedEntry,
 } from '../utils/image-moderation-soften.js'
+// ★ msg-20261209-040: 正向 prompt 里的【反向清单型措辞】剥离 (纯函数)
+import { stripNegativeListPhrases, mergeNegativePrompts } from '../utils/image-negative-phrases.js'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词)
 import { buildNegativePrompt } from './negative-prompt-presets.js'
 import { providerSupportsNegativePrompt } from './adapters/negative-prompt-support.js'
@@ -90,8 +92,12 @@ export async function generateImage(params: GenerateImageParams): Promise<number
   // ★ msg-20261207-027: 负面词通道 —— 按剧集画风取 negative preset + 灵异/猎奇追加拦截词。
   //   路由侧可以显式传 (routes/images.ts); 没传就在这里按 drama.style 兜底算一份 ⇒
   //   所有图片入口 (角色/场景/道具/镜头/宫格) 的 image_generations.negative_prompt 都非空。
-  const effectiveNegativePrompt =
-    (params.negativePrompt || '').trim() || buildNegativePrompt(getDramaStyle(resolvedDramaId))
+  const negativeBase = (params.negativePrompt || '').trim() || buildNegativePrompt(getDramaStyle(resolvedDramaId))
+  // ★ msg-20261209-040: 把【正向 prompt 里的反向清单型措辞】也并进 negative_prompt ——
+  //   这些否定项统一由负词通道承担 (正向通道里反复提『被排除的对象』= 反向诱导模型)。
+  //   ★ 落库这列照旧写 (QA 只读查 image_generations.negative_prompt) ⇒ 这些措辞可查。
+  const negativeListProbe = stripNegativeListPhrases(params.prompt)
+  const effectiveNegativePrompt = mergeNegativePrompts(negativeBase, negativeListProbe.stripped)
 
   const res = db.insert(schema.imageGenerations).values({
     storyboardId: params.storyboardId,
@@ -322,13 +328,21 @@ async function runSingleImageAttempt(
       const resolvedReferenceImages = await normalizeReferenceImages(genRecord.referenceImages)
       // ★ msg-20261207-027: 负面词 —— provider 不接受这个字段时【静默忽略】(不塞进请求体), 照常出图。
       //   落库那列照旧写 (QA 只读查 image_generations.negative_prompt)。
-      const negativeForProvider = providerSupportsNegativePrompt(config.provider)
-        ? (genRecord.negativePrompt || null)
+      // ★ msg-20261209-040: provider 支持 negative 通道 ⇒ 正向 prompt 里的【反向清单型措辞】剥掉
+      //   (它们已并进 negative_prompt); provider 不支持 ⇒ 正向【原样保留】——
+      //   负词通道对它无效 (grsai 走 OpenAI 兼容接口, 请求体没有 negative 字段),
+      //   硬剥就等于把这些约束彻底删掉 ⇒ 角色图会重新带文字 / 场景图会带人 (Sprint 24 fix_2 的 P0 回归)。
+      //   ⇒ 零回归优先: 只在负词通道真的能生效时才剥。
+      const supportsNegative = providerSupportsNegativePrompt(config.provider)
+      const negativeListStrip = supportsNegative ? stripNegativeListPhrases(finalPrompt) : null
+      const promptForProvider = negativeListStrip ? negativeListStrip.text : finalPrompt
+      const negativeForProvider = supportsNegative
+        ? (mergeNegativePrompts(genRecord.negativePrompt || '', negativeListStrip?.stripped || []) || null)
         : null
       const { url, method, headers, body } = adapter.buildGenerateRequest(config, {
         id: genRecord.id,
         model: genRecord.model,
-        prompt: finalPrompt,
+        prompt: promptForProvider,
         negativePrompt: negativeForProvider,
         size: genRecord.size,
         frameType: genRecord.frameType,

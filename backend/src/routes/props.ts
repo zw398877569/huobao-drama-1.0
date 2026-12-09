@@ -5,6 +5,8 @@ import { success, badRequest, now } from '../utils/response.js'
 import { generateImage } from '../services/image-generation.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
+// ★ msg-20261209-040: 道具档案『用途描述』剥离 (纯函数, 只作用道具图入口)
+import { stripPropUsageDescription } from '../utils/image-negative-phrases.js'
 // ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
 import { applyPromptOverride } from '../services/prompt-override-service.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 道具表面文字的提取与包装
@@ -24,7 +26,14 @@ app.post('/:id/generate-image', async (c) => {
   if (!ep) return badRequest(c, 'Episode not found')
 
   // prompt 优先级：生成的 image_prompt > description fallback
-  const rawPrompt = prop.prompt || prop.description || `${prop.name}, product shot, high quality`
+  const rawSource = prop.prompt || prop.description || `${prop.name}, product shot, high quality`
+  // ★ msg-20261209-040: 道具档案里的【用途 / 剧情经过】描述不得当【画面内容】进道具图 prompt。
+  //   实测 (drama 33 ep40): props id=108『羊毫彩笔』的 '用它…在摊平的人皮上描出眉、眼、唇'
+  //   ⇒ 道具参考图里画出了一张人脸 ⇒ 引用该道具图的镜头 (镜 #01/#02) 再把脸带进画面。
+  //   ★ 只作用【道具图入口】—— 镜级 prompt 里描述人皮 / 面部局部是允许且正确的, 一字不碰。
+  //   ★ 库里 props.description 原文不动 (只在组装时剥离)。
+  const usageStrip = stripPropUsageDescription(rawSource)
+  const rawPrompt = usageStrip.text || rawSource
   // ★ Sprint 31 追加 (PM msg-20261102-137): 道具表面/界面上的【真实文字】要进生图 prompt。
   //   改前只写 'customer note field containing Chinese text' 这种描述 → 模型自己编内容
   //   (实测道具图上写的是『请不要放辣椒…』, 跟剧情毫无关系) → 剧情关键线索根本没出现在道具上。
