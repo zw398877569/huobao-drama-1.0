@@ -42,7 +42,7 @@
           <span class="build-stamp" :class="{ 'is-stale': buildMismatch }" :title="'页面构建 ' + pageBuildLabel + ' · 服务构建 ' + serverBuildLabel">
             页面 {{ pageBuildLabel }} · 服务 {{ serverBuildLabel }}
           </span>
-          <button class="btn" @click="refresh">
+          <button class="btn" @click="refresh()">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             刷新
           </button>
@@ -138,7 +138,7 @@
             :title="step.label"
           ></button>
         </div>
-        <button class="refresh-btn" @click="refresh">
+        <button class="refresh-btn" @click="refresh()">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           刷新数据
         </button>
@@ -3096,6 +3096,8 @@ import { useShotTTS } from '~/composables/useShotTTS'
 import { useEpisodeAgents } from '~/composables/useEpisodeAgents'
 import { $fetch } from 'ofetch'
 import BaseSelect from '~/components/BaseSelect.vue'
+// ★ qa-20261209-001: 『按数据进度定位步骤』的纯函数口径 (只在首次加载时用)。
+import { locateEpisodeStepByProgress, EPISODE_STEP_STORYBOARD } from '~/utils/episode-step-locate'
 
 definePageMeta({ layout: 'studio' })
 
@@ -3928,7 +3930,9 @@ const {
   dramaId,  // QA-012: dramaId 是 const number 不带 .value (主因: wizard 后端 400)
   episodeId: () => epId.value,
   selectedTextConfigId: () => selectedTextConfigId.value,
-  onComplete: () => { refresh(); closeWizard() },
+  // ★ qa-20261209-001: 拆解完成 ⇒ 落到【分镜】步骤 (既有体验不变: 跑完拆解直接看到新分镜)。
+  //   这不是『自动刷新把人拽走』—— 是拆解结果的落地, 单独显式做。
+  onComplete: () => { refresh(); scriptStep.value = EPISODE_STEP_STORYBOARD; closeWizard() },
 })
 
 // Sprint 23 Task D: 切模板 —— 已跑过 step1/step2 时要确认 (V4 persist 是 DELETE+INSERT 重建 storyboard)
@@ -4361,7 +4365,27 @@ async function applyRecommendedStyle(slug: string) {
   }
 }
 
-async function refresh() {
+/**
+ * ★ qa-20261209-001: 按【数据进度】定位当前步骤 —— 【只在首次加载时调用】。
+ *   自动数据刷新 (顶栏『刷新』/ 批量生图轮询 / 保存 / 应用画风 / 批量配音 / 角色试听完成 …)
+ *   一律不许改写用户当前所在的步骤 ⇒ 否则用户在看『原始内容』时会被自动拽回『分镜』。
+ */
+function locateStepByProgress() {
+  scriptStep.value = locateEpisodeStepByProgress({
+    hasContent: !!(episode.value?.content),
+    hasScript: !!(episode.value?.script_content || episode.value?.scriptContent),
+    hasChars: (chars.value?.length ?? 0) > 0,
+    hasVoicedChar: chars.value.some(c => c.voice_style || c.voiceStyle),
+    hasStoryboards: (sbs.value?.length ?? 0) > 0,
+  })
+}
+
+/**
+ * ★ qa-20261209-001: 拉数据。
+ *   opts.locate === true ⇒ 顺带按数据进度定位步骤 (【只给首次加载用】)。
+ *   ★ 模板上那两个『刷新』按钮都写成带括号的调用 —— 不带括号会把 MouseEvent 当 opts 传进来。
+ */
+async function refresh(opts?: { locate?: boolean }) {
   try {
     drama.value = await dramaAPI.get(dramaId)
     const ep = drama.value.episodes?.find(e => (e.episode_number || e.episodeNumber) === episodeNumber)
@@ -4415,10 +4439,6 @@ async function refresh() {
         return true
       })
 
-      const epHasContent = !!(episode.value?.content)
-      const epHasScript = !!(episode.value?.script_content || episode.value?.scriptContent)
-      const epHasSbs = (sbs.value?.length ?? 0) > 0
-
       // Sprint 6 Task E — 加载分镜拆解选中的 text config (持久化, 跟 image/video/audio config_id 一致)
       selectedTextConfigId.value = (episode.value?.text_config_id ?? episode.value?.textConfigId ?? null)
         ? `${episode.value.text_config_id ?? episode.value.textConfigId}`  // placeholder; full model value below
@@ -4430,11 +4450,9 @@ async function refresh() {
         selectedTextConfigId.value = String(episode.value.text_config_id ?? episode.value.textConfigId)
       }
 
-      if (epHasSbs) scriptStep.value = 4
-      else if (epHasScript && chars.value.some(c => c.voice_style || c.voiceStyle)) scriptStep.value = 3
-      else if (epHasScript && (chars.value?.length ?? 0) > 0) scriptStep.value = 2
-      else if (epHasScript || epHasContent) scriptStep.value = 1
-      else scriptStep.value = 0
+      // ★ qa-20261209-001: 只有【首次加载】才按数据进度定位步骤。
+      //   其它任何刷新 (顶栏刷新 / 批量生成轮询 / 保存 / 应用画风 / 配音完成 …) 都不得改写用户当前步骤。
+      if (opts?.locate === true) locateStepByProgress()
       await loadLatestGridImage()
     }
   } catch (e) {
@@ -4997,7 +5015,9 @@ function getRefs(sb) {
   try { return JSON.parse(raw) } catch { return [] }
 }
 
-onMounted(() => { refresh(); loadAutodlResolutionTiers() })
+// ★ qa-20261209-001: 首次加载才按数据进度定位步骤 (已拆解的集直接落在『分镜』)。
+//   之后所有刷新都不再改写用户当前步骤。
+onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 </script>
 
 <style scoped>

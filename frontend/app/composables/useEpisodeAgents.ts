@@ -1,5 +1,7 @@
 import { toast } from 'vue-sonner'
 import { characterAPI, storyboardAPI, agentAPI } from '~/composables/useApi'
+// ★ qa-20261209-001: 拆解完成要落到【分镜】步骤 (常量口径与页面一致)。
+import { EPISODE_STEP_STORYBOARD } from '~/utils/episode-step-locate'
 import type { Ref, ComputedRef } from 'vue'
 
 type Deps = {
@@ -80,6 +82,9 @@ export function useEpisodeAgents(deps: Deps) {
         } else if (event === 'done') {
           toast.success(`分镜完成：${data.shotCount || '?'} 个镜头，耗时 ${data.elapsed || '?'}s`)
           refresh()
+          // ★ qa-20261209-001: 拆解完成 ⇒ 落到【分镜】步骤 (既有体验不变)。
+          //   refresh() 本身不再改写当前步骤, 这里显式落到分镜。
+          ctx.scriptStep.value = EPISODE_STEP_STORYBOARD
         } else if (event === 'error') {
           toast.error(data.message || '分镜失败')
         }
