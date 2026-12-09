@@ -352,6 +352,20 @@ patterns: [
    ★ 若短语里能定位到**依附关系**起点（`resting on` / `placed over` / `draped across` …）⇒
    **只剥起点之后的部分** ⇒ 前面的本体特征（`goat hair bristles` …）逐字保留。
 
+★ **规则必须收窄（qa-20261209-003 追加项 · QA 拿生产库 113 条 props.prompt 全量复算后加的）**：
+
+> 剥离**只针对【把道具挂在人体物件上】的依附描述**。
+> ① 定位不到**依附关系起点** ⇒ **一律保留**（原兜底分支「整条剥」已删除 —— 它把 037 HARD 保护的
+>    『人皮本体』道具 95/103/109 与工牌/印章的 face 用法 89/59/73/67 全剥了）；
+> ② 定位到了 ⇒ 目标词还必须出现在**依附关系的宾语里**才剥
+>    （否则 `A full human skin sheet laid flat and stretched on an old wooden bed` 里的
+>    `human skin` 是【道具本体】, 该保留）；
+> ③ **拿不准 ⇒ 保留**（037 的 HARD 保护口径：`human skin` = 剧情道具本体, 永远不许动）。
+
+★ 收窄后的实测：**生产库全部 113 条 `props.prompt` 跑一遍 ⇒ 只有 id=108 被剥，其余 112 条逐字不变**。
+（这份全量复算已固化成断言 `assert-prop-prompt-usage-strip-en-20261209-003.ts` 的样本集 —— 113 条生产真实
+prompt 逐字写进断言，以后再改规则会被立刻抓出来。）
+
 实例（props id=108 的 `prop.prompt`）：
 
 ```

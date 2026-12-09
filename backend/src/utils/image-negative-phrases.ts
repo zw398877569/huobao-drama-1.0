@@ -279,9 +279,12 @@ export const PROP_HUMAN_SURFACE_TERMS: RegExp[] = [
 /**
  * ★ qa-20261209-003: 【依附关系】的起点 —— 道具被搁在/压在某物上的说法。
  *   命中后只剥【从这里到短语末】⇒ 前面若是本体特征 (goat hair bristles ...) 不会被一起删掉。
+ *
+ * ★ qa-20261209-003 追加: 动词表扩了 (stretched / spread / painted / drawn / smeared …) ——
+ *   安全性不靠动词表, 靠下面的【目标词必须出现在依附关系之后】那条。
  */
 const PROP_RESTING_ON_RE =
-  /\b(?:resting|lying|placed|positioned|propped|set|hovering|draped|laid|held|hung|balanced|perched)\s+(?:on|upon|over|above|across|against|onto|in|at)\b/i
+  /\b(?:resting|lying|placed|positioned|propped|set|hovering|draped|laid|held|hung|balanced|perched|stretched|spread|painted|drawn|smeared|slapped|pressed|adhering|attached)\s+(?:on|upon|over|above|across|against|onto|in|at)\b/i
 
 export interface PropUsageStripResult {
   /** 处理后的文本 */
@@ -309,18 +312,22 @@ export function stripHumanSurfaceFromEnglish(phrase: string): {
 } {
   const src = String(phrase || '')
   if (!src.trim()) return { remainder: src, stripped: [], changed: false }
-  const hasSurface = PROP_HUMAN_SURFACE_TERMS.some(re => re.test(src))
-  if (!hasSurface) return { remainder: src, stripped: [], changed: false }
+  // ★★ qa-20261209-003 追加 (QA 复算生产库 113 条 props.prompt 后加的收窄):
+  //   【只剥『把道具挂在人体物件上』的依附描述】——
+  //   ① 定位不到【依附关系起点】⇒ 一律保留 (原兜底分支『整条剥』已删除:
+  //      它把 037 HARD 保护的『人皮本体』道具 95/103/109 与工牌/印章的 face 用法 89/59/73/67 全剥了);
+  //   ② 定位到了 ⇒ 目标词还必须出现在【依附关系的宾语里】才剥
+  //      (否则 'A full human skin sheet laid flat and stretched on an old wooden bed'
+  //       里的 'human skin' 是【道具本体】, 该保留)。
+  //   ★ 拿不准 ⇒ 保留 (037 的 HARD 保护口径: 'human skin' = 剧情道具本体, 永远不许动)。
   const m = PROP_RESTING_ON_RE.exec(src)
-  if (m && m.index > 0) {
-    // ★ 只剥依附从句 —— 本体特征留在前面
-    return { remainder: src.slice(0, m.index).trim().replace(/[,\s]+$/, ''), stripped: [src.slice(m.index).trim()], changed: true }
-  }
-  if (m && m.index === 0) {
-    return { remainder: '', stripped: [src.trim()], changed: true }
-  }
-  // 定位不到依附关系 ⇒ 整段剥
-  return { remainder: '', stripped: [src.trim()], changed: true }
+  if (!m) return { remainder: src, stripped: [], changed: false }
+  const after = src.slice(m.index + m[0].length)
+  const hasSurface = PROP_HUMAN_SURFACE_TERMS.some(re => re.test(after))
+  if (!hasSurface) return { remainder: src, stripped: [], changed: false }
+  // ★ 只剥依附从句 —— 本体特征留在前面
+  const remainder = src.slice(0, m.index).trim().replace(/[,\s]+$/, '')
+  return { remainder, stripped: [src.slice(m.index).trim()], changed: true }
 }
 
 /**
