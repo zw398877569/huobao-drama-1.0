@@ -95,27 +95,25 @@ check('没有新加别的列 (本单不该出现新的 characters 列声明)',
   !/aliases: text\('aliases'\),\s*\n\s*isNonHuman/.test(SCHEMA_SRC))
 
 // 基线对比: ★ 用【固定基线 commit】比, 不用【只看未提交改动】的写法 (026 单踩过)
-// ★ 锚点用【本单独有的新文件】—— 被改的路由文件在历史里已存在, 拿它当锚点会把上一单的文件算进来
-const ANCHOR = 'scripts/assert/assert-character-nonhuman-20260808-001.ts'
-// ★ qa-20261209-001: 用【新增该锚点文件的 commit】定位本单 commit (--diff-filter=A) ——
-//   『最后一次改动』会被后续单子碰一下锚点文件就打乱 (哪怕只是改这个断言脚本本身)。
-function implCommit(): string | null {
-  const c = gitOut(`git log --diff-filter=A -1 --format=%H -- ${ANCHOR}`)
-  return c || null
-}
-function changedFiles(): { base: string; files: string[] } {
-  const c = implCommit()
-  if (c) {
-    const base = gitOut(`git rev-parse ${c}^`)
-    const files = gitOut(`git diff --name-only ${base}..${c}`).split('\n').filter(Boolean)
-    return { base, files }
-  }
-  // 实现 commit 还没落地 (开发中) => 以 HEAD 为基线比工作树 (含未跟踪的新文件)
-  const base = gitOut('git rev-parse HEAD')
-  const tracked = gitOut(`git diff --name-only ${base}`).split('\n').filter(Boolean)
-  const untracked = gitOut('git ls-files --others --exclude-standard').split('\n').filter(Boolean)
-  return { base, files: [...tracked, ...untracked].sort() }
-}
+// ★ qa-20261209-002: 『本单实现 commit』【写死】, 不再用 git log 去猜 ——
+//   之前拿【这个断言文件自己的 git log】当锚点: 后续单子只要碰一下它 (哪怕只改 scripts/assert/ 下的文件),
+//   锚点就被劫持到别人的 commit 上 ⇒ 『改动文件都在预期清单内』『没有改 031 的别名匹配逻辑』两条误报
+//   (038 的 feebf031 实测把这条打红)。写死 = 永远不可能漂移。
+//   ★ 万一历史被改写 (rebase/squash), 下面两道检查会【大声报错】, 而不是悄悄算错。
+const OWN_COMMIT = '61a08ff07659f32dc1fa29de58383c042d57b698'
+// 本单实现 commit 的提交信息里带的单号 (拼接构造, 免自匹配)
+const OWN_COMMIT_SUBJECT_HINT = ['qa-2026', '1208-001'].join('')
+
+const ownCommitExists = gitOut(`git cat-file -t ${OWN_COMMIT}`) === 'commit'
+check('★ 写死的本单实现 commit 存在 (历史若被改写 ⇒ 请更新这个常量)', ownCommitExists, OWN_COMMIT)
+const ownSubject = ownCommitExists ? gitOut(`git log -1 --format=%s ${OWN_COMMIT}`) : ''
+check('★ 锚定到的确实是本单的实现 commit (提交信息里带本单号)',
+  ownCommitExists && ownSubject.includes(OWN_COMMIT_SUBJECT_HINT), ownSubject || '(commit 不存在)')
+
+const base = ownCommitExists ? gitOut(`git rev-parse ${OWN_COMMIT}^`) : ''
+const files = ownCommitExists
+  ? gitOut(`git diff --name-only ${base}..${OWN_COMMIT}`).split('\n').filter(Boolean)
+  : []
 function endpointCount(ref?: string): number {
   const cmd = ref
     ? `git grep -c -E "app\\.(get|post|put|patch|delete)\\(" ${ref} -- backend/src/routes/`
@@ -129,26 +127,42 @@ function endpointCount(ref?: string): number {
   return sum
 }
 
-const { base, files } = changedFiles()
 console.log(`  . 基线 commit = ${base}`)
+console.log(`  . 本单 commit = ${OWN_COMMIT.slice(0, 8)} (写死的固定 commit)`)
 console.log(`  . 改动文件 = ${files.length ? files.join(', ') : '(无)'}`)
 const EXPECTED = [
   'backend/src/routes/characters.ts',
   'scripts/assert/assert-character-nonhuman-20260808-001.ts',
 ]
-const unexpected = files.filter(f => !EXPECTED.includes(f))
+/** 守护谓词 ①: 本单只动路由 + 本断言 —— 抽成函数, 便于做反向自检 (证明它真的还会红) */
+function guardUnexpectedFiles(changed: string[], expected: string[]): string[] {
+  return changed.filter(f => !expected.includes(f))
+}
+/** 守护谓词 ②: 没有改 031 的别名匹配逻辑 —— 同样抽成函数 */
+function guardTouchedAliasLogic(changed: string[]): boolean {
+  return changed.some(f => f.includes('character-alias') || f.includes('tts-concat'))
+}
+const unexpected = guardUnexpectedFiles(files, EXPECTED)
 check('改动文件都在预期清单内 (只动路由 + 本断言)', unexpected.length === 0, unexpected)
 check('没有改 029 的角色美学豁免判定',
   !files.some(f => f.includes('character-aesthetic-gate') || f.includes('age-anchor')))
-check('没有改 031 的别名匹配逻辑',
-  !files.some(f => f.includes('character-alias') || f.includes('tts-concat')))
+check('没有改 031 的别名匹配逻辑', !guardTouchedAliasLogic(files))
+// ★ qa-20261209-002: 反向自检 —— 这两条守护【真的还会红】(拿故意越界的文件列表喂一遍, 必须被判红),
+//   防止以后有人把守护写死成永远绿。
+check('★ 反向自检: 越界改动 (动了 031 的别名匹配逻辑) 会被上面两条判红',
+  guardUnexpectedFiles(['backend/src/utils/character-alias.ts'], EXPECTED).length > 0
+  && guardTouchedAliasLogic(['backend/src/utils/character-alias.ts']) === true)
+check('★ 反向自检: 动了本单预期清单之外的文件会被『只动路由 + 本断言』判红',
+  guardUnexpectedFiles(['backend/src/services/ai.ts'], EXPECTED).length > 0)
+check('★ 反向自检: 本单的合法改动清单喂进去 ⇒ 两条都不报红 (守护不是写死的永远绿)',
+  guardUnexpectedFiles(EXPECTED, EXPECTED).length === 0
+  && guardTouchedAliasLogic(EXPECTED) === false)
 check('没有改前端 (交互形态不动)',
   !files.some(f => f.startsWith('frontend/')))
 check('没有改 schema / 迁移脚本',
   !files.some(f => f.includes('db/schema') || f.includes('db/index') || f.includes('db/migrations')))
 // ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
 //   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
-const OWN_COMMIT = implCommit() || ''
 const baseEp = endpointCount(base)
 const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
 check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
