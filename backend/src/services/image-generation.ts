@@ -17,6 +17,8 @@ import {
   runImageGenerationAttempts,
   MODERATION_BLOCKED_STATUS,
   MODERATION_BLOCKED_MESSAGE,
+  MODERATION_SOFTEN_NOOP_MESSAGE,
+  MODERATION_PROMPT_SECTION_HEADER,
   type ImageAttemptOutcome,
 } from '../utils/image-moderation-soften.js'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词)
@@ -147,8 +149,19 @@ async function processImageGeneration(id: number, config: AIConfig) {
     //   ★ 现状 (id=847 → id=850): 被拒后重试用的是【没变过的 prompt】⇒ 白跑一次 92 秒 + 扣了又退。
     // ★ 翻译结果缓存 —— 软化重试复用同一份英文提示词 ⇒ 重试【不会多调一次文本模型】
     const promptCache: { english: string | null } = { english: null }
+    // ★ msg-20261208-037: 软化前原文的缓存 —— 第二次请求要送的那份 prompt 与上一次逐字可比 (AC3)。
+    const baseCache: { text: string | null } = { text: null }
     const attemptResult = await runImageGenerationAttempts(
-      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache),
+      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache),
+      {
+        // ★ msg-20261208-037 AC3: 软化后【一个字符都没变】⇒ 状态机跳过第二次请求 (不白跑)。
+        //   实测 (2026-12-08 id=882): attemptIndex 0/1 的 prompt 逐字相同 ⇒ 白跑一次请求。
+        resolveRetryPrompt: async () => {
+          const base = await resolveBasePrompt(id, promptCache, baseCache)
+          if (!base) return null
+          return softenImagePrompt(base).text
+        },
+      },
     )
 
     const outcome = attemptResult.outcome
@@ -156,7 +169,16 @@ async function processImageGeneration(id: number, config: AIConfig) {
 
     // 失败落库: 内容审核 ⇒ moderation_blocked (前端给明确提示, 不是一句『生成失败』); 其它 ⇒ failed
     const isModeration = outcome.moderationRejected === true
-    const errorMsg = isModeration ? MODERATION_BLOCKED_MESSAGE : (outcome.error || 'Generation failed')
+    // ★ msg-20261208-037 AC3: 软化没命中 (逐字没变) ⇒ 第二次请求被跳过 ⇒ 文案说清『没软化成功』。
+    const errorHead = isModeration
+      ? (attemptResult.softenNoop ? MODERATION_SOFTEN_NOOP_MESSAGE : MODERATION_BLOCKED_MESSAGE)
+      : (outcome.error || 'Generation failed')
+    // ★ msg-20261208-037 AC4: 被拒时把【本次实际送模型的完整 prompt】带进错误信息 ——
+    //   用户不用再人肉翻 flow-log 就能看到是哪一句踩了雷。
+    const sentPrompt = String(outcome.sentPrompt || '')
+    const errorMsg = (isModeration && sentPrompt)
+      ? `${errorHead}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
+      : errorHead
     const failureStatus = isModeration ? MODERATION_BLOCKED_STATUS : 'failed'
     logTaskError('ImageTask', 'process', {
       id,
@@ -165,6 +187,8 @@ async function processImageGeneration(id: number, config: AIConfig) {
       moderationBlocked: isModeration,
       requestCount: attemptResult.requestCount,
       moderationRetries: attemptResult.moderationRetries,
+      softenNoop: attemptResult.softenNoop === true,
+      sentPrompt,
     })
     db.update(schema.imageGenerations)
       .set({ status: failureStatus, errorMsg, updatedAt: now() })
@@ -184,6 +208,52 @@ async function processImageGeneration(id: number, config: AIConfig) {
 }
 
 /**
+ * ★ msg-20261208-037: 构造【本次实际送模型的 prompt】(翻译 + 剥 <screen_text> 标签)。
+ *
+ * 为什么要抽出来:
+ *   软化重试的白跑防护 (AC3) 要求【第二次要送的那份 prompt】与【上一次实际送出的那份】
+ *   逐字可比 ⇒ 两者必须出自同一个函数、同一份缓存 (纯函数 + 确定性 ⇒ 比出来的结果可信)。
+ *   翻译结果仍复用 promptCache.english ⇒ 重试【不会多调一次文本模型】(027 的既有口径不变)。
+ */
+async function resolveBasePrompt(
+  id: number,
+  promptCache: { english: string | null },
+  baseCache: { text: string | null },
+): Promise<string> {
+  if (baseCache.text !== null) return baseCache.text
+  const genRows = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
+  const genRecord = genRows[0]
+  // 提示词翻译兜底: 非英文 prompt 先翻译成英文再发给上游(nano-banana/Agnes 等)。
+  // 中文/日文等非英文 prompt 在大多数 diffusion 模型上效果差,翻译成英文提升出图质量。
+  // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
+  let finalPrompt = genRecord?.prompt || ''
+  if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
+    if (promptCache.english) {
+      // ★ msg-20261207-027: 软化重试复用第一次的翻译结果 ⇒ 不重复调文本模型 (不多烧一次额度)
+      finalPrompt = promptCache.english
+    } else {
+      // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
+      //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
+      const maskedScreen = maskScreenText(finalPrompt)
+      try {
+        logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
+        finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
+        finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
+        promptCache.english = finalPrompt
+        logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
+      } catch (err: any) {
+        logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
+        // translation failure is non-fatal, fall through with original prompt
+      }
+    }
+  }
+  // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)
+  if (finalPrompt) finalPrompt = stripScreenTextTags(finalPrompt)
+  baseCache.text = finalPrompt
+  return finalPrompt
+}
+
+/**
  * ★ msg-20261207-027: 一次【完整的生图尝试】(提交 + 轮询)。
  *
  * ctx.moderationRetry = true ⇒ 这次是【内容审核软化重试】, 出参提示词走替换表软化 (只改送给模型的这份, 不写回库里的原文)。
@@ -195,6 +265,7 @@ async function runSingleImageAttempt(
   adapter: ImageProviderAdapter,
   ctx: { attemptIndex: number; moderationRetry: boolean },
   promptCache: { english: string | null },
+  baseCache: { text: string | null },
 ): Promise<ImageAttemptOutcome> {
   // ★ 上游临时错误 (网络抖动 / 模型维护中) 的重试次数 —— 与内容审核软化重试是两套机制, 别混
   const MAX_TRANSIENT_RETRIES = 3
@@ -215,32 +286,9 @@ async function runSingleImageAttempt(
     })
 
     try {
-      // 提示词翻译兜底: 非英文 prompt 先翻译成英文再发给上游(nano-banana/Agnes 等)。
-      // 中文/日文等非英文 prompt 在大多数 diffusion 模型上效果差,翻译成英文提升出图质量。
-      // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
-      let finalPrompt = genRecord.prompt
-      if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
-        if (promptCache.english) {
-          // ★ msg-20261207-027: 软化重试复用第一次的翻译结果 ⇒ 不重复调文本模型 (不多烧一次额度)
-          finalPrompt = promptCache.english
-        } else {
-          // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
-          //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
-          const maskedScreen = maskScreenText(finalPrompt)
-          try {
-            logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
-            finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
-            finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
-            promptCache.english = finalPrompt
-            logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
-          } catch (err: any) {
-            logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
-            // translation failure is non-fatal, fall through with original prompt
-          }
-        }
-      }
-      // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)
-      if (finalPrompt) finalPrompt = stripScreenTextTags(finalPrompt)
+      // ★ msg-20261208-037: prompt 的构造抽到 resolveBasePrompt —— 软化重试【要送的那份】与
+      //   【上一次实际送出的那份】出自同一个函数 ⇒ 逐字可比 (AC3 白跑防护的前提)。
+      let finalPrompt = await resolveBasePrompt(id, promptCache, baseCache)
 
       // ★ msg-20261207-027: 软化替换 —— 只作用【这一次送给模型的提示词】, 不改写库里的任何原文字段。
       //   第 1 次请求用原始 prompt; 第 2 次 (软化重试) 才用替换表处理过的 prompt。
@@ -326,7 +374,7 @@ async function runSingleImageAttempt(
             .run()
           logTaskProgress('ImageTask', 'sync-complete', { id, imageUrl })
           await handleImageComplete(id, config.provider, imageUrl)
-          return { moderationRejected: false, ok: true }
+          return { moderationRejected: false, ok: true, sentPrompt: finalPrompt }
         }
 
         if (!isAsync && !imageUrl) {
@@ -334,7 +382,7 @@ async function runSingleImageAttempt(
           if (b64) {
             logTaskProgress('ImageTask', 'sync-base64-complete', { id, mimeType: b64.mimeType })
             await handleImageCompleteBase64(id, config.provider, b64.data, b64.mimeType)
-            return { moderationRejected: false, ok: true }
+            return { moderationRejected: false, ok: true, sentPrompt: finalPrompt }
           }
           throw new Error('No image URL or base64 data in response')
         }
@@ -347,17 +395,17 @@ async function runSingleImageAttempt(
         logTaskProgress('ImageTask', 'poll-start', { id, taskId, provider: config.provider })
         if (adapter.provider === 'vidu') {
           logTaskProgress('ImageTask', 'webhook-wait', { id, taskId, provider: adapter.provider })
-          return { moderationRejected: false, ok: true }
+          return { moderationRejected: false, ok: true, sentPrompt: finalPrompt }
         }
         const pollOutcome = await pollImageTask(id, config, taskId!)
         if (pollOutcome?.moderationRejected) {
           // ★ 内容审核拒绝 (grsai 之类是『提交成功、轮询时判 violation』) —— 交外层决定要不要软化重试
-          return { moderationRejected: true, error: pollOutcome.error }
+          return { moderationRejected: true, error: pollOutcome.error, sentPrompt: finalPrompt }
         }
         if (pollOutcome?.failed) {
-          return { moderationRejected: false, error: pollOutcome.error }
+          return { moderationRejected: false, error: pollOutcome.error, sentPrompt: finalPrompt }
         }
-        return { moderationRejected: false, ok: true }
+        return { moderationRejected: false, ok: true, sentPrompt: finalPrompt }
       }
 
       // 非 2xx 响应
@@ -377,14 +425,14 @@ async function runSingleImageAttempt(
           propId: genRecord.propId,
           characterId: genRecord.characterId,
         })
-        return { moderationRejected: true, error: errText }
+        return { moderationRejected: true, error: errText, sentPrompt: finalPrompt }
       }
 
       // ★ Sprint 41 T1 (PM msg-20261113-175): 临时性判定 = 状态码 OR 文本形式
       //   (『模型维护中』这类 provider 业务错误不在状态码表里 → 以前直接判死)
       const cls = classifyProviderError(errText, resp.status)
       if (!cls.retryable) {
-        return { moderationRejected: false, error: `API error ${resp.status}: ${errText}` }
+        return { moderationRejected: false, error: `API error ${resp.status}: ${errText}`, sentPrompt: finalPrompt }
       }
 
       logTaskWarn('ImageTask', 'transient-error-retry', {

@@ -44,6 +44,14 @@ export interface SoftenRule {
    *   不填 = 该规则没有限定 (一律替换)。
    */
   nonFearSuffixes?: string[]
+  /**
+   * ★ msg-20261208-037: 允许本条规则【整短语覆盖 SOFT 受保护词】(默认 'skin')。
+   *   场景: 『全身罩皮』这类措辞 —— 只能整短语改写才说得通
+   *   (例: 'entire body covered by skin' → 'the figure entirely sheathed in a smooth pale skin layer')。
+   *   ★ HARD 受保护词 ('human skin' = 剧情道具『人皮』) 永远不可被覆盖 —— 任何规则都不行。
+   *   ★ 不开这个开关的规则, 命中 SOFT 受保护词时照旧跳过 (与 027 的行为逐字一致)。
+   */
+  allowOverSoftProtected?: boolean
 }
 
 /**
@@ -98,6 +106,54 @@ export const DAMAGE_TRAIL_SOFTEN_RULES: SoftenRule[] = [
     category: 'damage',
     terms: ['corpse', 'dead body'],
     replacement: 'a paper effigy / a white mourning banner',
+  },
+  // ★ msg-20261208-037 AC1: 补两类实测踩雷措辞 (2026-12-08 画皮女 id=882 被内容审核拒)。
+  //   ① 血齿类 —— 'deep red at the tooth tips' (牙尖挂红) / 'bloody teeth' / 'bloodied fangs' ...
+  //      替换后仍保留『牙尖发暗 + 干涸痕迹』的画面信息, 不改『尖牙』本身。
+  {
+    id: 'blood-at-teeth',
+    category: 'damage',
+    terms: [
+      'deep red at the tooth tips',
+      'blood on the tooth tips',
+      'blood on the teeth',
+      'blood on teeth',
+      'bloody teeth',
+      'bloodied teeth',
+      'teeth stained with blood',
+      'red-stained teeth',
+      'red stained teeth',
+      'blood on the fangs',
+      'bloody fangs',
+      'bloodied fangs',
+      'bloodied mouth',
+      'bloody mouth',
+      'blood on the lips',
+      'bloody lips',
+    ],
+    replacement: 'dark staining at the tips, dried traces',
+  },
+  //   ② 全身罩皮类 —— 'entire body covered by skin' (活人被整张人皮罩住) / 'wrapped in skin' ...
+  //      ★ 这类只能整短语改写 (拆成单词替换会把句子改坏) ⇒ 显式开 allowOverSoftProtected。
+  //      ★ 语义必须仍成立: 替换文本保留 'skin' ⇒ 模型画出来还是【皮】, 不是布料 (AC2 硬要求)。
+  //      ★ HARD 受保护词 'human skin' 仍然不可动 —— 道具『人皮』逐字保留。
+  {
+    id: 'body-covered-by-skin',
+    category: 'damage',
+    terms: [
+      'entire body covered by skin',
+      'whole body covered by skin',
+      'body covered by skin',
+      'completely covered by skin',
+      'covered head to toe in skin',
+      'wrapped in skin',
+      'fully wrapped in skin',
+      'enveloped in skin',
+      'sheathed in skin',
+      'body sheathed in skin',
+    ],
+    replacement: 'the figure entirely sheathed in a smooth pale skin layer',
+    allowOverSoftProtected: true,
   },
 ]
 
@@ -158,6 +214,14 @@ export const SOFTEN_RULES: SoftenRule[] = [...DAMAGE_TRAIL_SOFTEN_RULES, ...HORR
  *   'skin' 单独也保护 ⇒ 以后往词表里加词时也碰不到它。
  */
 export const PROTECTED_PROMPT_TERMS: string[] = ['human skin', 'skin']
+
+/**
+ * ★ msg-20261208-037: 受保护词分【硬 / 软】两档 (导出的 PROTECTED_PROMPT_TERMS 逐字不变 ⇒ 027 的断言不受影响)。
+ *   HARD ('human skin') = 剧情道具『人皮』本体 —— 任何规则都不许动 (连整短语改写都不许)。
+ *   SOFT ('skin')        = 单独的 'skin' —— 默认也不许动; 只有显式 allowOverSoftProtected 的整短语规则能覆盖它。
+ */
+export const HARD_PROTECTED_PROMPT_TERMS: string[] = ['human skin']
+export const SOFT_PROTECTED_PROMPT_TERMS: string[] = ['skin']
 
 export interface SoftenAppliedEntry {
   /** 命中的规则 id */
@@ -225,7 +289,8 @@ function hasNonFearSuffix(text: string, afterIndex: number, suffixes: string[]):
 export function softenImagePrompt(prompt: string): SoftenResult {
   if (!prompt) return { text: prompt, applied: [], changed: false }
 
-  const protectedRanges = findProtectedRanges(prompt, PROTECTED_PROMPT_TERMS)
+  const hardProtectedRanges = findProtectedRanges(prompt, HARD_PROTECTED_PROMPT_TERMS)
+  const softProtectedRanges = findProtectedRanges(prompt, SOFT_PROTECTED_PROMPT_TERMS)
 
   interface Hit { start: number; end: number; rule: SoftenRule; term: string }
   const hits: Hit[] = []
@@ -240,7 +305,10 @@ export function softenImagePrompt(prompt: string): SoftenResult {
         // ① 语义限定 (作吓人义 / 凶恶义) —— 后面紧跟物件名词时不换
         if (rule.nonFearSuffixes?.length && hasNonFearSuffix(prompt, end, rule.nonFearSuffixes)) continue
         // ② 受保护词 —— 物件语义不能动
-        if (overlapsProtected(protectedRanges, start, end)) continue
+        //    ★ msg-20261208-037: HARD ('human skin') 永远拦; SOFT ('skin') 只有显式声明
+        //      allowOverSoftProtected 的整短语规则才能覆盖 (『全身罩皮』那类只能整短语改写)。
+        if (overlapsProtected(hardProtectedRanges, start, end)) continue
+        if (!rule.allowOverSoftProtected && overlapsProtected(softProtectedRanges, start, end)) continue
         hits.push({ start, end, rule, term: m[0] })
       }
     }
@@ -339,6 +407,19 @@ export const MODERATION_BLOCKED_STATUS = 'moderation_blocked'
 export const MODERATION_BLOCKED_MESSAGE =
   '触发内容审核，需人工调整（已自动软化重试 1 次仍未通过）—— 请改写提示词里的敏感描述或换一个画风/素材后重试'
 
+/**
+ * ★ msg-20261208-037 AC3: 软化后【一个字符都没变】⇒ 第二次请求与第一次逐字相同 ⇒ 白跑。
+ *   这时【不发第二次请求】, 直接落 moderation_blocked + 这句提示。
+ */
+export const MODERATION_SOFTEN_NOOP_MESSAGE =
+  '该措辞无法自动软化，请手动调整（自动软化重试已跳过：软化后的提示词与原文逐字一致，再发一次也是同样结果）'
+
+/**
+ * ★ msg-20261208-037 AC4: 被内容审核拒时, 错误信息里带上【本次实际送模型的完整 prompt】。
+ *   (今天定位这件事全靠人肉查 flow-log —— 这个入口必须能自助)
+ */
+export const MODERATION_PROMPT_SECTION_HEADER = '【本次送模型的完整 prompt】'
+
 export interface ImageAttemptOutcome {
   /** 上游是否判定为【内容审核拒绝】 */
   moderationRejected: boolean
@@ -346,6 +427,11 @@ export interface ImageAttemptOutcome {
   error?: string
   /** 是否成功 */
   ok?: boolean
+  /**
+   * ★ msg-20261208-037 AC4: 本次【实际送模型的完整 prompt】——
+   *   失败落库时写进 error_msg ⇒ 用户能立刻看到是哪一句踩了雷。
+   */
+  sentPrompt?: string
 }
 
 export interface ImageAttemptContext {
@@ -362,6 +448,13 @@ export interface ImageAttemptResult {
   moderationRetries: number
   /** 最后一次的结果 */
   outcome: ImageAttemptOutcome
+  /**
+   * ★ msg-20261208-037 AC3: 软化后与原文逐字相同 ⇒ 【第二次请求被跳过】(白跑防护命中)。
+   *   true = 只发了 1 次请求就结束 (requestCount === 1)。
+   */
+  softenNoop?: boolean
+  /** 跳过原因 (给用户看的可读文案) */
+  noopReason?: string
 }
 
 /**
@@ -378,7 +471,16 @@ export interface ImageAttemptResult {
  */
 export async function runImageGenerationAttempts(
   submit: (ctx: ImageAttemptContext) => Promise<ImageAttemptOutcome>,
-  opts?: { maxModerationRetries?: number },
+  opts?: {
+    maxModerationRetries?: number
+    /**
+     * ★ msg-20261208-037 AC3: 【第二次请求要送的那份 prompt】怎么算出来。
+     *   状态机在发第二次请求【之前】问它一次 —— 拿它和上一次实际送出的 prompt 逐字比:
+     *   一模一样 ⇒ 软化没命中 ⇒ 白跑 ⇒ 【不发第二次请求】(直接落 moderation_blocked)。
+     *   返回 null = 算不出来 ⇒ 照旧发第二次 (保守, 不改变既有行为)。
+     */
+    resolveRetryPrompt?: (ctx: ImageAttemptContext) => Promise<string | null> | string | null
+  },
 ): Promise<ImageAttemptResult> {
   const maxRetries = opts?.maxModerationRetries ?? MAX_MODERATION_RETRIES
   let moderationRetries = 0
@@ -395,6 +497,39 @@ export async function runImageGenerationAttempts(
     if (moderationRetries >= maxRetries) {
       return { requestCount, moderationRetries, outcome }
     }
+    // ★ msg-20261208-037 AC3: 软化后一个字符都没变 ⇒ 不发第二次请求 (白跑防护)
+    if (opts?.resolveRetryPrompt) {
+      let next: string | null = null
+      try {
+        next = await opts.resolveRetryPrompt({ attemptIndex: requestCount, moderationRetry: true })
+      } catch {
+        next = null
+      }
+      const lastSent = outcome.sentPrompt
+      if (next != null && typeof lastSent === 'string' && next === lastSent) {
+        logSoftenNoop(requestCount, lastSent)
+        return {
+          requestCount,
+          moderationRetries,
+          outcome: { ...outcome, error: MODERATION_SOFTEN_NOOP_MESSAGE },
+          softenNoop: true,
+          noopReason: MODERATION_SOFTEN_NOOP_MESSAGE,
+        }
+      }
+    }
     moderationRetries++
+  }
+}
+
+/**
+ * ★ msg-20261208-037: 白跑被拦下时的留痕 (纯函数模块不引 logger ⇒ 走 console, 不影响链路)。
+ */
+function logSoftenNoop(requestCount: number, sentPrompt: string): void {
+  try {
+    console.warn(
+      `[ImageModeration] 软化后提示词与原文逐字相同 ⇒ 跳过第 ${requestCount + 1} 次请求 (省一次白跑); prompt len=${sentPrompt.length}`,
+    )
+  } catch {
+    /* console 不可用时静默 —— 不影响主链路 */
   }
 }

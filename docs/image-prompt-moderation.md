@@ -119,6 +119,40 @@ ORDER BY id DESC;
 * `moderation-soften-applied`：软化重试时命中了哪几条规则（`ruleId` + 原词）；
 * `poll-moderation-rejected`：轮询阶段判 violation 的情况（grsai 走的是这条）。
 
+## 6.5 软化词表扩类 + 白跑防护（msg-20261208-037）
+
+### 6.5.1 词表扩类（加词还是往数组里加一个对象）
+
+| 规则 id | 命中词 | 替换成 | 为什么 |
+|---|---|---|---|
+| `blood-at-teeth` | `deep red at the tooth tips` / `bloody teeth` / `bloodied fangs` / `red-stained teeth` … | `dark staining at the tips, dried traces` | 血齿类（2026-12-08 id=882 实测踩雷） |
+| `body-covered-by-skin` | `entire body covered by skin` / `body covered by skin` / `wrapped in skin` / `sheathed in skin` … | `the figure entirely sheathed in a smooth pale skin layer` | 全身罩皮类（只能整短语改写；替换文本仍保留 `skin` ⇒ 画出来还是**皮**不是布料） |
+
+★ **受保护词分两档**（`HARD_PROTECTED_PROMPT_TERMS` / `SOFT_PROTECTED_PROMPT_TERMS`）：
+
+* **HARD**（`human skin` = 剧情道具『人皮』）—— 任何规则都不许动，连整短语改写都不行；
+* **SOFT**（单独的 `skin`）—— 默认也不许动；**只有**显式声明 `allowOverSoftProtected` 的整短语规则能覆盖它。
+
+★ 导出的 `PROTECTED_PROMPT_TERMS` 逐字不变（`['human skin', 'skin']`）⇒ 027 的断言不受影响。
+
+### 6.5.2 白跑防护（软化没命中 ⇒ 不发第二次请求）
+
+现状事故（2026-12-08 id=882）：attemptIndex 0 / 1 的 prompt **逐字相同**（1332 字符）⇒ 白跑一次请求。
+
+* `runImageGenerationAttempts(submit, { resolveRetryPrompt })`：状态机在发第二次请求**之前**问一次
+  「这次要送的 prompt 是什么」，与上一次**实际送出**的 prompt 逐字比；
+* **一模一样** ⇒ 软化没命中 ⇒ **不发第二次请求**，直接落 `moderation_blocked` +
+  `MODERATION_SOFTEN_NOOP_MESSAGE`（『该措辞无法自动软化，请手动调整』）；
+* 算不出来（`resolveRetryPrompt` 没给 / 返回 null）⇒ 照旧发第二次（保守，不改既有行为）。
+
+★ 两份 prompt 必须同源：`resolveBasePrompt()`（翻译 + 剥 `<screen_text>` 标签）抽出成独立函数，
+第 1 次送出与「软化前原文」都从它出（翻译结果仍复用 `promptCache.english` ⇒ 重试不多调文本模型）。
+
+### 6.5.3 被拒时错误信息带上【本次实际送模型的完整 prompt】
+
+`image_generations.error_msg` = 明确提示 + `【本次送模型的完整 prompt】` + 完整 prompt
+⇒ 用户不用再人肉翻 flow-log 就能看到是哪一句踩了雷（前端 `imageGenerationErrorMessage()` 原样透出）。
+
 ## 7. 与本单无关、明确不碰的
 
 * 19 个画风预设本身（`backend/src/utils/visual-style-prompt.ts`）—— 替换表是**独立的 prompt 组装层**。

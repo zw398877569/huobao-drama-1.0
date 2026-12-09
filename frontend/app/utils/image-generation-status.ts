@@ -37,7 +37,12 @@ export function isImageGenerationFailedStatus(status?: string | null): boolean {
  * @param fallback 没有错误文案时的兜底
  */
 export function imageGenerationErrorMessage(record: any, fallback = '图片生成失败'): string {
-  if (isModerationBlockedStatus(record?.status)) return MODERATION_BLOCKED_MESSAGE
   const raw = record?.error_msg || record?.errorMsg
+  // ★ msg-20261208-037 AC4: 被内容审核拒时, 后端把【本次送模型的完整 prompt】写进了 error_msg
+  //   ⇒ 这里直接透出 (用户不用再人肉翻 flow-log 就能看到是哪一句踩了雷)。
+  //   没有 error_msg 时仍回落到固定文案 (与后端 MODERATION_BLOCKED_MESSAGE 逐字一致)。
+  if (isModerationBlockedStatus(record?.status)) {
+    return (raw && String(raw).trim()) || MODERATION_BLOCKED_MESSAGE
+  }
   return (raw && String(raw).trim()) || fallback
 }
