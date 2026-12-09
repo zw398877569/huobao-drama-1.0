@@ -73,7 +73,10 @@ const countOcc = (s: string, needle: string) => {
 const countSkin = (s: string) => countOcc(s, 'skin')
 const ruleIds = (r: SoftenAppliedEntry[]) => r.map(a => a.ruleId)
 
-function main() {
+// ★ main 必须是 async —— 结尾是 main().catch(...)(与 027/037 同一写法)。
+//   写成同步函数 ⇒ main() 返回 undefined ⇒ undefined.catch 抛异常 ⇒ 进程 exit 1
+//   (断言内部统计却是 0 通过 0 失败 —— 看着绿, 实际红)。实测踩过一次。
+async function main() {
   // ── A 语义类别覆盖 (AC1) ────────────────────────────────────────────────
   group('A 语义类别覆盖 (AC1)')
   const a = softenImagePrompt(SAMPLE_A)
