@@ -333,6 +333,35 @@ patterns: [
 『结尾仍被她握在指尖转过半圈』⇒ 只剩『一支细长的羊毫毛笔，笔杆色泽沉暗，笔尖蘸有未干的墨与一点红』。
 ★ 库里 `props.description` 原文**不动**（只在组装时剥离）。
 
+### 6.7.6 ★ 剥离必须打在【route 真实输入】上（qa-20261209-003 补）
+
+040 单的剥离只覆盖了**中文 description**，但 route 的输入优先级是 **prompt 优先**
+（现网 113/113 条 `props.prompt` 都非空 ⇒ **全部走 prompt**）⇒ 英文 `prop.prompt` 里的
+`a pale sheet of stretched human skin` 一路留在送模型的 prompt 里 ⇒ **道具参考图仍是一张人皮**
+⇒ 用户报的『镜 #01 出了鬼脸』没解决。⇒ 断言绿、线上没修（**假绿**）。
+
+**修法（两条）**：
+
+1. **route 的输入解析抽成共享纯函数** `resolvePropImageSource(prop)`
+   （优先级与改动前逐字一致：`prompt` → `description` → `name` 兜底）。
+   `routes/props.ts` 与断言脚本**共用这一个函数** ⇒ 断言不可能再拿错字段 ⇒ 结构上杜绝假绿。
+2. **英文也剥**：英文 `prop.prompt` 是【逗号分隔的短语列表】⇒ 按**短语**判（不是整句判 ——
+   整句判会把后面所有短语一起带走，实测把 `ink glistening wetly / extreme close-up / …` 全剥了）。
+   目标词（词边界匹配 ⇒ `surface` 不会被 `face` 命中）：`human skin` / `skin` / `brow(s)` /
+   `eyes` / `lips` / `face` / `facial features` / `human body`。
+   ★ 若短语里能定位到**依附关系**起点（`resting on` / `placed over` / `draped across` …）⇒
+   **只剥起点之后的部分** ⇒ 前面的本体特征（`goat hair bristles` …）逐字保留。
+
+实例（props id=108 的 `prop.prompt`）：
+
+```
+剥掉: resting on or hovering above a pale sheet of stretched human skin
+留下: A slender Chinese calligraphy brush with goat hair bristles and a dark aged bamboo shaft,
+      tip loaded with wet black ink and a trace of red pigment, ink glistening wetly,
+      extreme close-up, shallow depth of field, warm amber oil-lamp lighting,
+      cinematic period horror realism, 35mm film grain
+```
+
 ## 7. 与本单无关、明确不碰的
 
 * 19 个画风预设本身（`backend/src/utils/visual-style-prompt.ts`）—— 替换表是**独立的 prompt 组装层**。

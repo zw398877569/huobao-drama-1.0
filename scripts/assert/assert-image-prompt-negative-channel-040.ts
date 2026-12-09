@@ -23,6 +23,8 @@ import {
   stripPropUsageDescription,
   mergeNegativePrompts,
   isNegativeListPhrase,
+  resolvePropImageSource,
+  PROP_HUMAN_SURFACE_TERMS,
   NEGATIVE_LIST_TARGETS,
   NEGATIVE_LIST_KEEP_PHRASES,
 } from '../../backend/src/utils/image-negative-phrases.ts'
@@ -50,6 +52,9 @@ const styleSrc = read('backend/src/utils/visual-style-prompt.ts')
 const SHOT_1352 = `1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, Shot #1, dim yellow oil lamp and deep brown shadows, close-up, eye-level, slow push-in, a damp goat-hair brush tip touching the brow ridge of an open leather surface, gradually pressing a wet stroke, yellow side light revealing old stains, coarse texture, and a slightly recessed brush mark, no people, brush tip pressed against the old leather brow ridge, wet ink extending to one side, close-up framing, eye-level angle, slow push-in, old house in the south city at night, opening keyframe establishing the relationship and the start of the action, reference image 1 shows the old house in the south city at night, reference image 2 shows the goat-hair brush prop matching the prop in the frame, cinematic still, dramatic tension, artistic composition`
 const SCENE_873 = `... long sheet of pale hide-like material spread across the bed, peeling plaster walls, old water stains, single side-lit oil lamp, warm amber light, hard falloff into deep shadow, dominant sickly amber and sepia brown, desaturated grey-green plaster, empty background, no text, empty environment, no people, no characters, no human figures, no silhouettes, no human body parts, no one sitting or standing, architecture and furnishings only, no human activity, cinematic still, dramatic tension, artistic composition`
 const PROP_108 = `一支细长的羊毫毛笔，笔杆色泽沉暗，笔尖蘸有未干的墨与一点红。用它一笔一笔在摊平的人皮上描出眉、眼、唇，是画皮女完成画像的核心工具；结尾仍被她握在指尖转过半圈，笔尖朝外指向窗外。`
+
+/* ★ qa-20261209-003: props id=108 的 prop.prompt 原文 (route 真实输入, 英文) */
+const PROP_108_PROMPT = `A slender Chinese calligraphy brush with goat hair bristles and a dark aged bamboo shaft, tip loaded with wet black ink and a trace of red pigment, resting on or hovering above a pale sheet of stretched human skin, ink glistening wetly, extreme close-up, shallow depth of field, warm amber oil-lamp lighting, cinematic period horror realism, 35mm film grain`
 
 /* AC2③ 要求样本里另加一条【剧情性否定描述】 */
 const SHOT_WITH_NEGATIVE = `${SHOT_1352}, no visible outer garment`
@@ -140,6 +145,27 @@ async function main() {
   for (const frag of ['human skin', 'stretched human skin', 'skin', 'brow', 'brows', 'eyes', 'lips', 'face', 'facial features']) {
     check(`AC3 输出不含会让人物面部被画出来的措辞: '${frag}'`, !prop.text.toLowerCase().includes(frag))
   }
+  // ── qa-20261209-003: route 真实输入 (prop.prompt 优先) 这条路必须也通 ──
+  const routeSource = resolvePropImageSource({ prompt: PROP_108_PROMPT, description: PROP_108, name: '羊毫彩笔' })
+  check('003 route 真实输入 = prop.prompt (优先, 不是 description)', routeSource === PROP_108_PROMPT)
+  check('003 route 与断言【同源】(routes/props.ts 调用 resolvePropImageSource)',
+    propsRouteSrc.includes('resolvePropImageSource'))
+  const propEn = stripPropUsageDescription(routeSource)
+  const FORBIDDEN = ['human skin', 'stretched human skin', 'skin', 'brow', 'brows', 'eyes', 'lips', 'face', 'facial features']
+  check('003 英文 prop.prompt 剥离后不含任何人体/面部措辞',
+    FORBIDDEN.every(w => !propEn.text.toLowerCase().includes(w)), { text: propEn.text })
+  for (const frag of ['goat hair bristles', 'bamboo shaft', 'wet black ink', 'trace of red']) {
+    check(`003 英文 prop.prompt 本体特征保留: '${frag}'`, propEn.text.toLowerCase().includes(frag), { text: propEn.text })
+  }
+  check('003 英文剥离只摘掉『搁在人皮上』那一句, 摄影参数段不丢',
+    propEn.text.includes('ink glistening wetly') && propEn.text.includes('extreme close-up')
+    && propEn.text.includes('shallow depth of field') && propEn.text.includes('35mm film grain'), { text: propEn.text })
+  check('003 英文剥离幂等', stripPropUsageDescription(propEn.text).text === propEn.text)
+  check('003 人体材质目标词表含 human skin / skin / face / facial features',
+    PROP_HUMAN_SURFACE_TERMS.some(re => re.source.includes('human skin'))
+    && PROP_HUMAN_SURFACE_TERMS.some(re => re.source.includes('facial features')))
+  check('003 被摘掉的正是『resting on … human skin』那段',
+    propEn.stripped.some(s => s.includes('stretched human skin')), { stripped: propEn.stripped })
   check('AC3 被摘掉的正是『用途 / 剧情』那两句',
     prop.stripped.some(s => s.includes('用它')) && prop.stripped.some(s => s.includes('握在指尖')),
     { stripped: prop.stripped })

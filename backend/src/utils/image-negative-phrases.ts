@@ -237,6 +237,52 @@ function splitSentences(text: string): Array<{ body: string; sep: string }> {
   return out
 }
 
+/**
+ * ★ qa-20261209-003: 【道具图入口的真实输入】—— route 真正会用的那个字段。
+ *
+ * ★ 为什么抽成纯函数: 040 单的断言用的是 props.description (中文),
+ *   而 route 的优先级是 prompt 优先 (现网 113/113 条 props 的 prompt 都非空 ⇒ 全部走 prompt)
+ *   ⇒ 断言绿、线上没修 (假绿)。
+ *   ⇒ 【route 与断言共用这一个函数】⇒ 改这里两边同时变, 结构上杜绝再犯。
+ *
+ * 优先级与 routes/props.ts 改动前逐字一致: prompt → description → name 兜底。
+ */
+export function resolvePropImageSource(prop: {
+  prompt?: string | null
+  description?: string | null
+  name?: string | null
+}): string {
+  const p = String(prop?.prompt || '').trim()
+  if (p) return p
+  const d = String(prop?.description || '').trim()
+  if (d) return d
+  return `${prop?.name || 'prop'}, product shot, high quality`
+}
+
+/**
+ * ★ qa-20261209-003: 会让【人物面部】被画出来的措辞 (英文 prop.prompt 的实测形态)。
+ *   例: props id=108 的 'a pale sheet of stretched human skin' ⇒ 道具参考图画出一张人皮/人脸。
+ *   ★ 用词边界匹配 ⇒ 'surface' 不会被 'face' 命中, 'skinned' 不会被 'skin' 命中。
+ */
+export const PROP_HUMAN_SURFACE_TERMS: RegExp[] = [
+  /\bhuman skin\b/i,
+  /\bskin\b/i,
+  /\bbrows?\b/i,
+  /\beyes\b/i,
+  /\blips\b/i,
+  /\bface\b/i,
+  /\bfacial features\b/i,
+  /\bfacial\b/i,
+  /\bhuman body\b/i,
+]
+
+/**
+ * ★ qa-20261209-003: 【依附关系】的起点 —— 道具被搁在/压在某物上的说法。
+ *   命中后只剥【从这里到短语末】⇒ 前面若是本体特征 (goat hair bristles ...) 不会被一起删掉。
+ */
+const PROP_RESTING_ON_RE =
+  /\b(?:resting|lying|placed|positioned|propped|set|hovering|draped|laid|held|hung|balanced|perched)\s+(?:on|upon|over|above|across|against|onto|in|at)\b/i
+
 export interface PropUsageStripResult {
   /** 处理后的文本 */
   text: string
@@ -244,6 +290,37 @@ export interface PropUsageStripResult {
   stripped: string[]
   /** 保留下来的句子 (道具本体特征) */
   kept: string[]
+}
+
+/**
+ * ★ qa-20261209-003: 英文短语里的【人体材质 / 面部】措辞剥离。
+ *
+ * 两级:
+ *   ① 若短语里能定位到【依附关系】的起点 (resting on / placed over / draped across …)
+ *      ⇒ 只剥【起点 → 短语末】⇒ 前面的本体特征 (goat hair bristles ...) 逐字保留。
+ *   ② 定位不到 ⇒ 整个短语剥掉 (它含人体材质词, 又没有可分离的本体部分)。
+ *
+ * @returns remainder = 留下的部分; stripped = 被剥掉的片段; changed = 有没有剥
+ */
+export function stripHumanSurfaceFromEnglish(phrase: string): {
+  remainder: string
+  stripped: string[]
+  changed: boolean
+} {
+  const src = String(phrase || '')
+  if (!src.trim()) return { remainder: src, stripped: [], changed: false }
+  const hasSurface = PROP_HUMAN_SURFACE_TERMS.some(re => re.test(src))
+  if (!hasSurface) return { remainder: src, stripped: [], changed: false }
+  const m = PROP_RESTING_ON_RE.exec(src)
+  if (m && m.index > 0) {
+    // ★ 只剥依附从句 —— 本体特征留在前面
+    return { remainder: src.slice(0, m.index).trim().replace(/[,\s]+$/, ''), stripped: [src.slice(m.index).trim()], changed: true }
+  }
+  if (m && m.index === 0) {
+    return { remainder: '', stripped: [src.trim()], changed: true }
+  }
+  // 定位不到依附关系 ⇒ 整段剥
+  return { remainder: '', stripped: [src.trim()], changed: true }
 }
 
 /**
@@ -266,8 +343,33 @@ export function stripPropUsageDescription(description: string): PropUsageStripRe
     const body = p.body
     const trimmed = body.trim()
     if (!trimmed) { keptBodies.push(body + p.sep); continue }
+    // ① 中文: 句子级判定 (040 单的成果, 逐字不变)
     if (isPropUsageSentence(trimmed)) {
       stripped.push(trimmed)
+      continue
+    }
+    // ② ★ qa-20261209-003: 英文 —— 【句内再按逗号切短语】逐短语判。
+    //   ★ 只在句级判会连带剥掉后面所有短语 (实测把 'ink glistening wetly / extreme close-up /
+    //     shallow depth of field / …' 全带走了) ⇒ 必须短语级。
+    const enParts = splitPhrases(trimmed)
+    const enKept: string[] = []
+    let enChanged = false
+    for (const ep of enParts) {
+      const et = ep.body.trim()
+      if (!et) { enKept.push(ep.body + ep.sep); continue }
+      const er = stripHumanSurfaceFromEnglish(et)
+      if (er.changed) {
+        enChanged = true
+        stripped.push(...er.stripped)
+        if (er.remainder.trim()) enKept.push(er.remainder + ep.sep)
+        continue
+      }
+      enKept.push(ep.body + ep.sep)
+    }
+    if (enChanged) {
+      const rem = enKept.join('').replace(/[,\s]+$/, '').trim()
+      if (rem) kept.push(rem)
+      keptBodies.push(enKept.join(''))
       continue
     }
     kept.push(trimmed)

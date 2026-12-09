@@ -6,7 +6,7 @@ import { generateImage } from '../services/image-generation.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
 // ★ msg-20261209-040: 道具档案『用途描述』剥离 (纯函数, 只作用道具图入口)
-import { stripPropUsageDescription } from '../utils/image-negative-phrases.js'
+import { stripPropUsageDescription, resolvePropImageSource } from '../utils/image-negative-phrases.js'
 // ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
 import { applyPromptOverride } from '../services/prompt-override-service.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 道具表面文字的提取与包装
@@ -25,8 +25,10 @@ app.post('/:id/generate-image', async (c) => {
   const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, Number(body.episode_id))).all()
   if (!ep) return badRequest(c, 'Episode not found')
 
-  // prompt 优先级：生成的 image_prompt > description fallback
-  const rawSource = prop.prompt || prop.description || `${prop.name}, product shot, high quality`
+  // ★ qa-20261209-003: 输入来源走【共享纯函数】resolvePropImageSource ——
+  //   优先级与改动前逐字一致 (prompt > description > name 兜底),
+  //   但断言脚本用的是【同一个函数】⇒ 不会再出现『断言拿 description、线上走 prompt』的假绿。
+  const rawSource = resolvePropImageSource(prop)
   // ★ msg-20261209-040: 道具档案里的【用途 / 剧情经过】描述不得当【画面内容】进道具图 prompt。
   //   实测 (drama 33 ep40): props id=108『羊毫彩笔』的 '用它…在摊平的人皮上描出眉、眼、唇'
   //   ⇒ 道具参考图里画出了一张人脸 ⇒ 引用该道具图的镜头 (镜 #01/#02) 再把脸带进画面。
