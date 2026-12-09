@@ -376,6 +376,43 @@ prompt 逐字写进断言，以后再改规则会被立刻抓出来。）
       cinematic period horror realism, 35mm film grain
 ```
 
+## 6.8 镜级主体槽位的【呈现方式】判定（msg-20261209-040 追加 AC9~AC12）
+
+### 6.8.1 现象
+
+drama 33 / ep40 / 镜 #12（storyboard id=1363，特写，character_ids=91 画皮女）：
+
+* description：「特写窗纸上的女子轮廓。她坐在桌前一动不动，头部微微低垂，手臂姿态像在描画。…」
+* 实际出图：**人在窗前被照亮**，不是窗纸上的剪影。
+
+原因：镜级 prompt 的**主体槽位主语写的是「清晰可见的人」**，
+「shadow silhouette on the paper window」只是末尾追加的一句定语 ⇒ 模型跟主体走。
+同时 prompt 里还带着「character face, hairstyle, apparent age, body shape … consistent with image 2」
+（image 2 = 角色立绘）⇒ 与剪影诉求直接矛盾；角色档案的
+「entire body covered by a seamless skin layer」也被无条件塞进主体段。
+
+### 6.8.2 判定（前端纯模块 `frontend/app/utils/shot-presentation-style.ts`）
+
+**判定依据 = 镜级 description；result 只作补充、不单独触发。**
+
+* **强信号**（本身即表达呈现方式，单个即判）：不露脸 / 不可辨识 / 辨不清 / 只见轮廓 /
+  虚化到看不清 / 「轮廓|剪影|身影」被「映在|投在|呈现在」…
+* **弱信号 × 人物性主体**（组合判定）：剪影 / 轮廓 / silhouette / 窗后 / 窗纸 / 纸上 / 纱帘…
+  ⇒ 必须同时出现**人物性主体**（女/她/他/身影/女子/woman/figure…）。
+* ★ **纯光线词（背光 / 逆光 / 轮廓光）不算弱信号** —— `backlit` 不等于剪影镜。
+* ★ 判定**不因 result 单独触发**；`description` 为空 ⇒ 不判（保持现状）。
+
+### 6.8.3 三项动作
+
+| AC | 动作 | 落点 |
+|---|---|---|
+| AC9 | 主体槽位以呈现方式为主语：送给 LLM 的中文源里加一段「呈现方式: 本镜主体是【轮廓呈现】—— 画面主体是人物的剪影/轮廓本身, 面部不可辨识、不呈现清晰五官; 不要画成清晰可见的人, 不要把呈现方式降格成末尾的一句定语」 | `useImageGeneration.ts` 的 `buildShotImagePrompt()`，**紧跟画面描述**（让 LLM 优先看到） |
+| AC10 | 呈现方式镜**不挂角色立绘参考图** ⇒ 「角色一致性: ImageN 是 X 的形象参考…必须严格保持其脸部特征」段自动不进 ⇒ 送模型 prompt 里不再有 `consistent with image N` | `buildShotReferenceAssets()`：角色立绘循环条件加 `isPresentationStyle` |
+| AC11 | 角色档案身体/服装特征不无条件进主体段 ⇒ 同上（角色立绘不挂 ⇒ 「角色名外貌:档案外貌」段自动不进） | 同上 |
+
+★ **只禁角色立绘** —— 场景 / 道具参考图照旧保留（跨镜连续性需要）。
+★ 呈现方式段是**条件加入** ⇒ 非呈现方式镜的 prompt 逐字不变。
+
 ## 7. 与本单无关、明确不碰的
 
 * 19 个画风预设本身（`backend/src/utils/visual-style-prompt.ts`）—— 替换表是**独立的 prompt 组装层**。

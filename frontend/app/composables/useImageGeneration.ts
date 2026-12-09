@@ -26,6 +26,11 @@ import {
   resolveVisibleCategories,
   trimAppearanceTextByVisibility,
 } from '~/utils/shot-visibility'
+// ★ msg-20261209-040 追加 AC9~AC12: 【呈现方式类镜头】判定 + 主体槽位文案 (纯函数 · 零 import)
+import {
+  isPresentationStyleShot,
+  presentationStyleSubjectSection,
+} from '~/utils/shot-presentation-style'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
 import {
@@ -407,7 +412,13 @@ export function useImageGeneration(deps: Deps) {
     //   → 『尚未入画』就实现不了。人物一致性由尾帧(=后一镜首帧, 里面有人)保证。
     //   space 类过渡镜【照常传】(人本来就在前一镜那个空间里, PM 决策 D4)。
     const skipCharacterRefs = isCharacterEntryTransition(sb)
-    for (const charId of (skipCharacterRefs ? [] : charIds)) {
+    // ★ msg-20261209-040 追加 AC10/AC11: 【呈现方式类镜头】(剪影/轮廓/隔窗看人…)
+    //   不挂角色立绘参考图 —— 挂了模型就会把主体画成清晰可见的人, 与剪影诉求矛盾;
+    //   而且立绘一挂, prompt 里就会出现『character face…consistent with image N』句式,
+    //   角色档案外貌也会跟着进主体段 (『entire body covered by a seamless skin layer』)。
+    //   ★ 只禁【角色立绘】—— 场景 / 道具参考图照旧保留 (跨镜连续性需要)。
+    const isPresentationStyle = isPresentationStyleShot({ description: sb?.description })
+    for (const charId of (skipCharacterRefs || isPresentationStyle ? [] : charIds)) {
       const char = ctx.chars.value.find(item => item.id === charId)
       const path = char?.image_url || char?.imageUrl
       if (!path) continue
@@ -522,9 +533,15 @@ export function useImageGeneration(deps: Deps) {
     const characterAssets = assets.filter(a => a.kind === 'character')
     const relayAsset = assets.find(a => a.kind === 'prev_shot')
 
+    // ★ msg-20261209-040 追加 AC9: 呈现方式镜的主体槽位必须【以呈现方式为主语】
+    //   (判定依据 = 镜级 description; result 只作补充、不单独触发)。
+    //   不加这一段 ⇒ LLM 会把『女子轮廓』理解成『人 + 影子在窗上』⇒ 主体槽位写成清晰可见的人。
+    const presentationStyle = isPresentationStyleShot({ description: sb?.description })
     const sections = [
       title ? `镜头标题：${title}` : '',
       description ? `画面描述：${description}` : '',
+      // ★ 紧跟画面描述 —— 让 LLM 优先看到「主体是轮廓本身」
+      presentationStyle ? presentationStyleSubjectSection() : '',
       shotType ? `景别：${shotType}` : '',
       angle ? `机位：${angle}` : '',
       movement ? `运镜：${movement}` : '',
