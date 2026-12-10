@@ -27,6 +27,11 @@ import {
 } from '../utils/image-moderation-soften.js'
 // ★ msg-20261209-040: 正向 prompt 里的【反向清单型措辞】剥离 (纯函数)
 import { stripNegativeListPhrases, mergeNegativePrompts } from '../utils/image-negative-phrases.js'
+// ★ msg-20261210-044: 角色档案 face/hair/body 分段 (脸图被拒时告诉用户是档案哪一段)
+import { archiveIdentitySegmentList } from '../utils/character-archive-traits.js'
+
+/** ★ msg-20261210-044: 错误信息里【本次使用的角色档案片段】的小标题 */
+export const MODERATION_ARCHIVE_SECTION_HEADER = '【本次使用的角色档案片段】'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词)
 import { buildNegativePrompt } from './negative-prompt-presets.js'
 import { providerSupportsNegativePrompt } from './adapters/negative-prompt-support.js'
@@ -193,9 +198,31 @@ async function processImageGeneration(id: number, config: AIConfig) {
     const hitSection = isModeration
       ? `\n\n${MODERATION_HIT_SECTION_HEADER}\n${describeSoftenHits(softenCache.applied || [])}`
       : ''
+    // ★ msg-20261210-044: 面部三视图被内容审核拒绝时, 错误信息要【指出是角色档案的哪一段】触发的
+    //   (泛泛一句『请手动调整』用户不知道该改档案哪里)。
+    //   ★ 只列出本次实际送进 prompt 的档案 face/hair/body 三段原文 + 逐段标注 ⇒ 用户自己判断哪段有词。
+    //   ★ 不建『恐怖词表』、不做任何替换 (PM do_not_touch: 把档案里的恐怖词硬加进软化替换表
+    //     会把『画皮女』洗成普通人, 语义就错了)。
+    let archiveSection = ''
+    if (isModeration && record?.characterId && record.imageType === 'face_sheet') {
+      try {
+        const [charRow] = db.select({ appearancePermanent: schema.characters.appearancePermanent, name: schema.characters.name })
+          .from(schema.characters)
+          .where(eq(schema.characters.id, record.characterId))
+          .all()
+        const segs = archiveIdentitySegmentList(charRow?.appearancePermanent)
+        if (segs.length) {
+          archiveSection = `\n\n${MODERATION_ARCHIVE_SECTION_HEADER}\n`
+            + `本次送进模型的角色档案片段 (${charRow?.name || ''}) —— 若被内容审核拒绝, 请逐段检查下面哪一段需要改:\n`
+            + segs.map(s2 => `- ${s2}`).join('\n')
+        }
+      } catch (err) {
+        logTaskWarn('ImageTask', 'archive-segment-read-failed', { error: (err as Error).message })
+      }
+    }
     const errorMsg = (isModeration && sentPrompt)
-      ? `${errorHead}${hitSection}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
-      : (isModeration ? `${errorHead}${hitSection}` : errorHead)
+      ? `${errorHead}${hitSection}${archiveSection}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
+      : (isModeration ? `${errorHead}${hitSection}${archiveSection}` : errorHead)
     const failureStatus = isModeration ? MODERATION_BLOCKED_STATUS : 'failed'
     logTaskError('ImageTask', 'process', {
       id,
@@ -563,15 +590,36 @@ async function normalizeReferenceImages(raw: string | null | undefined): Promise
     ),
   )
 
+  // ★ msg-20261210-044: 角色类参考图集合 (角色立绘 / 面部三视图)
+  const characterRefPaths = new Set<string>()
+  try {
+    const charRows = db.select({ imageUrl: schema.characters.imageUrl, faceImageUrl: schema.characters.faceImageUrl })
+      .from(schema.characters)
+      .all()
+    for (const row of charRows) {
+      for (const v of [row.imageUrl, row.faceImageUrl]) {
+        const p = String(v || '').trim()
+        if (!p) continue
+        characterRefPaths.add(p.replace(/^\//, ''))
+      }
+    }
+  } catch (err) {
+    logTaskWarn('ImageTask', 'character-ref-scan-failed', { error: (err as Error).message })
+  }
+
   const normalized = await Promise.all(deduped.map(async (value) => {
     if (value.startsWith('data:image/')) return value
     if (value.startsWith('static/') || value.startsWith('/static/')) {
       const localPath = value.startsWith('/static/') ? value.slice(1) : value
+      const isCharacterRef = characterRefPaths.has(localPath)
       try {
         return await readImageAsCompressedDataUrl(localPath, {
-          maxWidth: 768,
-          maxHeight: 768,
-          quality: 68,
+          // ★ msg-20261210-044: 角色类参考图 (角色立绘 / 面部三视图) ⇒ 长边 ≥1536;
+          //   其它参考图 (场景/道具/接力/本镜首尾帧) 仍 ≤768 (既有口径不变)。
+          //   768px 下全身图里脸只占约 100px ⇒ 模型认不准脸 ⇒ 跨镜脸漂 + 脸图生成时也认不准。
+          //   ★ 识别方式: 反查 characters 表的 image_url / face_image_url ⇒ 不改前端传参、不加 DB 列。
+          maxWidth: isCharacterRef ? 1536 : 768,
+          maxHeight: isCharacterRef ? 1536 : 768,
         })
       } catch (err) {
         logTaskWarn('ImageTask', 'reference-read-failed', { path: localPath, error: (err as Error).message })

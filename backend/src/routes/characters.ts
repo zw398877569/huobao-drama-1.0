@@ -250,23 +250,19 @@ app.post('/:id/generate-image', async (c) => {
     //   生图模型自由发挥成户外院子。放前面 + 写死"中性影棚背景 + 不得出现环境元素"。
     'neutral plain seamless studio backdrop, even soft lighting, no environment, no room, no street, no outdoor scenery',
     personality ? 'personality: ' + personality : '',
-    stylePreset.positiveCharacterTokens,
-    aestheticTokens,
-    ageAnchorTokens,
-    'character reference sheet, official character design, focusing on the character\'s permanent visual identity (appearance, look, expression, posture, outfit)',
-    // V2 治本 (msg-20261010-001): 移除 'ignore PLOT_STATE' 文字指令 — 数据源头已分 PERMANENT / PLOT_STATE 两列,
-    //   拼接 image_prompt 时只读 character.appearance_permanent, 物理层面不可能再误读 plot_state。
-    'do NOT include story-specific props, actions, or objects that only appear in particular scenes (e.g. "front paw rests on a red button" is a plot moment, not a permanent feature),',
-    'AGE ANCHOR: if a numeric age is mentioned (e.g. "25 years old", "around 30"), pin the character to that exact integer; if vague ("young", "middle-aged"), default to 25-30 for protagonist or elderly for aged roles; do NOT free-render into 50+ when "around 30" is given,',
-    'layout: large full-body portrait on left, three-view figures (front/side/back) on right',
+    // ★ msg-20261210-044: 画风 token 段 + 身份一致性段 A 改用【共用函数】——
+    //   与面部三视图共用 ⇒ AC2『画风 token 段逐字相同』由结构保证。
+    //   ★ 逐字等价: 顺序与文案与改动前一致 (styleTokens → aesthetic → ageAnchor → A 段)。
+    ...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens, ageAnchorTokens }),
+    // ★ 唯一允许不同的一句: 三视图布局
+    PORTRAIT_LAYOUT_FULL_BODY,
     // ★ Sprint 24 fix_2 (PM msg-20261026-101): 原来这行是 'includes: face closeup, eye detail,
     //   hair detail, outfit detail, accessory detail' —— 清单式措辞 + 'accessory detail'
     //   会让模型 (a) 把这些当成"要标注在图上的条目" → 图上出现文字标签;
     //   (b) 凭空造饰品 (drama 15 的银发簪 / drama 16 的手表和围裙都是这么来的)。
     //   改成描述画面本身, 不列条目, 也不指向具体物件类别。
-    'showing the same facial features, hairstyle and outfit in every view',
-    'consistent character design across all views',
-    'high quality, detailed illustration, professional character art',
+    // ★ msg-20261210-044: B 段也共用 (逐字相同)
+    ...buildPortraitTrailingSegments(),
   ].filter(Boolean).join(', ')
   // Sprint 21 (QA msg-20261025-085) fix_2: 角色形象图的背景必须中性, 不能由模型自由发挥
   //   (实测王秀兰 82104a51 被放到户外院子+灯笼+盆栽, 剧本写的是'约20平米一室一厅室内')。
@@ -301,6 +297,16 @@ app.post('/:id/generate-image', async (c) => {
 import { FACE_SHEET_PROMPT } from '../constants/character-face-sheet.js'
 // ★ msg-20261210-043: 本集出镜 / 脸可见判定 (与前端同语义)
 import { characterCanGenerateImages, isFaceNeverVisible } from '../utils/character-episode-appearance.js'
+// ★ msg-20261210-044: 角色立绘 与 面部三视图 的【共用 prompt 段】(画风 token 段 / 背景硬约束 / 身份一致性段逐字相同)
+import {
+  buildPortraitSharedSegments,
+  buildPortraitTrailingSegments,
+  PORTRAIT_BACKGROUND_CONSTRAINT,
+  PORTRAIT_LAYOUT_FULL_BODY,
+  PORTRAIT_LAYOUT_FACE_SHEET,
+} from '../constants/character-portrait-prompt.js'
+// ★ msg-20261210-044: 角色档案的 face/hair/body 三段抽取 (脸图 prompt 必带档案)
+import { archiveIdentitySegments } from '../utils/character-archive-traits.js'
 
 /**
  * ★ msg-20261210-043: 该角色在本集（episode）的出镜判定。
@@ -357,12 +363,23 @@ app.post('/:id/generate-face-sheet', async (c) => {
     .from(schema.dramas).where(eq(schema.dramas.id, char.dramaId)).all()
   const stylePreset = getStylePreset(drama?.style || undefined)
 
-  // ★ prompt: 画面本身 + 画风 token + 参考图说明 (不含任何清单式条目措辞)
+  // ★ msg-20261210-044: 脸图 prompt 必须带【角色档案 face/hair/body 三段】——
+  //   改前完全没有档案 ⇒ 模型只能靠【脸仅约 100px】的全身立绘认人 ⇒ 认不准 ⇒ 自由发挥
+  //   (用户 2026-12-10 实机: 画皮女的脸图变成白皮红唇的普通古装美人、还多一支档案里没有的玉簪)。
+  //   ★ 不带 outfit、不带性格 (PM 2026-12-10 拍板)。
+  const identitySegments = archiveIdentitySegments(char.appearancePermanent)
+  // ★ msg-20261210-044: 画风 token 段 + 身份一致性段 A 与角色立绘【共用同一函数】⇒ AC2 逐字相同;
+  //   唯一允许不同的一句 = 三视图布局 (下面 PORTRAIT_LAYOUT_FACE_SHEET)。
+  //   ★ kind 硬约束段 = applyKindConstraint('character') —— 两端 kind 相同 ⇒ 天然一致。
   const rawPrompt = [
-    stylePreset.positiveCharacterTokens,
-    FACE_SHEET_PROMPT,
+    char.name,
+    identitySegments,
+    PORTRAIT_BACKGROUND_CONSTRAINT,
+    ...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens: '', ageAnchorTokens: '' }),
+    // ★ 唯一允许不同的一句: 三视图布局
+    PORTRAIT_LAYOUT_FACE_SHEET,
+    ...buildPortraitTrailingSegments(),
     'the reference image is the full body character sheet of the same character, the face in this sheet must be the very same face',
-    'no text, no labels, no annotations',
   ].filter(Boolean).join(', ')
 
   try {
