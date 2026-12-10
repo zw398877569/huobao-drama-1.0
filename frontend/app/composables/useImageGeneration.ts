@@ -30,6 +30,7 @@ import {
 import {
   isPresentationStyleShot,
   presentationStyleSubjectSection,
+  silhouetteSubjectDescription,
 } from '~/utils/shot-presentation-style'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
@@ -539,9 +540,12 @@ export function useImageGeneration(deps: Deps) {
     const presentationStyle = isPresentationStyleShot({ description: sb?.description })
     const sections = [
       title ? `镜头标题：${title}` : '',
-      description ? `画面描述：${description}` : '',
-      // ★ 紧跟画面描述 —— 让 LLM 优先看到「主体是轮廓本身」
+      // ★ qa-20261210-002: 呈现方式段必须【排在画面描述之前】——
+      //   排在后面时 LLM 会跟画面描述走, 把主体写成『清晰可见的人』, 剪影只落成末尾定语
+      //   (用户 2026-12-10 实机复现: 重新生成还是有人物在窗前)。
       presentationStyle ? presentationStyleSubjectSection() : '',
+      // ★ 同时把画面描述里【以清晰可见的人为主语】的句子剪影化 —— 只改送给 LLM 的这段, 库里原文不动
+      description ? `画面描述：${presentationStyle ? silhouetteSubjectDescription(description) : description}` : '',
       shotType ? `景别：${shotType}` : '',
       angle ? `机位：${angle}` : '',
       movement ? `运镜：${movement}` : '',
