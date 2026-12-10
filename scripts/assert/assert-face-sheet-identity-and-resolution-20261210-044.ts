@@ -76,20 +76,33 @@ async function main() {
   // ── B 两段逐字相同 (AC2) ───────────────────────────────────────────────
   group('B 两段逐字相同 (AC2)')
   check('AC2 画风 token 段与身份一致性段 A 由【同一个函数】产出 (立绘与脸图共用)',
-    (charRouteSrc.match(/buildPortraitSharedSegments\(/g) || []).length >= 2
-    && charRouteSrc.includes('...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens, ageAnchorTokens })')
-    && charRouteSrc.includes('...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens: \'\', ageAnchorTokens: \'\' })'))
-  check('AC2 B 段同样共用', (charRouteSrc.match(/buildPortraitTrailingSegments\(/g) || []).length >= 2)
+    charRouteSrc.includes('...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens, ageAnchorTokens })')
+    // ★ msg-20261210-045: 脸图端点的 prompt 组装抽成了 buildFaceSheetPrompt() ⇒ 共用关系体现在
+    //   『它内部也调用 buildPortraitSharedSegments』⇒ 画风 token 段仍逐字相同 (守护不削弱)。
+    && read('backend/src/constants/character-portrait-prompt.ts').includes('...buildPortraitSharedSegments({')
+    && charRouteSrc.includes('buildFaceSheetPrompt({'))
+  check('AC2 B 段同样共用',
+    charRouteSrc.includes('...buildPortraitTrailingSegments(),')
+    && read('backend/src/constants/character-portrait-prompt.ts').includes('...buildPortraitTrailingSegments(),'))
   check('AC2 kind 硬约束段: 两个端点 kind 都是 character ⇒ 同一段硬约束',
     (charRouteSrc.match(/kind: 'character'/g) || []).length >= 2)
   check('AC2 ★ 唯一允许不同的一句 = 三视图布局',
     PORTRAIT_LAYOUT_FULL_BODY.includes('three-view figures (front/side/back)')
-    && PORTRAIT_LAYOUT_FACE_SHEET.includes('three-quarter and side view')
+    // ★ msg-20261210-045: 脸图布局句改成【颈部以上头肩 + 恰好三角度 + 禁背面】(措辞变了, 仍是同一处不同)
+    && /the three-quarter view/.test(PORTRAIT_LAYOUT_FACE_SHEET)
+    && /no back view and no fourth angle/.test(PORTRAIT_LAYOUT_FACE_SHEET)
     && PORTRAIT_LAYOUT_FULL_BODY !== PORTRAIT_LAYOUT_FACE_SHEET)
   check('AC2 两端都带同一句中性影棚背景硬约束',
-    (charRouteSrc.match(/PORTRAIT_BACKGROUND_CONSTRAINT/g) || []).length >= 2
+    // ★ msg-20261210-045: 脸图端点改成调 buildFaceSheetPrompt() ⇒ 背景段体现在该函数内部
+    charRouteSrc.includes('PORTRAIT_BACKGROUND_CONSTRAINT,')
+    && read('backend/src/constants/character-portrait-prompt.ts').includes('PORTRAIT_BACKGROUND_CONSTRAINT,')
     && PORTRAIT_BACKGROUND_CONSTRAINT.includes('neutral plain seamless studio backdrop'))
-  check('AC2 身份一致性段 A / B 逐字固定', PORTRAIT_IDENTITY_SEGMENTS_A.length === 3 && PORTRAIT_IDENTITY_SEGMENTS_B.length === 3)
+  check('AC2 身份一致性段 A / B 逐字固定',
+    PORTRAIT_IDENTITY_SEGMENTS_A.length === 3
+    // ★ msg-20261210-045: 'showing the same …' 那句从 B 段移出（立绘用含 outfit 的原句,
+    //   脸图用只讲脸的版本 —— 脸图不画服装）⇒ B 段剩 2 条, A 段不变。
+    && PORTRAIT_IDENTITY_SEGMENTS_B.length === 2
+    && PORTRAIT_IDENTITY_SEGMENTS_B.includes('consistent character design across all views'))
 
   // ── C 参考图分辨率 (AC3 / AC4) ─────────────────────────────────────────
   group('C 参考图分辨率 (AC3 / AC4)')

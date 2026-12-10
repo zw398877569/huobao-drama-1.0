@@ -256,6 +256,8 @@ app.post('/:id/generate-image', async (c) => {
     ...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens, ageAnchorTokens }),
     // ★ 唯一允许不同的一句: 三视图布局
     PORTRAIT_LAYOUT_FULL_BODY,
+    // ★ msg-20261210-045: 一致性句移到这里 (与改动前逐字相同 ⇒ 立绘 prompt 不变)
+    PORTRAIT_FULL_BODY_CONSISTENCY,
     // ★ Sprint 24 fix_2 (PM msg-20261026-101): 原来这行是 'includes: face closeup, eye detail,
     //   hair detail, outfit detail, accessory detail' —— 清单式措辞 + 'accessory detail'
     //   会让模型 (a) 把这些当成"要标注在图上的条目" → 图上出现文字标签;
@@ -301,9 +303,11 @@ import { characterCanGenerateImages, isFaceNeverVisible } from '../utils/charact
 import {
   buildPortraitSharedSegments,
   buildPortraitTrailingSegments,
+  buildFaceSheetPrompt,
   PORTRAIT_BACKGROUND_CONSTRAINT,
   PORTRAIT_LAYOUT_FULL_BODY,
   PORTRAIT_LAYOUT_FACE_SHEET,
+  PORTRAIT_FULL_BODY_CONSISTENCY,
 } from '../constants/character-portrait-prompt.js'
 // ★ msg-20261210-044: 角色档案的 face/hair/body 三段抽取 (脸图 prompt 必带档案)
 import { archiveIdentitySegments } from '../utils/character-archive-traits.js'
@@ -371,16 +375,16 @@ app.post('/:id/generate-face-sheet', async (c) => {
   // ★ msg-20261210-044: 画风 token 段 + 身份一致性段 A 与角色立绘【共用同一函数】⇒ AC2 逐字相同;
   //   唯一允许不同的一句 = 三视图布局 (下面 PORTRAIT_LAYOUT_FACE_SHEET)。
   //   ★ kind 硬约束段 = applyKindConstraint('character') —— 两端 kind 相同 ⇒ 天然一致。
-  const rawPrompt = [
-    char.name,
+  // ★ msg-20261210-045: 面部三视图 = 【颈部以上头肩构图 + 恰好三角度(正面/四分之三/侧面) + 禁背面视图】。
+  //   ★ 组装抽成纯函数 buildFaceSheetPrompt ⇒ 端点与断言共用同一串 (断言判定的就是真正送模型的那一串)。
+  const rawPrompt = buildFaceSheetPrompt({
+    name: char.name,
     identitySegments,
-    PORTRAIT_BACKGROUND_CONSTRAINT,
-    ...buildPortraitSharedSegments({ styleTokens: stylePreset.positiveCharacterTokens, aestheticTokens: '', ageAnchorTokens: '' }),
-    // ★ 唯一允许不同的一句: 三视图布局
-    PORTRAIT_LAYOUT_FACE_SHEET,
-    ...buildPortraitTrailingSegments(),
-    'the reference image is the full body character sheet of the same character, the face in this sheet must be the very same face',
-  ].filter(Boolean).join(', ')
+    styleTokens: stylePreset.positiveCharacterTokens,
+    aestheticTokens: '',
+    ageAnchorTokens: '',
+    referenceNote: 'the reference image is the full body character sheet of the same character, the face in this sheet must be the very same face',
+  })
 
   try {
     logTaskStart('CharacterFaceSheet', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
