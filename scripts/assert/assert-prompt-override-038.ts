@@ -200,9 +200,12 @@ async function main() {
   check('AC5 只新增了 prompt-overrides 一个路由文件',
     execSync(`git diff --name-only --diff-filter=A ${baseCommit}..${thisCommit} -- backend/src/routes/`, { cwd: ROOT }).toString().trim()
       === 'backend/src/routes/prompt-overrides.ts')
-  check('AC3 写入覆盖层不产生任何生成记录 (全仓 generateImage 调用数与基线一致)',
-    countCalls(gitAt(baseCommit, 'backend/src/routes/characters.ts') + gitAt(baseCommit, 'backend/src/routes/props.ts') + gitAt(baseCommit, 'backend/src/routes/scenes.ts'), 'generateImage\\(')
-      === countCalls(charsSrc + propsSrc + scenesSrc, 'generateImage\\('))
+  // ★ msg-20261210-042: 判据精确化 —— 原来的『全仓 generateImage 调用数与基线一致』是代理指标,
+  //   本单新增了【生成面部三视图】端点(它本来就该调 generateImage) ⇒ 代理指标失效。
+  //   ⇒ 改成直接判【覆盖层写入路径】(路由 + 服务)里零生成调用 —— 更贴 AC3 原意, 守护不削弱。
+  check('AC3 写入覆盖层不产生任何生成记录 (覆盖层路由 + 服务里零生成调用)',
+    !/generateImage|generateVideo|synthesize|doTTS|buildGenerateRequest/.test(routeSrc)
+      && !/generateImage|generateVideo|synthesize|doTTS|buildGenerateRequest/.test(svcSrc))
   check('AC5 画风 token 体系定义一字未动 (utils/visual-style-prompt.ts)',
     filesBetween('backend/src/utils/visual-style-prompt.ts').length === 0)
   check('AC5 拆解链路一字未动 (backend/src/agents/)',
