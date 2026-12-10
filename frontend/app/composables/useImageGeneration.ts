@@ -36,6 +36,12 @@ import {
 import { shotSceneId } from '~/utils/shot-scene-ref'
 // ★ msg-20261210-043: 角色【本集出镜 / 脸可见】判定 (与后端同语义)
 import { characterCanGenerateImages } from '~/utils/character-episode-appearance'
+// ★ msg-20261210-046: 参考图名额 —— 旧帧不进参考 + 挂脸图时道具图最多留 1 张 (纯函数)
+import {
+  shouldUseSameShotFrame,
+  applyFaceSheetPropCap,
+  selectShotReferenceAssets,
+} from '~/utils/shot-ref-slot'
 // ★ msg-20261210-042: 【面部三视图】的挂载判定与用途说明 (纯函数)
 import {
   shouldAttachFaceSheet,
@@ -371,6 +377,12 @@ export function useImageGeneration(deps: Deps) {
    * @param out              被上限挤掉的参考图清单 (flow-log + toast 用)
    * @param excludeLastFrame  排除【本镜自己的旧尾帧】(Sprint 34 追加单2)
    */
+  /**
+   * ★ msg-20261210-046: 本次会话里【刚生成】的帧路径。
+   *   只有它才允许作【同镜】参考图（旧帧既占掉 6 张名额，又是与最终画面错配的旧版）。
+   */
+  const sessionGeneratedFramePaths = new Set<string>()
+
   function buildShotReferenceAssets(sb: any, excludeFirstFrame = false, out?: { dropped?: any[] }, excludeLastFrame = false) {
     // ① 先收集候选 (带优先级), 后面统一排序取前 N 张
     const candidates: Array<{ asset: any; priority: number }> = []
@@ -431,6 +443,8 @@ export function useImageGeneration(deps: Deps) {
     //   角色档案外貌也会跟着进主体段 (『entire body covered by a seamless skin layer』)。
     //   ★ 只禁【角色立绘】—— 场景 / 道具参考图照旧保留 (跨镜连续性需要)。
     const isPresentationStyle = isPresentationStyleShot({ description: sb?.description })
+    // ★ msg-20261210-046 (B): 本镜是否挂了【面部三视图】—— 挂了才把道具图压到只剩 1 张
+    let hasFaceSheet = false
     for (const charId of (skipCharacterRefs || isPresentationStyle ? [] : charIds)) {
       const char = ctx.chars.value.find(item => item.id === charId)
       const path = char?.image_url || char?.imageUrl
@@ -461,6 +475,7 @@ export function useImageGeneration(deps: Deps) {
       //   ★ 呈现方式镜 (002 单) 本来就不挂角色立绘 ⇒ 脸图同样不挂 (人物不可见时脸更不可见)。
       const faceUrl = (char as any)?.face_image_url || (char as any)?.faceImageUrl
       if (faceUrl && shouldAttachFaceSheet(visibleCategories)) {
+        hasFaceSheet = true
         pushAsset({
           path: faceUrl,
           kind: FACE_SHEET_KIND,
@@ -473,8 +488,15 @@ export function useImageGeneration(deps: Deps) {
 
     // ★ Sprint 28 follow-up fix_1: 道具图 (原来【完全没有】这一类 → 模型只能凭空画道具,
     //   ep19 镜3 的手机屏幕内容就是这么编出来的)
-    for (const p of collectShotPropAssets(sb)) {
-      pushAsset(p.asset, p.priority)
+    // ★ msg-20261210-046 (B): 本镜挂了【面部三视图】时, 道具图最多保留 1 张（其余降到最低优先级）
+    //   —— 否则道具图会占满 p≤4 的名额, 把脸图(p5)挤到第 7 位被 6 张上限砍掉
+    //   ⇒ 同一镜首帧挂脸图、尾帧没挂 ⇒ 首尾脸不一致。
+    const propAssets = applyFaceSheetPropCap(
+      collectShotPropAssets(sb).map(p => ({ ...p.asset, priority: p.priority })),
+      hasFaceSheet,
+    )
+    for (const pa of propAssets) {
+      pushAsset(pa, pa.priority)
     }
 
     // 重新生成 first_frame 时跳过 first_frame 引用 (避免参考待替换的旧图)
@@ -486,37 +508,51 @@ export function useImageGeneration(deps: Deps) {
     //   ★ 只排除【本镜自己】的旧尾帧; 【跨镜接力】(上一镜的末帧, 来自 findPrevShot) 原样保留 ——
     //     那条是设计要的 (镜#3 首帧 ← 镜#2 尾帧), 不能一起排掉。
     //   ★ 生成尾帧时【保留】本镜已生成的首帧 (首尾连贯靠它) —— 只排自己的旧尾帧。
+    // ★ msg-20261210-046 (A): 同镜重生成时【本镜的旧帧】不进参考 —— 只有【本轮已生成且未被替换】
+    //   的帧才作参考（旧帧既占掉 6 张名额（把脸图挤到第 7 位被砍）, 又是与最终画面错配的旧版）。
     const first = excludeFirstFrame ? null : getFirstFrame(sb)
     const last = excludeLastFrame ? null : getLastFrame(sb)
-    if (first) pushAsset({ path: first, kind: 'first_frame', label: '已生成首帧' }, 4)
-    if (last) pushAsset({ path: last, kind: 'last_frame', label: '已生成尾帧' }, 4)
+    if (first && shouldUseSameShotFrame(first, sessionGeneratedFramePaths)) {
+      pushAsset({ path: first, kind: 'first_frame', label: '已生成首帧' }, 4)
+    }
+    if (last && shouldUseSameShotFrame(last, sessionGeneratedFramePaths)) {
+      pushAsset({ path: last, kind: 'last_frame', label: '已生成尾帧' }, 4)
+    }
 
     for (const ref of getRefs(sb)) {
       pushAsset({ path: ref, kind: 'reference', label: '参考图' }, 6)
     }
 
     // ② 按优先级取前 N 张; ③ 接力图按 SHOT_RELAY_REFERENCE_POSITION 决定置首还是置尾
-    const sorted = candidates.slice().sort((a, b) => a.priority - b.priority)
-    const kept = sorted.slice(0, SHOT_REFERENCE_LIMIT)
-    const dropped = sorted.slice(SHOT_REFERENCE_LIMIT)
+    // ★ msg-20261210-046 (AC1): 这段整段抽成【零 import 的纯函数】selectShotReferenceAssets()
+    //   ⇒ 本单所有断言都针对它, 不依赖 Vue / 浏览器 / 后端; 前端与断言共用同一事实源。
+    //   (A 同镜旧帧不进参考 + B 挂脸图时道具图只留 1 张 都在纯函数里)
+    const picked = selectShotReferenceAssets({
+      candidates: candidates.map(c => ({ ...c.asset, priority: c.priority })),
+      limit: SHOT_REFERENCE_LIMIT,
+      sessionGeneratedPaths: sessionGeneratedFramePaths,
+      hasFaceSheet,
+    })
+    const kept = picked.kept
+    const dropped = picked.dropped
     if (dropped.length) {
       // ★ Sprint 28 fix_2 (PM msg-20261028-129): 被丢弃的清单要 (a) 回传给调用方 (进 flow-log + toast),
       //   (b) 不再只 console 直打 stdout (用户看不到)。
       const droppedList = dropped.map(d => ({
-        kind: d.asset.kind,
-        label: d.asset.label || d.asset.kind,
-        characterName: d.asset.characterName || null,
+        kind: d.kind,
+        label: d.label || d.kind,
+        characterName: d.characterName || null,
       }))
       if (out) out.dropped = droppedList
       console.warn('[shot-reference] 超出上限被丢弃:', droppedList.map(d => d.kind + ':' + d.label))
     }
-    const relay = kept.filter(c => c.asset.kind === 'prev_shot')
-    const rest = kept.filter(c => c.asset.kind !== 'prev_shot')
+    const relay = kept.filter(c => c.kind === 'prev_shot')
+    const rest = kept.filter(c => c.kind !== 'prev_shot')
     const ordered = SHOT_RELAY_REFERENCE_POSITION === 'first'
       ? [...relay, ...rest]
       : [...rest, ...relay]
 
-    return ordered.map((c, i) => ({ ...c.asset, index: i + 1, imageLabel: `图片${i + 1}` }))
+    return ordered.map((c, i) => ({ ...c, index: i + 1, imageLabel: `图片${i + 1}` }))
   }
 
   /**
@@ -1174,6 +1210,8 @@ export function useImageGeneration(deps: Deps) {
         // 失败: storyboard.status=failed — 两种终态都退出轮询
         const isFailed = isImageGenerationFailedStatus(target?.status)
         const nowUrl = frameType === 'first_frame' ? getFirstFrame(target) : getLastFrame(target)
+        // ★ msg-20261210-046: 本轮刚生成的帧登记进会话集合 ⇒ 它可以作同镜参考（旧的就不行）
+        if (nowUrl && nowUrl !== beforeUrl) sessionGeneratedFramePaths.add(nowUrl)
         const done = (!!nowUrl && nowUrl !== beforeUrl) || isFailed
         if (done) {
           pendingShotFrameKeys.value = pendingShotFrameKeys.value.filter(item => item !== key)
