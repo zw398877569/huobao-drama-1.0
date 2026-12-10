@@ -1689,6 +1689,13 @@
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/></svg>
                         {{ propIdsOf(sb).length ? `道具 ×${propIdsOf(sb).length}` : '关联道具' }}
                       </button>
+                      <!-- ★ msg-20261210-041: 本镜关联【场景名称】标签 —— 用户拍板: 只显示文字
+                           (不做缩略图 / 弹窗 / 可点击筛选); 无场景的镜不显示 -->
+                      <span
+                        v-if="sceneNameOf(sb)"
+                        class="scene-chip"
+                        :title="'本镜关联场景: ' + sceneNameOf(sb)"
+                      >{{ sceneNameOf(sb) }}</span>
                     </div>
                     <!-- 已关联的道具名 (用户一眼看出哪些镜配过道具) -->
                     <div v-if="propIdsOf(sb).length" class="prop-tags">
@@ -3171,6 +3178,9 @@ const propAssignSelected = ref<number[]>([])
 const propAssignSaving = ref(false)
 
 /** 该镜已关联的 prop_id 集合 */
+// ★ msg-20261210-041: 分镜行【场景名称】标签的取值 (纯函数)
+import { sceneLabelOf } from '~/utils/shot-scene-ref'
+
 function propIdsOf(sb: any): number[] {
   return Array.isArray(sb?.prop_ids) ? sb.prop_ids.map(Number).filter(Boolean) : []
 }
@@ -3179,6 +3189,15 @@ function propById(id: number) {
 }
 function propName(id: number): string {
   return propById(id)?.name || `道具#${id}`
+}
+
+/**
+ * ★ msg-20261210-041: 本镜关联【场景名称】(只显示文字)。
+ *   规则: 本镜 scene_id → scenes 里的 location, 需要时带 time; 无场景 ⇒ 空字符串 (不显示标签)。
+ */
+function sceneNameOf(sb: any): string {
+  // ★ msg-20261210-041: 走纯函数 (与前端 shot-scene-ref.ts 同源 ⇒ 离线可断言)
+  return sceneLabelOf(sb, scenes.value || [])
 }
 
 /** 该道具已关联的镜号 (升序) —— 用来排序 + 显示徽标 */
@@ -7488,6 +7507,8 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 .prop-assign-btn.has-props { border-color: var(--accent); color: var(--accent); }
 .prop-tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
 .prop-tag { font-size:10px; padding:1px 6px; border-radius:3px; background: var(--bg-2); border:1px solid var(--border); color: var(--text-3); }
+/* ★ msg-20261210-041: 分镜行的【场景名称】标签 —— 只显示文字, 不可点击 */
+.scene-chip { font-size:10px; padding:1px 6px; border-radius:3px; background: var(--bg-2); border:1px solid var(--border); color: var(--text-2); white-space:nowrap; }
 .prop-assign-list { display:flex; flex-direction:column; gap:6px; max-height:52vh; overflow:auto; }
 .prop-assign-item { display:flex; align-items:center; gap:8px; padding:6px; border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; }
 .prop-assign-item.selected { border-color: var(--accent); background: var(--bg-2); }

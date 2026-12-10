@@ -32,6 +32,8 @@ import {
   presentationStyleSubjectSection,
   silhouetteSubjectDescription,
 } from '~/utils/shot-presentation-style'
+// ★ msg-20261210-041: 本镜场景图取哪个 scene（过渡镜也取本镜自己的）+ 分镜行场景名称标签
+import { shotSceneId } from '~/utils/shot-scene-ref'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
 import {
@@ -383,12 +385,13 @@ export function useImageGeneration(deps: Deps) {
       }, 0)
     }
 
-    // ★ Sprint 33 T5: 过渡镜的首帧还在【前一镜那个空间】里 (人还没进新空间)
-    //   → 场景图要取【前一镜的 scene】, 不是本镜的 (本镜 scene_id 指向新空间)。
-    const prevShotForScene = findPrevShot(sb)
-    const sceneId = isTransitionShot(sb) && prevShotForScene
-      ? (prevShotForScene.scene_id || prevShotForScene.sceneId)
-      : (sb?.scene_id || sb?.sceneId)
+    // ★ msg-20261210-041 (用户 2026-12-10 拍板 A 方案): 过渡镜 (space / character_entry)
+    //   的场景图一律取【本镜自己的 scene_id】, 不再取前一镜的场景。
+    //   依据: 拆解层产出的过渡镜, storyboards.scene_id 与 description 都指向【新场景】
+    //   (例: 镜3『跨入纵深巷道』+ scene_id=98 城南·巷子), 三者本就一致
+    //   ⇒ 取本镜场景图才是与内容相符的那一张。
+    //   ★ 改前取的是前一镜的 scene ⇒ ep40 的 5 个 space 过渡镜 (3/7/10/14/16) 空间与描述不符。
+    const sceneId = shotSceneId(sb)
     const scene = ctx.scenes.value.find(item => item.id === sceneId)
     if (scene?.image_url || scene?.imageUrl) {
       pushAsset({
@@ -584,13 +587,18 @@ export function useImageGeneration(deps: Deps) {
     // 参考图说明 + 角色一致性要求(nano-banana 的 images 字段不强制 character
     // consistency,必须用 prompt 显式声明谁对应哪张图,并要求保持脸部特征)
     if ((assets?.length ?? 0) > 0) {
+      // ★ msg-20261210-041 (AC5): 参考图的编号与内容【必须由代码按实际传入数组顺序钉死】。
+      //   buildShotReferenceAssets 已给每张算好 imageLabel(图片1/图片2/…) 与 label(内容),
+      //   这里逐条拼出来 + 明确声明「照抄, 不要自行描述或改号」——
+      //   否则 LLM 改写时会自己编一套编号语义 (实测镜12: prompt 写『图片1=城南旧屋场景』,
+      //   实际传入是『图片1=镜11末帧』⇒ 编号与内容完全错位)。
       const legend = assets.map(a => {
         const detail = a.characterAppearance
           ? `${a.characterName}(${a.characterAppearance})`
           : a.label
         return `${a.imageLabel}=${detail}`
       }).join('；')
-      sections.push(`参考图: ${legend}`)
+      sections.push(`参考图编号（代码钉死, 以下编号即实际传入顺序, 请照抄, 严禁自行描述或改号）: ${legend}`)
       if ((characterAssets?.length ?? 0) > 0) {
         sections.push(
           `角色一致性: ${characterAssets.map(a => a.imageLabel).join('、')} 是 ${characterAssets.map(a => a.characterName).join('、')} 的形象参考,`
