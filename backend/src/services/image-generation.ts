@@ -718,8 +718,13 @@ async function handleImageComplete(id: number, provider: string, imageUrl: strin
     db.update(schema.storyboards).set(sbUpdate).where(eq(schema.storyboards.id, record.storyboardId)).run()
   }
   if (record?.characterId) {
-    db.update(schema.characters).set({ imageUrl: localPath, updatedAt: now() }).where(eq(schema.characters.id, record.characterId)).run()
-    logTaskSuccess('ImageTask', 'character-image-synced', { id, characterId: record.characterId, localPath })
+    // ★ msg-20261210-043: 写回哪一列由【image_type】决定 —— 生成【面部三视图】(image_type='face_sheet')
+    //   必须写 face_image_url, ★ 绝不覆盖 characters.image_url (全身三视图)。
+    //   改前这里无条件写 imageUrl ⇒ 脸图把全身立绘覆盖了 (2026-12-10 实机: face_image_url 全空、image_url 全是脸图)。
+    //   ★ 用既有列 image_type 标记 ⇒ 不新增 DB 列。
+    const charCol = record.imageType === 'face_sheet' ? 'faceImageUrl' : 'imageUrl'
+    db.update(schema.characters).set({ [charCol]: localPath, updatedAt: now() }).where(eq(schema.characters.id, record.characterId)).run()
+    logTaskSuccess('ImageTask', 'character-image-synced', { id, characterId: record.characterId, localPath, column: charCol })
   }
   if (record?.sceneId) {
     db.update(schema.scenes).set({ imageUrl: localPath, status: 'completed', updatedAt: now() }).where(eq(schema.scenes.id, record.sceneId)).run()
@@ -751,7 +756,9 @@ async function handleImageCompleteBase64(id: number, provider: string, base64Dat
     db.update(schema.storyboards).set(sbUpdate).where(eq(schema.storyboards.id, record.storyboardId)).run()
   }
   if (record?.characterId) {
-    db.update(schema.characters).set({ imageUrl: localPath, updatedAt: now() }).where(eq(schema.characters.id, record.characterId)).run()
+    // ★ msg-20261210-043: 同上 —— 面部三视图 (image_type='face_sheet') 写 face_image_url, 不覆盖 image_url
+    const charCol = record.imageType === 'face_sheet' ? 'faceImageUrl' : 'imageUrl'
+    db.update(schema.characters).set({ [charCol]: localPath, updatedAt: now() }).where(eq(schema.characters.id, record.characterId)).run()
   }
   if (record?.sceneId) {
     db.update(schema.scenes).set({ imageUrl: localPath, status: 'completed', updatedAt: now() }).where(eq(schema.scenes.id, record.sceneId)).run()

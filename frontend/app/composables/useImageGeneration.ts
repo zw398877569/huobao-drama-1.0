@@ -34,6 +34,8 @@ import {
 } from '~/utils/shot-presentation-style'
 // ★ msg-20261210-041: 本镜场景图取哪个 scene（过渡镜也取本镜自己的）+ 分镜行场景名称标签
 import { shotSceneId } from '~/utils/shot-scene-ref'
+// ★ msg-20261210-043: 角色【本集出镜 / 脸可见】判定 (与后端同语义)
+import { characterCanGenerateImages } from '~/utils/character-episode-appearance'
 // ★ msg-20261210-042: 【面部三视图】的挂载判定与用途说明 (纯函数)
 import {
   shouldAttachFaceSheet,
@@ -801,6 +803,23 @@ export function useImageGeneration(deps: Deps) {
     }
   }
 
+  /**
+   * ★ msg-20261210-043: 该角色在本集（episode）的出镜判定。
+   *   本集关联数 = 本集 storyboards 里 character_ids 含该角色的数量。
+   */
+  function charEpisodeLinkedCount(c: any): number {
+    return (ctx.sbs.value || []).filter((sb: any) => {
+      const ids = sb?.character_ids || sb?.characterIds || []
+      return Array.isArray(ids) && ids.map(Number).includes(Number(c?.id))
+    }).length
+  }
+
+  /** ★ msg-20261210-043: 本集不出镜 (关联数 = 0) 或档案明写脸不可见 ⇒ 不提供生图入口 */
+  function canGenCharImages(c: any): boolean {
+    const archive = `${(c as any)?.appearance_permanent || (c as any)?.appearancePermanent || ''} ${(c as any)?.description || ''}`
+    return characterCanGenerateImages({ linkedStoryboardCount: charEpisodeLinkedCount(c), archiveText: archive })
+  }
+
   function batchCharImages() {
     // ★ msg-20261206-022: 同类批量互斥 —— 【入口第一行同步拦截】。
     //   ★ 为什么不能只靠按钮 :disabled —— 按钮点击走 guardBatchAction, 它先 await checkBuildVersion()
@@ -811,8 +830,9 @@ export function useImageGeneration(deps: Deps) {
       return
     }
     // isNarratorCharacter 抽到 utils/character.ts (Nuxt 3 auto-import)
+    // ★ msg-20261210-043: 批量入口同样跳过【本集不出镜 / 档案明写脸不可见】的角色
     const ids = ctx.chars.value
-      .filter(c => !isNarratorCharacter(c) && !(c.image_url || c.imageUrl))
+      .filter(c => !isNarratorCharacter(c) && !(c.image_url || c.imageUrl) && canGenCharImages(c))
       .map(c => c.id)
     if (!((ids?.length ?? 0) > 0)) {
       toast.info('所有角色图片已生成')
@@ -1494,6 +1514,8 @@ export function useImageGeneration(deps: Deps) {
     genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
   // ★ msg-20261210-042: 面部三视图 (手动单角色生成)
   genCharFaceSheet, isPendingCharFaceSheet,
+  // ★ msg-20261210-043: 本集出镜判定 (本集不出镜 / 脸不可见 ⇒ 不提供生图入口)
+  canGenCharImages, charEpisodeLinkedCount,
     // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (页面按钮禁用 + 文案用)
     batchImageStates, isBatchImageRunning,
     // ★ Sprint 38: 分镜帧批量生成

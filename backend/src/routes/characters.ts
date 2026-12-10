@@ -202,6 +202,14 @@ app.post('/:id/generate-image', async (c) => {
 
   const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, Number(body.episode_id))).all()
   if (!ep) return badRequest(c, 'Episode not found')
+  // ★ msg-20261210-043: 本集不出镜 (关联数 = 0) 或档案明写脸不可见 ⇒ 不提供生图入口
+  //   (已生成的图不删 —— 用户已付费的产物, 删了不可恢复; 只在界面标注)。
+  const linked = episodeLinkedCount(id, ep.id)
+  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char) })) {
+    return badRequest(c, linked <= 0
+      ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
+      : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口')
+  }
 
   // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列), 不再 fallback deprecated appearance 列 (已被 RENAME)
   const charDetail = buildCharacterDetail(char)   // Sprint 36: 剥掉混进档案的剧情道具
@@ -291,6 +299,32 @@ app.post('/:id/generate-image', async (c) => {
 
 // ★ msg-20261210-042: 面部三视图的 prompt 与禁词表 (后端常量 · 纯函数)
 import { FACE_SHEET_PROMPT } from '../constants/character-face-sheet.js'
+// ★ msg-20261210-043: 本集出镜 / 脸可见判定 (与前端同语义)
+import { characterCanGenerateImages, isFaceNeverVisible } from '../utils/character-episode-appearance.js'
+
+/**
+ * ★ msg-20261210-043: 该角色在本集（episode）的出镜判定。
+ *   本集关联数 = storyboard_characters 里 storyboard 属于该 episode 且 character_id = 该角色的行数。
+ *   ★ 不在本集出镜 (关联数 = 0) ⇒ 不提供生图入口 (角色图 / 面部三视图 / 批量都跳过)。
+ */
+function episodeLinkedCount(characterId: number, episodeId: number): number {
+  const sbRows = db.select({ id: schema.storyboards.id })
+    .from(schema.storyboards)
+    .where(eq(schema.storyboards.episodeId, episodeId))
+    .all()
+  const sbIds = sbRows.map(r => r.id)
+  if (!sbIds.length) return 0
+  const rows = db.select({ storyboardId: schema.storyboardCharacters.storyboardId })
+    .from(schema.storyboardCharacters)
+    .where(inArray(schema.storyboardCharacters.characterId, [characterId]))
+    .all()
+  return rows.filter(r => sbIds.includes(r.storyboardId)).length
+}
+
+/** 该角色的档案文本 (判『脸不可见』用) */
+function characterArchiveText(char: any): string {
+  return [char?.appearancePermanent, char?.description].map(v => String(v || '')).join(' ')
+}
 
 // ★ msg-20261210-042: POST /characters/:id/generate-face-sheet —— 生成【面部三视图】
 //   ★ 手动触发、一次只处理该角色 (用户 2026-12-10 拍板: 不做自动触发 / 不做批量按钮)。
@@ -307,6 +341,13 @@ app.post('/:id/generate-face-sheet', async (c) => {
   if (!body.episode_id) return badRequest(c, 'episode_id is required')
   const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, Number(body.episode_id))).all()
   if (!ep) return badRequest(c, 'Episode not found')
+  // ★ msg-20261210-043: 本集不出镜 / 脸不可见 ⇒ 不提供面部三视图入口
+  const linked = episodeLinkedCount(id, ep.id)
+  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char) })) {
+    return badRequest(c, linked <= 0
+      ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
+      : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口')
+  }
 
   // ★ 一致性前提: 必须已有全身立绘 —— 没有它就没法保证『同一个人』
   const fullSheet = String(char.imageUrl || '').trim()
@@ -334,6 +375,9 @@ app.post('/:id/generate-face-sheet', async (c) => {
       prompt: rawPrompt,
       // ★ Image 1 = 该角色的全身立绘 ⇒ 保证是同一个人
       referenceImages: [fullSheet],
+      // ★ msg-20261210-043: 用既有列 image_type 标记这是【面部三视图】⇒
+      //   生成完成后写 characters.face_image_url, ★ 绝不覆盖 characters.image_url (全身三视图)。
+      imageType: 'face_sheet',
       configId: effectiveConfigId ?? undefined,
       model: explicitModel,
     })
@@ -370,6 +414,10 @@ app.post('/batch-generate-images', async (c) => {
   for (const cid of ids) {
     const [char] = db.select().from(schema.characters).where(eq(schema.characters.id, cid)).all()
     if (!char) continue
+    // ★ msg-20261210-043: 批量入口同样要过滤【本集不出镜 / 档案明写脸不可见】的角色
+    //   (前端也过滤, 但不能只做前端 —— 接口必须自己挡一道)。
+    const batchLinked = episodeLinkedCount(cid, ep.id)
+    if (!characterCanGenerateImages({ linkedStoryboardCount: batchLinked, archiveText: characterArchiveText(char) })) continue
     // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列), 不再 fallback deprecated appearance 列 (已被 RENAME)
   const charDetail = buildCharacterDetail(char)   // Sprint 36: 剥掉混进档案的剧情道具
     const personality = char.personality || ''

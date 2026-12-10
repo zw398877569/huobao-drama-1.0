@@ -1172,14 +1172,25 @@
             <div class="asset-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <div v-for="c in visualChars" :key="c.id" class="card asset-card">
                 <div class="asset-cover" :style="assetCoverStyle">
-                  <img
-                    v-if="c.image_url || c.imageUrl"
-                    :src="'/' + (c.image_url || c.imageUrl)"
-                    class="previewable-image"
-                    @click.stop="openImageViewer('/' + (c.image_url || c.imageUrl), `${c.name} 角色形象`)"
-                  />
-                  <div v-else class="asset-cover-empty">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                  <!-- ★ msg-20261210-043: 全身三视图与【面部三视图】两张并存 (用户原话:
+                       『我要的效果是在全身三视图旁边加一张面部三视图』) ⇒ 不是替换、不是二选一。
+                       ★ 只有脸图时才多出一格; 两张都没有时保持原有的空态占位。 -->
+                  <div class="asset-cover-pair">
+                    <img
+                      v-if="c.image_url || c.imageUrl"
+                      :src="'/' + (c.image_url || c.imageUrl)"
+                      class="previewable-image"
+                      @click.stop="openImageViewer('/' + (c.image_url || c.imageUrl), `${c.name} 角色形象`)"
+                    />
+                    <div v-else class="asset-cover-empty">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                    </div>
+                    <img
+                      v-if="c.face_image_url || c.faceImageUrl"
+                      :src="'/' + (c.face_image_url || c.faceImageUrl)"
+                      class="previewable-image"
+                      @click.stop="openImageViewer('/' + (c.face_image_url || c.faceImageUrl), `${c.name} 面部三视图`)"
+                    />
                   </div>
                   <span class="asset-cover-badge" :class="(c.image_url || c.imageUrl) ? 'is-ready' : (isPendingCharImage(c.id) ? 'is-pending' : '')">{{ (c.image_url || c.imageUrl) ? '已生成' : (isPendingCharImage(c.id) ? '生成中' : '待生成') }}</span>
                 </div>
@@ -1195,13 +1206,23 @@
                 <div class="asset-foot">
                   <span :class="['dot', (c.image_url || c.imageUrl) && 'ok', isPendingCharImage(c.id) && 'pending']" />
                   <span class="dim" style="font-size:10px">{{ (c.image_url || c.imageUrl) ? '已生成' : (isPendingCharImage(c.id) ? '生成中' : '待生成') }}</span>
-                  <button class="btn btn-sm ml-auto" :disabled="isPendingCharImage(c.id)" @click="genCharImg(c.id)">{{ isPendingCharImage(c.id) ? '生成中' : ((c.image_url || c.imageUrl) ? '重新生成' : '生成') }}</button>
+                  <!-- ★ msg-20261210-043: 本集不出镜 / 档案明写脸不可见 ⇒ 不提供生图入口
+                       (已生成的图仍显示, 只在下面标注『本集不出镜』) -->
+                  <button
+                    v-if="canGenCharImages(c)"
+                    class="btn btn-sm ml-auto"
+                    :disabled="isPendingCharImage(c.id)"
+                    @click="genCharImg(c.id)"
+                  >{{ isPendingCharImage(c.id) ? '生成中' : ((c.image_url || c.imageUrl) ? '重新生成' : '生成') }}</button>
+                  <span v-else class="dim" style="font-size:10px;margin-left:auto">本集不出镜</span>
                 </div>
                 <!-- ★ msg-20261210-042: 面部三视图 —— 独立一张 (脸占满 768px ⇒ 解决跨镜脸漂)
                      · 手动点触发, 一次只处理该角色 (用户 2026-12-10 拍板: 不做自动触发 / 不做批量)
                      · 生成时以该角色的全身三视图为参考 ⇒ 保证是同一个人 -->
                 <div class="asset-prompt-row">
+                  <!-- ★ msg-20261210-043: 同上 —— 本集不出镜 / 脸不可见 ⇒ 不提供面部三视图入口 -->
                   <button
+                    v-if="canGenCharImages(c)"
                     class="btn btn-sm btn-ghost"
                     :disabled="isPendingCharFaceSheet(c.id)"
                     @click.stop="genCharFaceSheet(c.id)"
@@ -3446,6 +3467,8 @@ const {
   genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
   // ★ msg-20261210-042: 面部三视图 (手动单角色生成)
   genCharFaceSheet, isPendingCharFaceSheet,
+  // ★ msg-20261210-043: 本集出镜判定 (本集不出镜 / 脸不可见 ⇒ 不提供生图入口)
+  canGenCharImages, charEpisodeLinkedCount,
   // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (角色/场景/道具 各一份, 互不锁死)
   batchImageStates,
   // ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】(按 scene 分链调度)
@@ -7522,6 +7545,10 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 .prop-tag { font-size:10px; padding:1px 6px; border-radius:3px; background: var(--bg-2); border:1px solid var(--border); color: var(--text-3); }
 /* ★ msg-20261210-041: 分镜行的【场景名称】标签 —— 只显示文字, 不可点击 */
 .scene-chip { font-size:10px; padding:1px 6px; border-radius:3px; background: var(--bg-2); border:1px solid var(--border); color: var(--text-2); white-space:nowrap; }
+/* ★ msg-20261210-043: 角色卡片的【全身三视图 + 面部三视图】两张并排 */
+.asset-cover-pair { display:flex; gap:4px; align-items:stretch; width:100%; height:100%; }
+.asset-cover-pair > img,
+.asset-cover-pair > .asset-cover-empty { flex:1 1 0; min-width:0; height:100%; object-fit:cover; }
 .prop-assign-list { display:flex; flex-direction:column; gap:6px; max-height:52vh; overflow:auto; }
 .prop-assign-item { display:flex; align-items:center; gap:8px; padding:6px; border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; }
 .prop-assign-item.selected { border-color: var(--accent); background: var(--bg-2); }
