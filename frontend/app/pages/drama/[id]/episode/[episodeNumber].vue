@@ -1197,6 +1197,17 @@
                   <span class="dim" style="font-size:10px">{{ (c.image_url || c.imageUrl) ? '已生成' : (isPendingCharImage(c.id) ? '生成中' : '待生成') }}</span>
                   <button class="btn btn-sm ml-auto" :disabled="isPendingCharImage(c.id)" @click="genCharImg(c.id)">{{ isPendingCharImage(c.id) ? '生成中' : ((c.image_url || c.imageUrl) ? '重新生成' : '生成') }}</button>
                 </div>
+                <!-- ★ msg-20261210-042: 面部三视图 —— 独立一张 (脸占满 768px ⇒ 解决跨镜脸漂)
+                     · 手动点触发, 一次只处理该角色 (用户 2026-12-10 拍板: 不做自动触发 / 不做批量)
+                     · 生成时以该角色的全身三视图为参考 ⇒ 保证是同一个人 -->
+                <div class="asset-prompt-row">
+                  <button
+                    class="btn btn-sm btn-ghost"
+                    :disabled="isPendingCharFaceSheet(c.id)"
+                    @click.stop="genCharFaceSheet(c.id)"
+                  >{{ isPendingCharFaceSheet(c.id) ? '面部三视图生成中…' : ((c.face_image_url || c.faceImageUrl) ? '重新生成面部三视图' : '生成面部三视图') }}</button>
+                  <span v-if="c.face_image_url || c.faceImageUrl" class="dim" style="font-size:10px">面部三视图已生成</span>
+                </div>
                 <!-- ★ msg-20261208-038: 每个图片下方加一行按钮 —— 查看 / 编辑这张图的 prompt -->
                 <div class="asset-prompt-row">
                   <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('character', c.id, c.name, 'view')">查看 prompt</button>
@@ -3433,6 +3444,8 @@ const {
   pendingCharImageIds, pendingSceneImageIds, pendingPropImageIds, pendingShotFrameKeys,
   isPendingCharImage, isPendingSceneImage, isPendingPropImage, isPendingShotFrame,
   genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
+  // ★ msg-20261210-042: 面部三视图 (手动单角色生成)
+  genCharFaceSheet, isPendingCharFaceSheet,
   // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (角色/场景/道具 各一份, 互不锁死)
   batchImageStates,
   // ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】(按 scene 分链调度)

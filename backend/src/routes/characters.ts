@@ -86,7 +86,9 @@ app.put('/:id', async (c) => {
   const body = await c.req.json()
   const updates: Record<string, any> = { updatedAt: now() }
   // V2 治本 (msg-20261010-001): characters 表 plot_state 列被 DROP, 'appearance' 字段也已被 RENAME → 仅允许 appearancePermanent
-  for (const key of ['name', 'role', 'description', 'appearancePermanent', 'personality', 'voiceStyle', 'voiceProvider', 'imageUrl', 'localPath']) {
+  // ★ msg-20261210-042: faceImageUrl (面部三视图地址) 加入可写白名单 ——
+  //   生成完成后由前端回写; 存量行不动 (不传就不改)。
+  for (const key of ['name', 'role', 'description', 'appearancePermanent', 'personality', 'voiceStyle', 'voiceProvider', 'imageUrl', 'faceImageUrl', 'localPath']) {
     const snakeKey = key.replace(/[A-Z]/g, m => '_' + m.toLowerCase())
     if (snakeKey in body) updates[key] = body[snakeKey]
     else if (key in body) updates[key] = body[key]
@@ -283,6 +285,62 @@ app.post('/:id/generate-image', async (c) => {
     return success(c, { image_generation_id: genId })
   } catch (err: any) {
     logTaskError('CharacterImage', 'generate', { characterId: id, error: err.message })
+    return badRequest(c, err.message)
+  }
+})
+
+// ★ msg-20261210-042: 面部三视图的 prompt 与禁词表 (后端常量 · 纯函数)
+import { FACE_SHEET_PROMPT } from '../constants/character-face-sheet.js'
+
+// ★ msg-20261210-042: POST /characters/:id/generate-face-sheet —— 生成【面部三视图】
+//   ★ 手动触发、一次只处理该角色 (用户 2026-12-10 拍板: 不做自动触发 / 不做批量按钮)。
+//   ★ 一致性: 必须把该角色的【全身三视图】(image_url) 作为参考图一起送进去 (Image 1 = 全身立绘)
+//     ⇒ 两张图保证是同一个人; 不参考就生成会漂。
+//   ★ prompt 写法: 描述【画面本身】, 不许清单式条目措辞 (2026-10-26 栽过一次:
+//     模型把清单当成『要标注在图上的条目』⇒ 图上出现文字标签 + 凭空造饰品)。
+//   ★ 面部三视图只解决【脸】; 发型/体型/服装仍由全身立绘承担。
+app.post('/:id/generate-face-sheet', async (c) => {
+  const id = Number(c.req.param('id'))
+  const body = await c.req.json().catch(() => ({}))
+  const [char] = db.select().from(schema.characters).where(eq(schema.characters.id, id)).all()
+  if (!char) return badRequest(c, 'Character not found')
+  if (!body.episode_id) return badRequest(c, 'episode_id is required')
+  const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, Number(body.episode_id))).all()
+  if (!ep) return badRequest(c, 'Episode not found')
+
+  // ★ 一致性前提: 必须已有全身立绘 —— 没有它就没法保证『同一个人』
+  const fullSheet = String(char.imageUrl || '').trim()
+  if (!fullSheet) return badRequest(c, '该角色还没有全身三视图（image_url）⇒ 无法保证面部三视图是同一个人，请先生成全身三视图')
+
+  const [drama] = db.select({ style: schema.dramas.style })
+    .from(schema.dramas).where(eq(schema.dramas.id, char.dramaId)).all()
+  const stylePreset = getStylePreset(drama?.style || undefined)
+
+  // ★ prompt: 画面本身 + 画风 token + 参考图说明 (不含任何清单式条目措辞)
+  const rawPrompt = [
+    stylePreset.positiveCharacterTokens,
+    FACE_SHEET_PROMPT,
+    'the reference image is the full body character sheet of the same character, the face in this sheet must be the very same face',
+    'no text, no labels, no annotations',
+  ].filter(Boolean).join(', ')
+
+  try {
+    logTaskStart('CharacterFaceSheet', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
+    const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)
+    const effectiveConfigId = explicitConfigId ?? ep.imageConfigId
+    const genId = await generateImage({
+      characterId: id,
+      dramaId: char.dramaId,
+      prompt: rawPrompt,
+      // ★ Image 1 = 该角色的全身立绘 ⇒ 保证是同一个人
+      referenceImages: [fullSheet],
+      configId: effectiveConfigId ?? undefined,
+      model: explicitModel,
+    })
+    logTaskSuccess('CharacterFaceSheet', 'generate', { characterId: id, generationId: genId })
+    return success(c, { image_generation_id: genId, source_reference: fullSheet })
+  } catch (err: any) {
+    logTaskError('CharacterFaceSheet', 'generate', { characterId: id, error: err.message })
     return badRequest(c, err.message)
   }
 })

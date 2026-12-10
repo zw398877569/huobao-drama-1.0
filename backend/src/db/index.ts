@@ -468,6 +468,12 @@ ensureColumn('cron_runs', 'degraded', 'INTEGER')
 // ★ 单 msg-20261201-010: video_merges 加两列 (勾选分镜)
 //   存量行的这两列保持 NULL (不改任何存量数据) —— 加列走 ensureColumn 幂等机制
 ensureColumn('video_merges', 'storyboard_ids', 'TEXT')
+// ★ msg-20261210-042: characters.face_image_url —— 面部三视图地址 (可空)。
+//   ★ 走项目既有 ensureColumn 幂等机制 (存量库启动时自动补列, 可重复执行不报错)。
+//   ★ 存量行保持 NULL (不回填、不改任何存量数据) ⇒ 既有角色的 image_url 零改动。
+//   ★ 回滚方式: ALTER TABLE characters DROP COLUMN face_image_url; (SQLite 3.35+ 支持 DROP COLUMN)
+//     —— 回滚只删这一列, 不影响 image_url / reference_images / 任何其它数据。
+ensureColumn('characters', 'face_image_url', 'TEXT')
 ensureColumn('video_merges', 'skipped_storyboards', 'TEXT')
 ensureColumn('episodes', 'image_config_id', 'INTEGER')
 ensureColumn('episodes', 'video_config_id', 'INTEGER')

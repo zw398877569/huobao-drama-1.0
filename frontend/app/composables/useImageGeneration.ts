@@ -34,6 +34,13 @@ import {
 } from '~/utils/shot-presentation-style'
 // ★ msg-20261210-041: 本镜场景图取哪个 scene（过渡镜也取本镜自己的）+ 分镜行场景名称标签
 import { shotSceneId } from '~/utils/shot-scene-ref'
+// ★ msg-20261210-042: 【面部三视图】的挂载判定与用途说明 (纯函数)
+import {
+  shouldAttachFaceSheet,
+  FACE_SHEET_KIND,
+  FACE_SHEET_ROLE_LABEL,
+  FULL_SHEET_ROLE_LABEL,
+} from '~/utils/shot-face-ref'
 import { characterAPI, sceneAPI, propsAPI, imageAPI } from '~/composables/useApi'
 // ★ msg-20261206-022: 剧集制作页三个图片批量入口的【同类互斥】守卫 (纯函数 · 零 import)
 import {
@@ -431,6 +438,8 @@ export function useImageGeneration(deps: Deps) {
         kind: 'character',
         label: `${char.name}角色形象`,
         characterName: char.name,
+        // ★ msg-20261210-042 (AC7): prompt 里要能看出【哪张管脸 / 哪张管全身】
+        roleNote: `${char.name} · ${FULL_SHEET_ROLE_LABEL}`,
         // V2 治本 (msg-20261010-001): characters.appearance 列被 DROP, 改读 appearance_permanent (snake/camel 双兼容)
         // ★ Sprint 36 (PM msg-20261106-155): 档案里混进的【剧情道具】不能进镜头 prompt ——
         //   角色形象图已经干净了, 但这里不剥的话 prompt 仍在要求模型「给主角挂个保温箱」→ 画面照样多一个箱子。
@@ -443,6 +452,21 @@ export function useImageGeneration(deps: Deps) {
           visibleCategories,
         ),
       }, 1)
+
+      // ★ msg-20261210-042 (AC5/AC6): 本镜【拍得到脸】⇒ 额外挂【面部三视图】。
+      //   判定复用 resolveVisibleCategories (face ∈ 本镜可见维度) ⇒ 普通镜只挂全身立绘, 名额不变。
+      //   priority 5 ⇒ 不挤掉接力图(0)/角色立绘(1)/场景(2)/道具(3); 总数仍受 6 张上限约束。
+      //   ★ 呈现方式镜 (002 单) 本来就不挂角色立绘 ⇒ 脸图同样不挂 (人物不可见时脸更不可见)。
+      const faceUrl = (char as any)?.face_image_url || (char as any)?.faceImageUrl
+      if (faceUrl && shouldAttachFaceSheet(visibleCategories)) {
+        pushAsset({
+          path: faceUrl,
+          kind: FACE_SHEET_KIND,
+          label: `${char.name}面部三视图`,
+          characterName: char.name,
+          roleNote: `${char.name} · ${FACE_SHEET_ROLE_LABEL}`,
+        }, 5)
+      }
     }
 
     // ★ Sprint 28 follow-up fix_1: 道具图 (原来【完全没有】这一类 → 模型只能凭空画道具,
@@ -593,9 +617,11 @@ export function useImageGeneration(deps: Deps) {
       //   否则 LLM 改写时会自己编一套编号语义 (实测镜12: prompt 写『图片1=城南旧屋场景』,
       //   实际传入是『图片1=镜11末帧』⇒ 编号与内容完全错位)。
       const legend = assets.map(a => {
-        const detail = a.characterAppearance
-          ? `${a.characterName}(${a.characterAppearance})`
-          : a.label
+        // ★ msg-20261210-042 (AC7): roleNote 优先 ⇒ 清单里能看出【哪张管脸 / 哪张管全身】
+        const detail = a.roleNote
+          || (a.characterAppearance
+            ? `${a.characterName}(${a.characterAppearance})`
+            : a.label)
         return `${a.imageLabel}=${detail}`
       }).join('；')
       sections.push(`参考图编号（代码钉死, 以下编号即实际传入顺序, 请照抄, 严禁自行描述或改号）: ${legend}`)
@@ -730,6 +756,48 @@ export function useImageGeneration(deps: Deps) {
     } catch (e: any) {
       pendingCharImageIds.value = pendingCharImageIds.value.filter(item => item !== id)
       toast.error(e.message)
+    }
+  }
+
+  // ★ msg-20261210-042: 面部三视图的 pending 状态 (与全身图分开, 两者可各自独立触发生成)
+  const pendingCharFaceSheetIds = ref<number[]>([])
+  function isPendingCharFaceSheet(id: number): boolean {
+    return pendingCharFaceSheetIds.value.includes(Number(id))
+  }
+
+  /**
+   * ★ msg-20261210-042: 生成【面部三视图】(手动点触发, 一次只处理该角色)。
+   *   流程: 调后端端点 (它以该角色的全身立绘为参考图) ⇒ 轮询到完成 ⇒ 把 image_url 回写
+   *   characters.face_image_url ⇒ 刷新角色列表。
+   *   ★ 只落库, 不自动生图 (本按钮就是手动触发的那一次)。
+   */
+  async function genCharFaceSheet(id: number) {
+    if (isPendingCharFaceSheet(id)) return
+    let genId: number | null = null
+    try {
+      pendingCharFaceSheetIds.value = [...pendingCharFaceSheetIds.value, id]
+      const resp: any = await characterAPI.generateFaceSheet(id, ctx.epId.value, imageConfigIdRef?.value)
+      genId = resp?.image_generation_id || null
+      if (!genId) throw new Error('拿不到生成任务 id')
+      toast.success('面部三视图生成中')
+      await refresh()
+      let done: string | null = null
+      for (let i = 0; i < 60; i++) {
+        await new Promise(resolve => setTimeout(resolve, 5000))
+        const r: any = await imageAPI.get(genId)
+        const rec = r?.data || r
+        const st = rec?.status
+        if (st === 'completed' && rec?.image_url) { done = String(rec.image_url); break }
+        if (st === 'failed') break
+      }
+      if (!done) throw new Error('面部三视图生成超时或失败')
+      await characterAPI.update(id, { face_image_url: done })
+      toast.success('面部三视图已保存 —— 之后生成分镜图时，本镜拍得到脸就会自动挂上')
+      await refresh()
+    } catch (e: any) {
+      toast.error(e?.message || '面部三视图生成失败')
+    } finally {
+      pendingCharFaceSheetIds.value = pendingCharFaceSheetIds.value.filter(x => x !== id)
     }
   }
 
@@ -1424,6 +1492,8 @@ export function useImageGeneration(deps: Deps) {
     pendingCharImageIds, pendingSceneImageIds, pendingPropImageIds, pendingShotFrameKeys,
     isPendingCharImage, isPendingSceneImage, isPendingPropImage, isPendingShotFrame, framePendingKey,
     genCharImg, batchCharImages, genSceneImg, batchSceneImages, genPropImg, batchPropImages, genShotFrame,
+  // ★ msg-20261210-042: 面部三视图 (手动单角色生成)
+  genCharFaceSheet, isPendingCharFaceSheet,
     // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】状态 (页面按钮禁用 + 文案用)
     batchImageStates, isBatchImageRunning,
     // ★ Sprint 38: 分镜帧批量生成

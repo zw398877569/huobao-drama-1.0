@@ -91,6 +91,12 @@ export const characters = sqliteTable('characters', {
   personality: text('personality'),
   voiceStyle: text('voice_style'),
   imageUrl: text('image_url'),
+  // ★ msg-20261210-042: 面部三视图 (face sheet) 的独立地址 —— 与 image_url(全身三视图)并列。
+  //   为什么要独立一张: 参考图发 provider 前被压到 768px ⇒ 全身三视图里脸只占约 100px
+  //   ⇒ 模型从 100px 的脸里提特征 ⇒ 跨镜脸漂是结构性的。
+  //   一张独立面部三视图, 脸占满 768px ⇒ 正好绕开这个死穴 (★ 不走『从全身图裁脸』路线, 那样更糟)。
+  //   ★ image_url 语义一字不变、reference_images 语义不变; 存量行保持 NULL (不回填)。
+  faceImageUrl: text('face_image_url'),
   referenceImages: text('reference_images'),
   seedValue: text('seed_value'),
   sortOrder: integer('sort_order'),
