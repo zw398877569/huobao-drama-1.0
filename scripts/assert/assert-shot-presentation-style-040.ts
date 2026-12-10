@@ -84,8 +84,11 @@ async function main() {
     /presentationStyle \? presentationStyleSubjectSection\(\) : ''/.test(imgGenSrc))
   check('C 判定用的是镜级 description (不是 image_prompt)',
     /isPresentationStyleShot\(\{ description: sb\?\.description \}\)/.test(imgGenSrc))
-  check('C 呈现方式段紧跟画面描述 (让 LLM 优先看到)',
-    /description \? `画面描述：\$\{description\}` : '',[\s\S]{0,200}presentationStyle \? presentationStyleSubjectSection\(\) : ''/.test(imgGenSrc))
+  // ★ qa-20261210-002 改了顺序口径: 呈现方式段必须【排在画面描述之前】——
+  //   排在后面时 LLM 会跟画面描述走, 把主体写成清晰可见的人 (用户实机复现)。
+  //   ⇒ 本条从『紧跟画面描述』改为『排在画面描述之前』。
+  check('C 呈现方式段排在画面描述之前 (qa-20261210-002 的顺序口径: 排在后面 LLM 会跟画面描述走)',
+    /presentationStyle \? presentationStyleSubjectSection\(\) : ''[\s\S]{0,200}description \? `画面描述/.test(imgGenSrc))
 
   // ── D 角色立绘互斥 (AC10) + 档案特征不无条件进 (AC11) ──────────────────
   group('D 角色立绘互斥 (AC10) + 档案特征 (AC11)')
