@@ -2225,7 +2225,7 @@
              · 编辑 = 三段呈现: 画风 token (只读) / 主体描述 (可编辑) / 固定尾巴 (只读)
              · 保存【只落库】—— 不自动生图 (生成扣费由用户自己点『重新生成』触发) -->
         <div v-if="promptModal.open" class="modal-overlay" @click.self="closePromptModal">
-          <div class="modal" style="max-width:760px">
+          <div class="modal" :class="{ 'modal-prompt-edit': promptModal.mode === 'edit' }" style="max-width:760px">
             <div class="modal-head">
               <div class="modal-title">
                 {{ promptModal.mode === 'edit' ? '编辑' : '查看' }} prompt · {{ promptModal.name }}
@@ -2239,13 +2239,24 @@
               <div v-else-if="!promptModal.data.lastPrompt" class="dim" style="font-size:12px">
                 这个资产还没有生图记录 ⇒ 没有『上次实际送模型的 prompt』可看。先生成一次, 之后就能在这里查看 / 编辑。
               </div>
+              <!-- ★ qa-20261210-001: 编辑态【只展示可编辑的主体描述这一块】。
+                   画风 token 段 / 固定尾巴段 /『上次实际送模型的完整 prompt』三块在编辑态一律不渲染
+                   (用户 2026-12-10 原话:『只需要展示可编辑的主体描述部分就行, 别的区域无法编辑就不展示了吧』)。
+                   ★ 查看态保持 038 的原样 (完整 prompt + 复制, 只读展示) —— 不要一起删。 -->
+              <template v-else-if="promptModal.mode === 'edit'">
+                <div class="prompt-seg-label">主体描述（可编辑 · 只改这一段）</div>
+                <textarea v-model="promptModal.subject" class="prompt-seg-input prompt-seg-input-edit" rows="14" spellcheck="false"></textarea>
+
+                <div class="dim" style="font-size:11px;margin-top:10px">
+                  保存只落库, 【不会自动生图】—— 关闭后点『重新生成』才会用新的提示词 (生成要花钱, 由你决定)。
+                </div>
+              </template>
               <template v-else>
                 <div class="prompt-seg-label">画风 token（只读 · 灰显）</div>
                 <div class="prompt-seg readonly">{{ promptModal.data.segments?.tokens || '（这一类图片的画风 token 不单独前置, 内嵌在各自的模板里）' }}</div>
 
                 <div class="prompt-seg-label">主体描述（可编辑 · 只改这一段）</div>
-                <textarea v-if="promptModal.mode === 'edit'" v-model="promptModal.subject" class="prompt-seg-input" rows="8" spellcheck="false"></textarea>
-                <div v-else class="prompt-seg readonly">{{ promptModal.data.segments?.subject }}</div>
+                <div class="prompt-seg readonly">{{ promptModal.data.segments?.subject }}</div>
 
                 <div class="prompt-seg-label">固定尾巴（只读 · 灰显）</div>
                 <div class="prompt-seg readonly">{{ promptModal.data.segments?.tail || '（无）' }}</div>
@@ -2255,10 +2266,6 @@
                   <button class="btn btn-sm btn-ghost" style="margin-left:8px" @click="copyPromptText(promptModal.data.lastPrompt)">复制</button>
                 </div>
                 <div class="prompt-seg readonly mono">{{ promptModal.data.lastPrompt }}</div>
-
-                <div v-if="promptModal.mode === 'edit'" class="dim" style="font-size:11px;margin-top:10px">
-                  保存只落库, 【不会自动生图】—— 关闭后点『重新生成』才会用新的提示词 (生成要花钱, 由你决定)。
-                </div>
               </template>
             </div>
             <div class="modal-foot">
@@ -6581,6 +6588,13 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 .prompt-seg.readonly { background: var(--bg-2); color: var(--text-2); }
 .prompt-seg.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; }
 .prompt-seg-input { width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.55; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-1); color: var(--text-0); resize: vertical; }
+/* ★ qa-20261210-001: 『编辑 prompt』弹窗的【主体描述】编辑框要够大 (一次能看到十几行)。
+   ★ 关键: flex 子项默认可收缩 —— .modal-body 是 flex column, 不显式写 flex-shrink: 0 的话,
+     textarea 会被压到约一行高 (用户实机截图: 只显示 'consistent character design across all views' 一行)。
+   ★ 只作用于编辑态弹窗 (.modal-prompt-edit), 其它弹窗与查看态零影响。 */
+.modal-prompt-edit .prompt-seg-input-edit { min-height: 240px; flex-shrink: 0; }
+.modal-prompt-edit .modal-head,
+.modal-prompt-edit .modal-foot { flex-shrink: 0; }
 
 /* ★ msg-20261130-004: 分镜列表勾选框 + 勾选范围批量菜单 */
 .frame-pick-box {
