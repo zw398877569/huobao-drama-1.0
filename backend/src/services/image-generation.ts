@@ -204,7 +204,10 @@ async function processImageGeneration(id: number, config: AIConfig) {
     //   ★ 不建『恐怖词表』、不做任何替换 (PM do_not_touch: 把档案里的恐怖词硬加进软化替换表
     //     会把『画皮女』洗成普通人, 语义就错了)。
     let archiveSection = ''
-    if (isModeration && record?.characterId && record.imageType === 'face_sheet') {
+    // ★ msg-20261210-047 (AC5): 扩展到【任何带 characterId 的生图】——
+    //   镜头图也会复述角色档案的措辞 (实测 ep40 镜27 尾帧 id=969 moderation_blocked),
+    //   被拒时同样要告诉用户【是档案的哪一段】。
+    if (isModeration && record?.characterId) {
       try {
         const [charRow] = db.select({ appearancePermanent: schema.characters.appearancePermanent, name: schema.characters.name })
           .from(schema.characters)
@@ -215,6 +218,9 @@ async function processImageGeneration(id: number, config: AIConfig) {
           archiveSection = `\n\n${MODERATION_ARCHIVE_SECTION_HEADER}\n`
             + `本次送进模型的角色档案片段 (${charRow?.name || ''}) —— 若被内容审核拒绝, 请逐段检查下面哪一段需要改:\n`
             + segs.map(s2 => `- ${s2}`).join('\n')
+            // ★ msg-20261210-047: 镜头图只注入档案的一部分维度 (拍不到脸 ⇒ 不注入 face 段),
+            //   这里列的是角色档案的相关段落, 用于定位要改哪一处。
+            + `\n- (该镜只注入了其中一部分维度; 拍不到脸的镜头不会注入 face 段)`
         }
       } catch (err) {
         logTaskWarn('ImageTask', 'archive-segment-read-failed', { error: (err as Error).message })

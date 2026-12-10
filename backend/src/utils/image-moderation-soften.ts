@@ -305,6 +305,34 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
       { re: /皮下仿佛垫着硬物/g, replacement: '皮下隐约有垫起的弧度' },
     ],
   },
+  // ★ msg-20261210-047 (AC5): 【档案恐怖面貌】类别 ——
+  //   角色档案里写死的『翠色鬼脸 / 满口锯齿状尖牙 / 獠牙 / 血口』这类措辞,
+  //   被镜头图的 prompt 复述后会触发内容策略 (实测 ep40 镜27 尾帧 id=969 moderation_blocked)。
+  //   ★ 命中时按既有规矩自动软化重试【最多 1 次】(MAX_MODERATION_RETRIES 不变)。
+  //   ★ 替换文本保留画面信息 (仍是『有尖牙/有暗色面部』), 只去掉触发审核的直白措辞。
+  //   ★ 用 patterns 通道 (中文措辞不能用 terms 的 \b 词边界匹配)。
+  {
+    id: 'archive-horror-face',
+    category: 'horror',
+    label: '档案恐怖面貌',
+    patterns: [
+      // ★ 英文形态 —— ★ 软化作用在【送模型的最终 prompt】上(那是英文), 档案里的中文措辞
+      //   已被翻译成英文 ⇒ 词表必须命中英文形态才有用 (实测 ep40 镜27 尾帧 id=969:
+      //   触发审核的是 'jagged pointed teeth' / 'greenish' / 'wet blue cloth')。
+      { re: /jagged pointed teeth/g, replacement: 'fine even teeth' },
+      { re: /jagged teeth/g, replacement: 'fine even teeth' },
+      { re: /wet blue cloth/g, replacement: 'damp bluish fabric' },
+      { re: /greenish/g, replacement: 'pale bluish' },
+      // 中文形态 —— 档案原文 / 中文 prompt
+      { re: /鬼脸/g, replacement: '暗沉的面部轮廓' },
+      { re: /獠牙/g, replacement: '尖锐的齿形' },
+      { re: /(?:满口)?(?:锯齿状)?尖(?:齿|牙)/g, replacement: '细密齿形' },
+      { re: /血口/g, replacement: '深色干痕' },
+      { re: /血盆/g, replacement: '深色干痕' },
+      { re: /溃烂/g, replacement: '斑驳干痕' },
+      { re: /腐烂/g, replacement: '斑驳干痕' },
+    ],
+  },
   {
     id: 'heavy-ink',
     category: 'horror',

@@ -29,7 +29,10 @@ const WHOLE_PERSON_PATTERN = /全身|整个人|完整出现|完整露出|全身�
 const PART_CLUE_GROUPS: Array<{ category: PermanentTraitCategory; re: RegExp }> = [
   { category: 'face', re: /脸|面孔|面庞|眉|眼|眸|唇|牙|齿|腮|颧|吻|颈侧|侧脸/ },
   { category: 'hair', re: /头发|长发|短发|刘海|发髻|鬓|鬓角|发丝|发梢/ },
-  { category: 'body', re: /手|指|掌|腕|臂|肩|肘|腿|膝|腰|背|指节|手腕|脚踝/ },
+  // ★ msg-20261210-047 (AC4): 补词 —— 颈/脖颈/颈项/喉咙/下颌/锁骨/肩胛 归入【身体】部位线索。
+  //   补完之后『描述只提颈项』的镜头判为『拍得到身体、拍不到脸』⇒ face 段被裁 (AC2)。
+  //   ★ face 组里的『颈侧/侧脸』保留 —— 侧脸可见, 脸确实在画面里。
+  { category: 'body', re: /手|指|掌|腕|臂|肩|肘|腿|膝|腰|背|指节|手腕|脚踝|颈|脖颈|颈项|喉咙|下颌|锁骨|肩胛/ },
   { category: 'outfit', re: /鞋|靴|足尖|鞋面|鞋跟|袖口|袖|衣角|衣摆|领口|裙摆|裙/ },
 ]
 
@@ -56,6 +59,65 @@ export function resolveVisibleCategories(opts: {
   groups.add('age')
   groups.add('gender')
   return [...groups]
+}
+
+/**
+ * ★ msg-20261210-047 (AC1): 本镜【拍得到脸】吗?
+ *
+ * 【为什么要单独判】
+ *   resolveVisibleCategories 返回 null 有【两种】含义, 现在混在一起:
+ *     ① 人物整体入画 (全景/中景/近景, 或描述里写『全身』) ⇒ 维持现状 (全档案)
+ *     ② 特写但描述里【没有任何可识别部位线索】⇒ ★ 本镜拍不到脸
+ *   ② 那种镜 (镜27 拍颈项 / 镜9 侧身挤入门内 / 镜26 脸被人皮罩住) 不该再注入
+ *   档案的 face 段 —— 复述『翠色鬼脸 / 满口锯齿状尖牙』既会触发内容审核, 又和
+ *   『拍的是颈项』对不上; ★ 身份交给参考图里的全身立绘 / 面部三视图承担。
+ *
+ * @returns true = 拍得到脸 (注入 face 段); false = 拍不到脸 (不注入)
+ */
+export function isFaceVisibleInShot(opts: {
+  shotType?: string | null | undefined
+  description?: string | null | undefined
+  action?: string | null | undefined
+}): boolean {
+  const shotType = String(opts?.shotType || '').trim()
+  // ① 判不出景别 / 非特写 ⇒ 人物整体入画 ⇒ 维持现状 (全档案)
+  if (!shotType) return true
+  if (!CLOSEUP_SHOT_TYPES.some(t => shotType.includes(t))) return true
+  const text = `${opts?.description || ''} ${opts?.action || ''}`
+  if (!text.trim()) return true
+  // ② 特写 ⇒ 只看【脸部位线索】有没有命中。
+  //   ★ 注意: 描述里写『全身 / 整个人』不等于脸可见 (镜26: 人皮覆盖全身, 脸被罩住) ⇒ 不看 WHOLE_PERSON_PATTERN。
+  const faceGroup = PART_CLUE_GROUPS.find(g => g.category === 'face')
+  return !!(faceGroup && faceGroup.re.test(text))
+}
+
+/**
+ * ★ msg-20261210-047 (AC2): 按【本镜拍得到脸】决定要不要保留档案的 face 段。
+ *   拍不到脸 ⇒ 去掉 'face: …' 段 (其它维度维持现状)。
+ */
+export function applyFaceVisibilityToAppearance(
+  text: string | null | undefined,
+  opts: {
+    shotType?: string | null | undefined
+    description?: string | null | undefined
+    action?: string | null | undefined
+  },
+): string {
+  const raw = String(text || '').trim()
+  if (!raw) return raw
+  if (isFaceVisibleInShot(opts)) return raw
+  const parts = raw.split(/[|｜\n]/)
+  const kept: string[] = []
+  for (const part of parts) {
+    const seg = part.trim()
+    if (!seg) continue
+    const colon = seg.indexOf(':')
+    if (colon < 0) { kept.push(seg); continue }
+    const cat = seg.slice(0, colon).trim().toLowerCase()
+    if (cat === 'face') continue
+    kept.push(seg)
+  }
+  return kept.join(' | ')
 }
 
 /**

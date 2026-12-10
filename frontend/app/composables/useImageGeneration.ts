@@ -25,6 +25,7 @@ import { stripPropsFromAppearance } from '~/utils/prop-guard'
 import {
   resolveVisibleCategories,
   trimAppearanceTextByVisibility,
+  applyFaceVisibilityToAppearance,
 } from '~/utils/shot-visibility'
 // ★ msg-20261209-040 追加 AC9~AC12: 【呈现方式类镜头】判定 + 主体槽位文案 (纯函数 · 零 import)
 import {
@@ -460,12 +461,22 @@ export function useImageGeneration(deps: Deps) {
         // ★ Sprint 36 (PM msg-20261106-155): 档案里混进的【剧情道具】不能进镜头 prompt ——
         //   角色形象图已经干净了, 但这里不剥的话 prompt 仍在要求模型「给主角挂个保温箱」→ 画面照样多一个箱子。
         // ★ msg-20261208-033 (AC11): 再按「本镜拍得到什么」裁维度 (拍鞋 ⇒ 只留 outfit; 拍脸 ⇒ 只留 face)。
-        characterAppearance: trimAppearanceTextByVisibility(
-          stripPropsFromAppearance(
-            ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
-            ctx.keyProps?.value || [],
-          ).text,
-          visibleCategories,
+        // ★ msg-20261210-047 (AC2): face 段【只在本镜拍得到脸时注入】——
+        //   拍的是颈项 / 侧身 / 脸被罩住 ⇒ 不复述档案的『翠色鬼脸 / 满口锯齿』;
+        //   身份交给参考图里的全身立绘 / 面部三视图。
+        characterAppearance: applyFaceVisibilityToAppearance(
+          trimAppearanceTextByVisibility(
+            stripPropsFromAppearance(
+              ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
+              ctx.keyProps?.value || [],
+            ).text,
+            visibleCategories,
+          ),
+          {
+            shotType: sb?.shot_type || sb?.shotType || '',
+            description: sb?.description || '',
+            action: sb?.action || '',
+          },
         ),
       }, 1)
 

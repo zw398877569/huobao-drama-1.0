@@ -919,6 +919,13 @@ PM 原稿没意识到这一层。
   ⇒ 不进 `character_ids`、不进 `image_prompt_permanent.character_traits`；台词照常分配（他还要配音）。
   ★ **已被 msg-20261208-035 取代**：那个标记只修饰【声音来自画外】；是否出镜按【本镜画面描述】判。
 - **只写拍得到什么**：`character_traits` 只写本镜拍得到的维度（拍鞋 ⇒ 只写 `outfit`；拍脸 ⇒ 才写 `face`）。
+- ★ **msg-20261210-047 · face 段只在【本镜拍得到脸】时注入**：角色档案的 `face` 段（翠色鬼脸 / 满口锯齿状尖牙…）
+  只在本镜真的拍得到脸时才注入镜头图的 prompt；**拍不到脸 ⇒ 不注入 face 段**，
+  身份交给参考图里的全身立绘 / 面部三视图承担。
+  ★ 「判不出」要分两种：① **人物整体入画**（全景/中景/近景）⇒ 维持现状（全档案）；
+  ② **特写但描述里没有任何可识别部位线索** ⇒ 判为**拍不到脸** ⇒ 不注入 face 段。
+  ★ 部位线索词表补词：颈 / 脖颈 / 颈项 / 喉咙 / 下颌 / 锁骨 / 肩胛 归入**身体**部位线索
+  ⇒ 「描述只提颈项」的镜头判为「拍得到身体、拍不到脸」⇒ face 段被裁。
 - 判定依据：剧本原文的画外标记 ⇒ `ctx.script_dialogue` 的说话人标签**保留**该标记
   （`promptSpeakerLabel()`，在 `backend/src/utils/shot-visibility.ts`）⇒ step1/step2 的 prompt 据此判「本镜画面里有谁」。
 - 落库口径：`storyboards.dialogue` 的说话人名**逐字不含**画外标记（`stripOffScreenMarkersFromDialogue()`），
