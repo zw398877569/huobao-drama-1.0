@@ -24,6 +24,7 @@ import {
   isPresentationStyleShot,
   presentationStyleSubjectSection,
   silhouetteSubjectDescription,
+  findPersonSubjectSentences,
   PRESENTATION_STYLE_SUBJECT_SECTION,
 } from '../../frontend/app/utils/shot-presentation-style.ts'
 
@@ -779,6 +780,22 @@ async function main() {
     silhouetted.includes('剪影坐在桌前一动不动') && !silhouetted.includes('她坐在桌前'), { s: silhouetted })
   check('C 剪影化只动【句首人称主语】, 其余文字逐字保留',
     silhouetted.replace('剪影坐在桌前', '她坐在桌前') === d1363, { s: silhouetted })
+  // ★★ qa-20261210-002 收紧的 AC①: 【结果导向】—— 中文源里不得同时存在
+  //    『以清晰可见的人为主语的句子』与『剪影为主体』的句子。
+  //    ⇒ 用检测器 findPersonSubjectSentences() 机械判定: 呈现方式镜组装出的中文源必须【零残留】。
+  const subjectSection = presentationStyleSubjectSection()
+  const personNames = ['画皮女']
+  const assembledSubjectSource = `${subjectSection}；画面描述：${silhouetteSubjectDescription(d1363, personNames)}`
+  check('C ★★ 组装出的中文源里没有以清晰可见的人为主语的句子 (检测器返回空)',
+    findPersonSubjectSentences(assembledSubjectSource, personNames).length === 0,
+    { left: findPersonSubjectSentences(assembledSubjectSource, personNames) })
+  check('C ★★ 剪影化后的中文源里确实没有『她坐在桌前…』',
+    !assembledSubjectSource.includes('她坐在桌前') && assembledSubjectSource.includes('剪影坐在桌前'))
+  check('C ★★ 角色名主语也被剪影化 (画皮女抬手… ⇒ 剪影抬手…)',
+    silhouetteSubjectDescription('画皮女抬手将发丝别到耳后，对着铜镜露出浅笑。', ['画皮女']).startsWith('剪影抬手'))
+  check('C ★★ 检测器本身有效 (未剪影化的原文能被它报出来 —— 对照组)',
+    findPersonSubjectSentences(d1363, personNames).length > 0,
+    { detected: findPersonSubjectSentences(d1363, personNames) })
   check('C 剪影化对非呈现方式镜的内容原样返回 (不误改)',
     silhouetteSubjectDescription('男人把袖子慢慢放下，目光不由自主滑向裤子口袋里那枚硬邦邦的轮廓上')
       === '男人把袖子慢慢放下，目光不由自主滑向裤子口袋里那枚硬邦邦的轮廓上')
@@ -790,7 +807,8 @@ async function main() {
     PRESENTATION_STYLE_SUBJECT_SECTION.startsWith('呈现方式(主体)'))
   check('C 前端把剪影化接进组装 (silhouetteSubjectDescription)',
     imgGenSrc.includes('silhouetteSubjectDescription')
-    && /presentationStyle \? silhouetteSubjectDescription\(description\) : description/.test(imgGenSrc))
+    && imgGenSrc.includes('silhouetteSubjectDescription(description, visibleCharacterNames)'))
+
 
   // ── D 回归 / 零副作用 ────────────────────────────────────────────────
   group('D 回归 / 零副作用')

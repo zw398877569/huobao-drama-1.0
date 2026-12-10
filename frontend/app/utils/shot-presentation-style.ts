@@ -159,10 +159,47 @@ export function presentationStyleSubjectSection(): string {
  * 只在【呈现方式镜】时调用；只改【送给 LLM 的中文源】⇒ 库里 description 原文不动。
  * 例: 「她坐在桌前一动不动, 头部微微低垂, 手臂姿态像在描画。」
  *   → 「剪影坐在桌前一动不动, 头部微微低垂, 手臂姿态像在描画。」
+ *
+ * ★ qa-20261210-002 收紧: 主语除了人称代词『她/他』, 还要覆盖【角色名】
+ *   （例「画皮女抬手将发丝别到耳后」⇒「剪影抬手将发丝别到耳后」）——
+ *   否则中文源里仍然留着以清晰可见的人为主语的句子, LLM 照样跟它走。
+ *
+ * @param personNames 本镜角色名（可空；只用于替换【句首】的角色名主语）
  */
-export function silhouetteSubjectDescription(description: string): string {
+export function silhouetteSubjectDescription(description: string, personNames: string[] = []): string {
   const src = String(description || '')
   if (!src.trim()) return src
-  // 只换【句首的人称主语】⇒ 换完主语就是『剪影』, 画面主体不再是清晰可见的人
-  return src.replace(/(^|[。；;！!？?\n])(她|他)(?=[\u4e00-\u9fa5])/g, '$1剪影')
+  const names = personNames.map(n => String(n || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length)
+  const subjectPattern = names.length
+    ? new RegExp(`^(\\s*)(${names.map(escapeRegExp).join('|')}|她|他)(?=[\\u4e00-\u9fa5])`)
+    : /^(\s*)(她|他)(?=[\u4e00-\u9fa5])/
+  // 只换【句首的人称/角色名主语】⇒ 换完主语就是『剪影』, 画面主体不再是清晰可见的人
+  return src
+    .split(/([。；;！!？?\n]+)/)
+    .map((seg, i) => (i % 2 === 1 ? seg : seg.replace(subjectPattern, '$1剪影')))
+    .join('')
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * ★ qa-20261210-002: 【机械可判】的中文源检测器 ——
+ *   找出【仍以清晰可见的人为主语】的句子。
+ *   验收口径: 呈现方式镜组装出的中文源里, 这个函数必须返回【空数组】——
+ *   即『不得同时存在以清晰可见的人为主语的句子』与『剪影为主体』的句子。
+ */
+export function findPersonSubjectSentences(text: string, personNames: string[] = []): string[] {
+  const names = personNames.map(n => String(n || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length)
+  const out: string[] = []
+  for (const seg of String(text || '').split(/[。；;！!？?\n]+/)) {
+    const s = seg.trim()
+    if (!s) continue
+    if (/^(她|他)/.test(s)) { out.push(s); continue }
+    for (const n of names) {
+      if (s.startsWith(n)) { out.push(s); break }
+    }
+  }
+  return out
 }

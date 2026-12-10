@@ -515,10 +515,11 @@ export function useImageGeneration(deps: Deps) {
     const time = sb.time || ''
     // ★ msg-20261208-033 (AC4): 角色名也按【本镜出镜】口径 (画外音角色不进 prompt)
     const visibleIds = visibleShotCharacterIds(sb)
-    const charactersText = ctx.chars.value
+    // ★ qa-20261210-002: 角色名数组也留着 —— 剪影化时要能替换【角色名主语】的句子
+    const visibleCharacterNames = ctx.chars.value
       .filter(c => visibleIds.includes(c.id))
       .map(c => c.name)
-      .join('、')
+    const charactersText = visibleCharacterNames.join('、')
     const action = sb.action || ''
     const atmosphere = sb.atmosphere || ''
     const frameHint = frameType === 'first_frame'
@@ -545,7 +546,7 @@ export function useImageGeneration(deps: Deps) {
       //   (用户 2026-12-10 实机复现: 重新生成还是有人物在窗前)。
       presentationStyle ? presentationStyleSubjectSection() : '',
       // ★ 同时把画面描述里【以清晰可见的人为主语】的句子剪影化 —— 只改送给 LLM 的这段, 库里原文不动
-      description ? `画面描述：${presentationStyle ? silhouetteSubjectDescription(description) : description}` : '',
+      description ? `画面描述：${presentationStyle ? silhouetteSubjectDescription(description, visibleCharacterNames) : description}` : '',
       shotType ? `景别：${shotType}` : '',
       angle ? `机位：${angle}` : '',
       movement ? `运镜：${movement}` : '',
