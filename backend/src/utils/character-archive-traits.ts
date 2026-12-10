@@ -26,7 +26,7 @@ export interface CharacterArchiveTraits {
 }
 
 /** 档案里维度标签的拼写变体 */
-const DIMENSION_ALIASES: Record<string, keyof Omit<CharacterArchiveTraits, 'other'>> = {
+const DIMENSION_KEYS: Record<string, keyof Omit<CharacterArchiveTraits, 'other'>> = {
   face: 'face', facial: 'face', faces: 'face',
   hair: 'hair', hairstyle: 'hair',
   body: 'body', physique: 'body',
@@ -48,7 +48,7 @@ export function extractCharacterArchiveTraits(permanent: string | null | undefin
   for (const chunk of chunks) {
     const m = /^([A-Za-z_]+)\s*:\s*([\s\S]*)$/.exec(chunk)
     if (!m) { out.other.push(chunk); continue }
-    const key = DIMENSION_ALIASES[m[1].toLowerCase()]
+    const key = DIMENSION_KEYS[m[1].toLowerCase()]
     const value = m[2].trim()
     if (!value) continue
     if (key) out[key].push(value)
