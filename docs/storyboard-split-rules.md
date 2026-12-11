@@ -914,6 +914,29 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 （两份实现逐字同语义，断言逐条比对防漂移）；消费点：前端 `useImageGeneration.ts` 的角色档案注入。
 断言：`cd backend && npx tsx ../scripts/assert/assert-visibility-tier-20261211-002.ts`
 
+### ★ 参考图 canonical 化 + 语义标签（msg-20261211-005）
+
+> 2026-12-11 用户拍板 D5：**每个场景/道具定唯一 canonical 参考图，全片统一引用，禁两版并存；参考图清单补语义标签**。
+> 依据：ep40 的旧屋场景图有 4 个版本并存（21 镜 / 7 镜 / 3 镜 / 2 镜），**镜16 同一镜里同时挂了两张旧屋场景图**。
+
+**canonical = 该素材当前那张**
+- 场景 → `scenes.image_url`；道具 → `props.image_url`；角色立绘 → `characters.image_url`；
+  面部三视图 → `characters.face_image_url`。
+- 历史版本（同一素材更早的产出）**在组装参考图那一刻**一律换成 canonical ⇒
+  **全片统一引用一张**；被淘汰的版本有记录（flow-log `ImageTask/reference-canonicalized`）。
+- ★ **不改既有表结构**；★ **不自动改写存量镜头的 `reference_images`**（存量刷不刷由用户另行决定）——
+  存量镜**重新生成**时会自动走上 canonical，库里的原文保留。
+
+**语义标签**：每张参考图都要有
+`场景·旧屋` / `道具·彩笔` / `角色立绘·画皮女` / `面部三视图·画皮女` / `接力图` / `本镜首帧` / `本镜尾帧`；
+确实是第三方图 ⇒ `外部图` + 原因字段（**不再出现无标注的『其它参考图』**）。
+★ 只改**标签**，不改 kind ⇒ 参考图优先级 / 6 张上限 / 040 / 046 的口径一个字不动。
+
+代码位置：`backend/src/services/canonical-references.ts`（canonical 解析，纯函数）
++ `frontend/app/utils/shot-ref-label.ts`（语义标签，纯函数，两端同语义）；
+接线：后端 `image-generation.ts`（组装那一刻）、前端 `useImageGeneration.ts`（标签）。
+断言：`cd backend && npx tsx ../scripts/assert/assert-canonical-refs-and-labels-20261211-005.ts`
+
 ### ★ 视频 prompt 的【主体声明段】按本镜实际出镜生成（msg-20261211-003）
 
 > 2026-12-11 用户拍板 D2：**删人物 + 补道具定义**。

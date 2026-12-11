@@ -36,6 +36,13 @@ import {
   presentationStyleSubjectSection,
   silhouetteSubjectDescription,
 } from '~/utils/shot-presentation-style'
+// ★ msg-20261211-005: 参考图的【语义标签】(场景·旧屋 / 道具·彩笔 / 角色立绘·画皮女 / 外部图+原因)
+import {
+  classifyReferenceLabel,
+  referenceSemanticLabel,
+  EXTERNAL_REFERENCE_REASON,
+  type ReferenceLabelEntry,
+} from '~/utils/shot-ref-label'
 // ★ msg-20261210-041: 本镜场景图取哪个 scene（过渡镜也取本镜自己的）+ 分镜行场景名称标签
 import { shotSceneId } from '~/utils/shot-scene-ref'
 // ★ msg-20261210-043: 角色【本集出镜 / 脸可见】判定 (与后端同语义)
@@ -387,6 +394,31 @@ export function useImageGeneration(deps: Deps) {
    */
   const sessionGeneratedFramePaths = new Set<string>()
 
+  /**
+   * ★ msg-20261211-005: 本集已知素材的【语义标签目录】(场景 / 道具 / 角色立绘 / 面部三视图)。
+   *   ★ 按图片路径匹配 ⇒ 参考图能认出自己是谁。
+   */
+  function buildRefLabelCatalog(): ReferenceLabelEntry[] {
+    const out: ReferenceLabelEntry[] = []
+    for (const s of (ctx.scenes?.value || []) as any[]) {
+      const p = s?.image_url || s?.imageUrl
+      if (!p) continue
+      out.push({ path: p, kind: 'scene', label: referenceSemanticLabel('scene', s?.location || s?.time || '') })
+    }
+    for (const pr of ((ctx.keyProps?.value || []) as any[])) {
+      const p = pr?.image_url || pr?.imageUrl
+      if (!p) continue
+      out.push({ path: p, kind: 'prop', label: referenceSemanticLabel('prop', pr?.name || '') })
+    }
+    for (const c of (ctx.chars?.value || []) as any[]) {
+      const p = c?.image_url || c?.imageUrl
+      if (p) out.push({ path: p, kind: 'character', label: referenceSemanticLabel('character', c?.name || '') })
+      const f = c?.face_image_url || c?.faceImageUrl
+      if (f) out.push({ path: f, kind: 'face_sheet', label: referenceSemanticLabel('face_sheet', c?.name || '') })
+    }
+    return out
+  }
+
   function buildShotReferenceAssets(sb: any, excludeFirstFrame = false, out?: { dropped?: any[] }, excludeLastFrame = false) {
     // ① 先收集候选 (带优先级), 后面统一排序取前 N 张
     const candidates: Array<{ asset: any; priority: number }> = []
@@ -556,8 +588,20 @@ export function useImageGeneration(deps: Deps) {
       pushAsset({ path: last, kind: 'last_frame', label: '已生成尾帧' }, 4)
     }
 
+    // ★ msg-20261211-005: 每张参考图都要有【语义标签】—— 不再出现无标注的『其它参考图』。
+    //   ★ 只改 label, 不改 kind ⇒ 参考图优先级 / 6 张上限 / 040 / 046 的口径一个字不动 (AC4)。
+    //   ★ 确实是外部第三方图 ⇒ 标『外部图』+ 给出原因（AC3 明确允许）。
+    const refLabelCatalog = buildRefLabelCatalog()
     for (const ref of getRefs(sb)) {
-      pushAsset({ path: ref, kind: 'reference', label: '参考图' }, 6)
+      const labeled = classifyReferenceLabel(ref, refLabelCatalog)
+      pushAsset({
+        path: ref,
+        kind: 'reference',
+        label: labeled.kind === 'external'
+          ? `${labeled.label}（${labeled.reason || EXTERNAL_REFERENCE_REASON}）`
+          : labeled.label,
+        externalReason: labeled.kind === 'external' ? (labeled.reason || EXTERNAL_REFERENCE_REASON) : null,
+      }, 6)
     }
 
     // ② 按优先级取前 N 张; ③ 接力图按 SHOT_RELAY_REFERENCE_POSITION 决定置首还是置尾

@@ -1,4 +1,10 @@
 import { db, schema } from '../db/index.js'
+// ★ msg-20261211-005: 参考图【canonical 化】(同一场景/道具全片只引用一张) + 语义标签
+import {
+  canonicalizeReferencePaths,
+  canonicalLabel,
+  type CanonicalCatalogEntry,
+} from './canonical-references.js'
 // ★ 单 msg-20261127-002 T3: 图片尺寸跟随剧集画幅 (9:16 → 竖屏尺寸)
 import { getDramaAspectRatio, imageSizeForAspect, lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
 import { eq } from 'drizzle-orm'
@@ -392,7 +398,26 @@ async function runSingleImageAttempt(
         })
       }
 
-      const resolvedReferenceImages = await normalizeReferenceImages(genRecord.referenceImages)
+      let resolvedReferenceImages = await normalizeReferenceImages(genRecord.referenceImages)
+      // ★ msg-20261211-005: 参考图 canonical 化 —— 同一场景/道具的历史版本一律换成【当前那张】。
+      //   ★ 只换路径, 顺序与数量都不动 ⇒ 参考图优先级 / 6 张上限 / 各类挂载口径零回归 (AC4)。
+      //   ★ 不改库里的 reference_images ⇒ 存量镜【重新生成】时自动走上 canonical, 库里原文保留 (AC2)。
+      if (resolvedReferenceImages.length && genRecord.dramaId) {
+        const catalog = await buildCanonicalReferenceCatalog(genRecord.dramaId)
+        if (catalog.length) {
+          const canonicalized = canonicalizeReferencePaths(resolvedReferenceImages, catalog)
+          if (canonicalized.replaced.length) {
+            logTaskWarn('ImageTask', 'reference-canonicalized', {
+              id,
+              attemptIndex: ctx.attemptIndex,
+              replaced: canonicalized.replaced.map(r => ({ from: r.from, to: r.to, kind: r.kind, label: r.label })),
+              external: canonicalized.external.length,
+              hint: '历史版本的场景/道具参考图已换成【当前那张 canonical】(全片统一引用一张; 库里 reference_images 原文未动)',
+            })
+            resolvedReferenceImages = canonicalized.paths
+          }
+        }
+      }
       // ★ msg-20261207-027: 负面词 —— provider 不接受这个字段时【静默忽略】(不塞进请求体), 照常出图。
       //   落库那列照旧写 (QA 只读查 image_generations.negative_prompt)。
       // ★ msg-20261209-040: provider 支持 negative 通道 ⇒ 正向 prompt 里的【反向清单型措辞】剥掉
@@ -611,6 +636,99 @@ function getDramaStyle(dramaId?: number | null): string | null {
   } catch {
     return null
   }
+}
+
+
+/**
+ * ★ msg-20261211-005: 本集素材的 canonical 目录。
+ *   · canonical = 该素材【当前那张】(scenes.image_url / props.image_url / characters.image_url)
+ *   · paths      = 该素材的所有已知图片（当前 + 历史版本, 来自 image_generations 的产出记录）
+ * ⇒ 组装参考图时, 历史版本一律换成 canonical ⇒ 全片统一引用一张。
+ */
+async function buildCanonicalReferenceCatalog(dramaId: number | null | undefined): Promise<CanonicalCatalogEntry[]> {
+  if (!dramaId) return []
+  const entries: CanonicalCatalogEntry[] = []
+  try {
+    const scenes = db.select({
+      id: schema.scenes.id,
+      location: schema.scenes.location,
+      imageUrl: schema.scenes.imageUrl,
+    }).from(schema.scenes).where(eq(schema.scenes.dramaId, dramaId)).all() as any[]
+    const props = db.select({
+      id: schema.props.id,
+      name: schema.props.name,
+      imageUrl: schema.props.imageUrl,
+    }).from(schema.props).where(eq(schema.props.dramaId, dramaId)).all() as any[]
+    const chars = db.select({
+      id: schema.characters.id,
+      name: schema.characters.name,
+      imageUrl: schema.characters.imageUrl,
+      faceImageUrl: schema.characters.faceImageUrl,
+    }).from(schema.characters).where(eq(schema.characters.dramaId, dramaId)).all() as any[]
+
+    // ★ 历史版本 = image_generations 里该素材的产出记录 (local_path / image_url)
+    const history = db.select({
+      sceneId: schema.imageGenerations.sceneId,
+      propId: schema.imageGenerations.propId,
+      characterId: schema.imageGenerations.characterId,
+      localPath: schema.imageGenerations.localPath,
+      imageUrl: schema.imageGenerations.imageUrl,
+    }).from(schema.imageGenerations).all() as any[]
+    const pathsOf = (kind: 'scene' | 'prop' | 'character', id: number): string[] => {
+      const out: string[] = []
+      for (const h of history) {
+        const hit = kind === 'scene' ? h.sceneId === id : kind === 'prop' ? h.propId === id : h.characterId === id
+        if (!hit) continue
+        const p = String(h.localPath || h.imageUrl || '').trim()
+        if (p) out.push(p)
+      }
+      return out
+    }
+
+    for (const s of scenes) {
+      const canonical = String(s.imageUrl || '').trim()
+      if (!canonical) continue
+      entries.push({
+        canonicalPath: canonical,
+        paths: [canonical, ...pathsOf('scene', s.id)],
+        kind: 'scene',
+        label: canonicalLabel('scene', s.location || ''),
+      })
+    }
+    for (const p of props) {
+      const canonical = String(p.imageUrl || '').trim()
+      if (!canonical) continue
+      entries.push({
+        canonicalPath: canonical,
+        paths: [canonical, ...pathsOf('prop', p.id)],
+        kind: 'prop',
+        label: canonicalLabel('prop', p.name || ''),
+      })
+    }
+    for (const c of chars) {
+      const canonical = String(c.imageUrl || '').trim()
+      if (canonical) {
+        entries.push({
+          canonicalPath: canonical,
+          paths: [canonical, ...pathsOf('character', c.id)],
+          kind: 'character',
+          label: canonicalLabel('character', c.name || ''),
+        })
+      }
+      const face = String(c.faceImageUrl || '').trim()
+      if (face) {
+        entries.push({
+          canonicalPath: face,
+          paths: [face],
+          kind: 'face_sheet',
+          label: canonicalLabel('face_sheet', c.name || ''),
+        })
+      }
+    }
+  } catch (err: any) {
+    logTaskWarn('ImageTask', 'canonical-catalog-fail', { dramaId, error: err?.message || String(err) })
+  }
+  return entries
 }
 
 async function normalizeReferenceImages(raw: string | null | undefined): Promise<string[]> {
