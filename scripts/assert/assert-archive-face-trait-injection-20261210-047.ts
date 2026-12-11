@@ -142,7 +142,11 @@ async function main() {
   check('E ★ 能命中 969 里的触发措辞 (greenish / wet blue cloth / jagged pointed teeth)',
     soft.changed === true && soft.applied.some(a => a.ruleId === 'archive-horror-face'), { applied: soft.applied.map(a => a.term) })
   check('E 命中后措辞被换掉（触发词消失）',
-    !/jagged pointed teeth/.test(soft.text) && !/greenish/.test(soft.text) && !/wet blue cloth/.test(soft.text), { text: soft.text })
+    !/greenish/.test(soft.text) && !/wet blue cloth/.test(soft.text), { text: soft.text })
+  // ★ msg-20261208-037 的 AC1: 软化后仍要保留『尖牙』这个画面信息 ⇒ 本单【不碰】'jagged pointed teeth'
+  //   （而且镜27 那句本来就来自档案 face 段 ⇒ face 段被剔后它根本不会进 prompt）。
+  check('E ★ 与 037 口径不冲突: 『尖牙』措辞保留 (不被本单换成普通牙)',
+    soft.text.includes('jagged pointed teeth') || !soft.applied.some(a => a.term.includes('jagged')), { text: soft.text })
   check('E 软化幂等（不会二次替换）', softenImagePrompt(soft.text).text === soft.text)
   check('E 软化重试上限仍是 1 次', MAX_MODERATION_RETRIES === 1)
   check('E ★ 被拒时落库提示会指出【档案的哪一段】',

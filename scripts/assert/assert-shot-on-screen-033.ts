@@ -325,8 +325,10 @@ check('拍鞋的镜里仍保留服装 (鞋的一致性靠它)',
 check('档案原文一个字节都不改库 (只是拼 prompt 时裁)',
   APPEARANCE_HP.includes('翠色鬼面') && APPEARANCE_HP.includes('乌黑长发'))
 check('前端生图侧接上了裁剪 (useImageGeneration)',
+  // ★ msg-20261210-047: 角色外貌注入现在套了一层 applyFaceVisibilityToAppearance
+  //   (拍不到脸 ⇒ 不注入 face 段), 可见维度裁剪仍在里面 ⇒ 守护语义不变, 只更新检查形态。
   /trimAppearanceTextByVisibility\(/.test(IMG_SRC)
-  && /characterAppearance: trimAppearanceTextByVisibility\(/.test(IMG_SRC))
+  && /characterAppearance: applyFaceVisibilityToAppearance\(/.test(IMG_SRC))
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC12 生图侧与视频侧同一张关联表、同一套口径')

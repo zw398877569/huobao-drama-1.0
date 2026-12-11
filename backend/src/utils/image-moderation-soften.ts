@@ -318,9 +318,11 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
     patterns: [
       // ★ 英文形态 —— ★ 软化作用在【送模型的最终 prompt】上(那是英文), 档案里的中文措辞
       //   已被翻译成英文 ⇒ 词表必须命中英文形态才有用 (实测 ep40 镜27 尾帧 id=969:
-      //   触发审核的是 'jagged pointed teeth' / 'greenish' / 'wet blue cloth')。
-      { re: /jagged pointed teeth/g, replacement: 'fine even teeth' },
-      { re: /jagged teeth/g, replacement: 'fine even teeth' },
+      //   触发审核的是 'true face greenish' / 'skin resembling wet blue cloth')。
+      //   ★ 【不碰 'jagged pointed teeth'】—— msg-20261208-037 的 AC1 明确要求软化后仍保留
+      //     『尖牙』这个画面信息 (尖牙 + 暗色痕迹) ⇒ 这里换了会把它洗成普通牙, 语义就错了。
+      //     ★ 而镜27 的 'mouth full of jagged pointed teeth…' 本来就来自档案的 face 段
+      //       ⇒ 本单把 face 段剔掉后, 这句根本不会进 prompt ⇒ 不需要在这里软化它。
       { re: /wet blue cloth/g, replacement: 'damp bluish fabric' },
       { re: /greenish/g, replacement: 'pale bluish' },
       // 中文形态 —— 档案原文 / 中文 prompt
