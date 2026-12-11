@@ -319,6 +319,28 @@ patterns: [
 
 ⇒ **零回归优先**：负词通道真的能生效时才剥；否则正向原样保留（但措辞仍写进 `negative_prompt` 落库备查）。
 
+### 6.8 事前改写：惊吓词 → 美术词替换表（msg-20261211-004）
+
+**两层，别混**：
+
+| 层 | 时机 | 做什么 | 代码位置 |
+|---|---|---|---|
+| ① **事前改写**（治本） | **每个请求**（送模型之前） | 惊吓词 → 等价美术词（保质感，不保触发词） | `backend/src/utils/image-scare-words.ts`（纯常量表 + `replaceScareWords()`） |
+| ② **软化兜底** | **被拒之后** | 命中软化类别就重试，**上限 1 次** | `backend/src/utils/image-moderation-soften.ts`（`MAX_MODERATION_RETRIES = 1`） |
+
+**① 的适用范围**：**只作用镜头图链路**（`image_generations.storyboard_id` 非空 = 镜头首尾帧）。
+面部三视图 / 角色立绘 / 场景图 / 道具图**不替换** —— 脸图要的就是脸，改它会把角色画成另一个人。
+
+**替换表怎么用**：`replaceScareWords(prompt)` 返回 `{ text, applied }`；
+`applied` 里是 `{ ruleId, term, replacement, count }` ⇒ 命中明细会进 flow-log
+（`ImageTask/scare-words-replaced`），被内容审核拒绝时也会写进落库错误信息的
+「【本次事前改写命中的措辞】」段（与「本次软化命中的措辞」同口径）。
+
+**两条纪律**：
+- 只改**实际送模型的那份 prompt**，库里的原文一个字不动（可追溯）。
+- 表里没有的普通描写**逐字不变**（不误伤）；表是**多词短语优先**（`green ghostlike face`
+  要先于 `ghostlike` 命中）。
+
 ### 6.7.5 道具档案『用途描述』的判定依据
 
 `stripPropUsageDescription()` 按**句**切分（逗号不是句边界），逐句判定，命中任一即判为『用途 / 剧情描述』：

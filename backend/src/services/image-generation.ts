@@ -11,6 +11,13 @@ import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuc
 // ★ Sprint 41 T1: provider 错误的可重试分类 (生图/配音共用这一份关键词表)
 import { classifyProviderError, markRetryable } from './provider-error-classify.js'
 // ★ msg-20261207-027: 内容审核 —— 软化替换表 + 审核拒绝判定 + 软化重试状态机 (纯函数层, 离线可断言)
+// ★ msg-20261211-004: 惊吓词 → 美术词（事前改写, 在进模型之前）
+import {
+  replaceScareWords,
+  describeScareWordHits,
+  SCARE_WORD_HIT_SECTION_HEADER,
+  type ScareWordApplied,
+} from '../utils/image-scare-words.js'
 import {
   softenImagePrompt,
   isModerationRejection,
@@ -168,8 +175,10 @@ async function processImageGeneration(id: number, config: AIConfig) {
     const baseCache: { text: string | null } = { text: null }
     // ★ msg-20261209-039: 软化命中明细缓存 —— 落库错误信息要能指到【哪一类 / 原文哪一段】(AC5)。
     const softenCache: { applied: SoftenAppliedEntry[] | null } = { applied: null }
+    // ★ msg-20261211-004: 事前改写的命中明细（落库错误信息要指到【哪一段/哪个词】, AC3）
+    const scareCache: { applied: ScareWordApplied[] | null } = { applied: null }
     const attemptResult = await runImageGenerationAttempts(
-      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache, softenCache),
+      (ctx) => runSingleImageAttempt(id, config, adapter, ctx, promptCache, baseCache, softenCache, scareCache),
       {
         // ★ msg-20261208-037 AC3: 软化后【一个字符都没变】⇒ 状态机跳过第二次请求 (不白跑)。
         //   实测 (2026-12-08 id=882): attemptIndex 0/1 的 prompt 逐字相同 ⇒ 白跑一次请求。
@@ -197,6 +206,10 @@ async function processImageGeneration(id: number, config: AIConfig) {
     //   指到【哪一类 / 原文哪一段】; 没命中时明确说『未命中任何已声明的软化类别』。
     const hitSection = isModeration
       ? `\n\n${MODERATION_HIT_SECTION_HEADER}\n${describeSoftenHits(softenCache.applied || [])}`
+      : ''
+    // ★ msg-20261211-004 (AC3): 事前改写命中也要可查 —— 指到【哪一段/哪个词】被换成了什么。
+    const scareHitSection = isModeration && scareCache.applied?.length
+      ? `\n\n${SCARE_WORD_HIT_SECTION_HEADER}\n${describeScareWordHits(scareCache.applied || [])}`
       : ''
     // ★ msg-20261210-044: 面部三视图被内容审核拒绝时, 错误信息要【指出是角色档案的哪一段】触发的
     //   (泛泛一句『请手动调整』用户不知道该改档案哪里)。
@@ -227,8 +240,8 @@ async function processImageGeneration(id: number, config: AIConfig) {
       }
     }
     const errorMsg = (isModeration && sentPrompt)
-      ? `${errorHead}${hitSection}${archiveSection}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
-      : (isModeration ? `${errorHead}${hitSection}${archiveSection}` : errorHead)
+      ? `${errorHead}${hitSection}${scareHitSection}${archiveSection}\n\n${MODERATION_PROMPT_SECTION_HEADER}\n${sentPrompt}`
+      : (isModeration ? `${errorHead}${hitSection}${scareHitSection}${archiveSection}` : errorHead)
     const failureStatus = isModeration ? MODERATION_BLOCKED_STATUS : 'failed'
     logTaskError('ImageTask', 'process', {
       id,
@@ -318,6 +331,7 @@ async function runSingleImageAttempt(
   baseCache: { text: string | null },
   // ★ msg-20261209-039: 软化命中明细的落点 —— 软化重试真正发生的那一次才写进去
   softenCache: { applied: SoftenAppliedEntry[] | null },
+  scareCache?: { applied: ScareWordApplied[] | null },
 ): Promise<ImageAttemptOutcome> {
   // ★ 上游临时错误 (网络抖动 / 模型维护中) 的重试次数 —— 与内容审核软化重试是两套机制, 别混
   const MAX_TRANSIENT_RETRIES = 3
@@ -341,6 +355,26 @@ async function runSingleImageAttempt(
       // ★ msg-20261208-037: prompt 的构造抽到 resolveBasePrompt —— 软化重试【要送的那份】与
       //   【上一次实际送出的那份】出自同一个函数 ⇒ 逐字可比 (AC3 白跑防护的前提)。
       let finalPrompt = await resolveBasePrompt(id, promptCache, baseCache)
+
+      // ★ msg-20261211-004: 【事前改写】惊吓词 → 美术词 —— 在【送模型之前】就把会触发内容策略的措辞换掉。
+      //   ★ 只作用【镜头图】链路 (storyboardId 非空 = 镜头首尾帧): 面部三视图/角色立绘/场景图/道具图不碰
+      //     (AC5: 脸图要的就是脸, 改它会把角色画成另一个人)。
+      //   ★ 只改【这一次送给模型的提示词】, 库里的原文一个字不动。
+      //   ★ 与 msg-20261210-047 的【软化兜底】是两层: 本层是第一层(每个请求都做), 软化是第二层(被拒后最多 1 次)。
+      if (finalPrompt && genRecord.storyboardId) {
+        const scared = replaceScareWords(finalPrompt)
+        if (scared.applied.length) {
+          finalPrompt = scared.text
+          if (scareCache) scareCache.applied = scared.applied
+          logTaskWarn('ImageTask', 'scare-words-replaced', {
+            id,
+            attemptIndex: ctx.attemptIndex,
+            applied: scared.applied.map(a => ({ ruleId: a.ruleId, term: a.term, replacement: a.replacement, count: a.count })),
+            replacedPreview: truncateForLog(scared.text),
+            hint: '惊吓词已在送模型前换成等价美术词（治本层; 被拒后的软化重试仍保留 1 次）',
+          })
+        }
+      }
 
       // ★ msg-20261207-027: 软化替换 —— 只作用【这一次送给模型的提示词】, 不改写库里的任何原文字段。
       //   第 1 次请求用原始 prompt; 第 2 次 (软化重试) 才用替换表处理过的 prompt。
