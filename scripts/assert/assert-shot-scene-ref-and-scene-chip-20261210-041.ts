@@ -134,8 +134,15 @@ async function main() {
   check('AC5 清单段用的是【实际传入的 assets】(与请求里的 reference_images 同源)',
     genSrc.includes('const assets = buildShotReferenceAssets('))
   const prioOf = (kind: string) => {
-    const m = new RegExp(`kind: '${kind}'[\\s\\S]{0,1600}?\\}, (\\d)\\)`).exec(genSrc)
-    return m ? Number(m[1]) : -1
+    // ★ 只认【pushAsset(...) 调用块】里的 kind —— 别把别处同名的 kind 字面量
+    //   (如 005 的【语义标签目录】)算进来 (msg-20261211-005 之后源码里 kind 字面量不止一处)。
+    const blocks = genSrc.match(/pushAsset\(\{[\s\S]*?\}, \d\)/g) || []
+    for (const b of blocks) {
+      if (!b.includes(`kind: '${kind}'`)) continue
+      const m = /\}, (\d)\)/.exec(b)
+      if (m) return Number(m[1])
+    }
+    return -1
   }
   check('AC5 既有优先级不变 (接力图 0 / 角色立绘 1 / 场景 2 / 道具 3 / 手工 6)',
     prioOf('prev_shot') === 0 && prioOf('character') === 1 && prioOf('scene') === 2

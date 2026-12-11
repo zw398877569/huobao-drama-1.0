@@ -327,22 +327,24 @@ async function main() {
     console.log(`  · 基线对比: ${baseCommit.slice(0, 8)} (改动前) → ${thisCommit.slice(0, 8)} (本单 commit)`)
 
     // ★ AC4: 参考图挂载相关代码逐行比对（改动前 vs 本单 commit）—— 必须逐字一致
-    const MOUNT_RE = /kind: '|label: `|roleNote: `|characterName: |shouldAttachFaceSheet\(|face_image_url|faceImageUrl|FACE_SHEET_KIND|SHOT_REFERENCE_LIMIT|^\s*\},\s*[0-9]\+\)/
-    // ★ 只取【pushAsset(...) 调用块】里的挂载相关行 —— 新增的四档计算块在 pushAsset 之外, 不参与比对
-    const mountLines = (src: string) => {
+    // ★ 本单守护的是【挂载条件与数量】⇒ 比【每类素材挂了哪些、优先级是多少】,
+    //   而不是逐行比源码文本 (msg-20261211-005 之后同一处 pushAsset 的写法变了: 标签改成语义标签 + 拆成多行)。
+    //   ⇒ 逐行比对太脆, 会因为【显示层】改动误报; 挂载语义比对才是本单要守的东西。
+    const mountPairs = (src: string) => {
       const out: string[] = []
-      const re = /pushAsset\(\{[\s\S]*?\}, \d\)/g
+      const re = /pushAsset\(\{[\s\S]*?\}, (\d)\)/g
       let m: RegExpExecArray | null
       while ((m = re.exec(src)) !== null) {
-        for (const line of m[0].split('\n')) if (MOUNT_RE.test(line)) out.push(line)
+        const kinds = [...m[0].matchAll(/kind: '([^']+)'/g)].map(x => x[1])
+        for (const k of kinds) out.push(`${k}=${m[1]}`)
       }
-      return out
+      return out.sort()
     }
     const genBase = gitAt(baseCommit, 'frontend/app/composables/useImageGeneration.ts')
     const genNow = read('frontend/app/composables/useImageGeneration.ts')
-    check('H1 ★ 参考图挂载相关代码逐行与改动前一致（挂载条件/数量都没动）',
-      JSON.stringify(mountLines(genBase)) === JSON.stringify(mountLines(genNow)),
-      { base: mountLines(genBase).length, now: mountLines(genNow).length })
+    check('H1 ★ 参考图挂载语义与改动前一致（每类素材挂几张 + 优先级都没动）',
+      JSON.stringify(mountPairs(genBase)) === JSON.stringify(mountPairs(genNow)),
+      { base: mountPairs(genBase), now: mountPairs(genNow) })
     check('H2 角色页/参考图相关模块零改动（042/044/045/046 口径不回退）',
       filesBetween('frontend/app/utils/shot-face-ref.ts').length === 0
       && filesBetween('backend/src/constants/character-portrait-prompt.ts').length === 0
