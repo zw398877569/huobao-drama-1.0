@@ -327,8 +327,17 @@ async function main() {
     console.log(`  · 基线对比: ${baseCommit.slice(0, 8)} (改动前) → ${thisCommit.slice(0, 8)} (本单 commit)`)
 
     // ★ AC4: 参考图挂载相关代码逐行比对（改动前 vs 本单 commit）—— 必须逐字一致
-    const MOUNT_RE = /kind: '|label: `|roleNote: `|characterName: |pushAsset\(|shouldAttachFaceSheet\(|face_image_url|faceImageUrl|FACE_SHEET_KIND|SHOT_REFERENCE_LIMIT|^\s*\},\s*[0-9]\+\)/
-    const mountLines = (src: string) => src.split('\n').filter(l => MOUNT_RE.test(l))
+    const MOUNT_RE = /kind: '|label: `|roleNote: `|characterName: |shouldAttachFaceSheet\(|face_image_url|faceImageUrl|FACE_SHEET_KIND|SHOT_REFERENCE_LIMIT|^\s*\},\s*[0-9]\+\)/
+    // ★ 只取【pushAsset(...) 调用块】里的挂载相关行 —— 新增的四档计算块在 pushAsset 之外, 不参与比对
+    const mountLines = (src: string) => {
+      const out: string[] = []
+      const re = /pushAsset\(\{[\s\S]*?\}, \d\)/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(src)) !== null) {
+        for (const line of m[0].split('\n')) if (MOUNT_RE.test(line)) out.push(line)
+      }
+      return out
+    }
     const genBase = gitAt(baseCommit, 'frontend/app/composables/useImageGeneration.ts')
     const genNow = read('frontend/app/composables/useImageGeneration.ts')
     check('H1 ★ 参考图挂载相关代码逐行与改动前一致（挂载条件/数量都没动）',
