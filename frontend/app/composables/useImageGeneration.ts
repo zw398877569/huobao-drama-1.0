@@ -26,6 +26,9 @@ import {
   resolveVisibleCategories,
   trimAppearanceTextByVisibility,
   applyFaceVisibilityToAppearance,
+  // ★ msg-20261211-002: 本镜可见度四档 (单一事实源) —— 角色档案按【本角色这一档】裁
+  resolveCharacterVisibilityTier,
+  mergeVisibleCategories,
 } from '~/utils/shot-visibility'
 // ★ msg-20261209-040 追加 AC9~AC12: 【呈现方式类镜头】判定 + 主体槽位文案 (纯函数 · 零 import)
 import {
@@ -437,6 +440,17 @@ export function useImageGeneration(deps: Deps) {
     //   本镜画面里【没有人】(人物尚未入画); 传了角色立绘, 模型一上来就把人画完整
     //   → 『尚未入画』就实现不了。人物一致性由尾帧(=后一镜首帧, 里面有人)保证。
     //   space 类过渡镜【照常传】(人本来就在前一镜那个空间里, PM 决策 D4)。
+    // ★ msg-20261211-002: 本镜可见度四档 (单一事实源) —— 【逐角色】判档。
+    //   ★ 与既有 resolveVisibleCategories 求交集 ⇒ 只会更严, 不会更松 (033 / 047 口径零回归)。
+    //   ★ 只作用于【档案文字】; 参考图挂载条件一字不改 (shouldAttachFaceSheet 仍用 visibleCategories)。
+    const shotVisibilityText = {
+      shotType: sb?.shot_type || sb?.shotType || '',
+      description: sb?.description || '',
+      action: sb?.action || '',
+    }
+    const shotCharacterNames = charIds
+      .map(id => ctx.chars.value.find(item => item.id === id)?.name)
+      .filter((n): n is string => !!n)
     const skipCharacterRefs = isCharacterEntryTransition(sb)
     // ★ msg-20261209-040 追加 AC10/AC11: 【呈现方式类镜头】(剪影/轮廓/隔窗看人…)
     //   不挂角色立绘参考图 —— 挂了模型就会把主体画成清晰可见的人, 与剪影诉求矛盾;
@@ -450,6 +464,28 @@ export function useImageGeneration(deps: Deps) {
       const char = ctx.chars.value.find(item => item.id === charId)
       const path = char?.image_url || char?.imageUrl
       if (!path) continue
+      // ★ msg-20261211-002: 档案文字按【本角色这一档】裁 ——
+      //   背影 / 侧影 / 局部 ⇒ 不给 face; 剪影 ⇒ 只留轮廓与姿态; 纯道具 ⇒ 不写人物词。
+      //   ★ 与既有 visibleCategories 求交集 ⇒ 零回归 (既有判定语义一字未动)。
+      //   ★ 只动【档案文字】; 参考图挂载条件一个字不改 (shouldAttachFaceSheet 仍用 visibleCategories)。
+      const tierInfo = resolveCharacterVisibilityTier({
+        ...shotVisibilityText,
+        characterName: char.name,
+        characterNames: shotCharacterNames,
+      })
+      const archiveVisible = mergeVisibleCategories(visibleCategories, tierInfo.visibleCategories)
+      // ★ 纯道具/画面无人 ⇒ 【不写任何人物词】
+      //   (trimAppearanceTextByVisibility 把空数组当『不裁』, 所以这里显式处理)
+      const appearanceText = tierInfo.tier === 'prop_only'
+        ? ''
+        : trimAppearanceTextByVisibility(
+            stripPropsFromAppearance(
+              ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
+              ctx.keyProps?.value || [],
+            ).text,
+            archiveVisible,
+          )
+
       pushAsset({
         path,
         kind: 'character',
@@ -465,18 +501,8 @@ export function useImageGeneration(deps: Deps) {
         //   拍的是颈项 / 侧身 / 脸被罩住 ⇒ 不复述档案的『翠色鬼脸 / 满口锯齿』;
         //   身份交给参考图里的全身立绘 / 面部三视图。
         characterAppearance: applyFaceVisibilityToAppearance(
-          trimAppearanceTextByVisibility(
-            stripPropsFromAppearance(
-              ((char as any).appearance_permanent || char.appearancePermanent || char.description || '').trim(),
-              ctx.keyProps?.value || [],
-            ).text,
-            visibleCategories,
-          ),
-          {
-            shotType: sb?.shot_type || sb?.shotType || '',
-            description: sb?.description || '',
-            action: sb?.action || '',
-          },
+          appearanceText,
+          shotVisibilityText,
         ),
       }, 1)
 

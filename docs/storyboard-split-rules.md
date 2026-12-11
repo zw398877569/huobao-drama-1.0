@@ -888,6 +888,32 @@ PM 原稿没意识到这一层。
    ★ 角色**档案外貌文本**（`characters.appearance_permanent`）在生图侧注入 prompt 时也要按同一套裁
    （前端 `frontend/app/utils/shot-visibility.ts`，与后端同语义实现）。
 
+### ★ 本镜可见度四档（单一事实源）· msg-20261211-002
+
+> 2026-12-11 用户拍板 D1：**先只裁文字、不动参考图挂载**。
+> 依据：ep40 有 15 镜的图像 prompt 带 face/teeth/green 类词
+> （镜 3/4 是背影却写了绿脸獠牙；镜 13 挂 4 张角色立绘且写鬼脸）。
+
+| 档位 | 判据（只看本镜画面描述 + 动作） | 可见外貌维度 | 效果 |
+|---|---|---|---|
+| `face_visible` 全身正面 / 脸部可见 | 脸部位线索命中，或人物整体入画 | gender/age/face/hair/body/outfit | 全写（零裁） |
+| `back_side_partial` 背影 / 侧影 / 局部 | 背影·侧身线索，或局部特写只有部位线索 | gender/age/hair/body/outfit（**无 face**） | 不复述脸 / 牙 / 肤色 |
+| `silhouette` 剪影 / 窗影 | 投影式呈现（人物被画成轮廓） | gender/age/body | 只留轮廓与姿态 |
+| `prop_only` 纯道具 / 画面无人 | 描述明写画面里没有人 | —— | 不写任何人物词 |
+| `unknown` 判不出 | —— | `null` | **不裁**（保守，零回归） |
+
+**逐角色判档**：同一镜可以有不同档位。
+ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」⇒ **画皮女剪影档、王生正常档**；
+整镜一个档会把王生的身份也一起裁掉 ⇒ 必须逐角色定位「他出场的句子」。
+
+**与既有判据的关系**：`resolveVisibleCategories`（特写 + 部位线索命中才裁）语义一个字不动
+（033 / 047 的契约），四档只做**更严**的裁剪 ⇒ 两者**取交集** ⇒ 零回归。
+★ **参考图挂载本单不动**（挂载裁剪按用户决定分两步，后续另开单）。
+
+代码位置：`backend/src/utils/shot-visibility.ts` 与 `frontend/app/utils/shot-visibility.ts`
+（两份实现逐字同语义，断言逐条比对防漂移）；消费点：前端 `useImageGeneration.ts` 的角色档案注入。
+断言：`cd backend && npx tsx ../scripts/assert/assert-visibility-tier-20261211-002.ts`
+
 ### 两端必须一起改
 
 生图侧（前端 `useImageGeneration`）与视频侧（后端 `resolveStoryboardCharacterReferenceImages`）
