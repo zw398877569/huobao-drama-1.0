@@ -8,7 +8,7 @@ import { success, created, badRequest } from '../utils/response.js'
 import {
   findEpisodeShotConflicts, formatConflictMessage, getShotNumbers,
 } from '../services/batch-schedule-guard.js'
-import { generateVideo } from '../services/video-generation.js'
+import { generateVideo, recheckVideoTaskById } from '../services/video-generation.js'
 import { parseConfigIdWithModel, getConfigById } from '../services/ai.js'
 // Sprint 045 QA msg-20261016-068 Bug-B: body.drama_id 缺失时按 storyboard 链路反查
 import { lookupDramaIdByStoryboard } from '../utils/drama-lookup.js'
@@ -363,6 +363,23 @@ app.delete('/batch-schedules/:id', async (c) => {
  */
 app.get('/autodl-comfyui/resolutions', async (c) => {
   return success(c, { workflows: AutoDLComfyUIWorkflowAdapter.listResolutionTiers() })
+})
+
+/**
+ * ★ msg-20261211-001: 手动『重新查状态』——
+ *   查一次 provider 侧的任务状态并落库 (completed ⇒ 落 video_url + completed_at + 写回 storyboard)。
+ * ★ 只查状态, 绝不重新生成、绝不扣费 (AC5)。
+ */
+app.post('/:id/recheck', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isFinite(id)) return badRequest(c, 'invalid video id')
+  try {
+    const result = await recheckVideoTaskById(id)
+    return success(c, result)
+  } catch (err: any) {
+    logTaskError('VideoTask', 'recheck-fail', { id, error: err?.message || String(err) })
+    return badRequest(c, err?.message || '重新查状态失败')
+  }
 })
 
 app.get('/:id', async (c) => {

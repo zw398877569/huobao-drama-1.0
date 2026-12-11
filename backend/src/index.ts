@@ -107,6 +107,8 @@ import characters from './routes/characters.js'
 import props from './routes/props.js'
 import images from './routes/images.js'
 import videos from './routes/videos.js'
+// ★ msg-20261211-001: 视频轮询的【重启接管 + 周期性兜底对账】
+import { startVideoPollRecovery } from './services/video-generation.js'
 // ★ Sprint 58 (PM msg-20261123-227): daily-hot 看板端点 (收 M3 上报的 raw JSON + 取裁剪后的)
 import dailyHot, { cleanupDailyHot, cleanupDailyHotRaw } from './routes/dailyHot.js'
 import agnesDebug from './routes/agnesDebug.js'
@@ -255,6 +257,12 @@ try {
 } catch (err: any) {
   logTaskError('Server', 'daily-hot-cleanup-fail', { error: err?.message || String(err) })
 }
+
+// ★ msg-20261211-001: 视频轮询的【重启接管 + 周期性兜底对账】
+//   容器被 CI 重建后, 库里还在飞 (processing + task_id) 的任务立刻有人接管;
+//   之后每 2 分钟兜底对账一次 ⇒ provider 侧完成了, 项目这边最多 2 分钟内跟上。
+//   fire-and-forget, 不阻塞 server.listen(); 只查状态, 不生成、不扣费。
+startVideoPollRecovery()
 
 console.log(`🚀 Huobao Drama TS server on http://localhost:${port}`)
 serve({ fetch: app.fetch, port })

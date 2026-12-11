@@ -41,12 +41,44 @@ import { wrapBareDialogue, getStoryboardSpeakerNames } from '../utils/zh-video-p
 import { now } from '../utils/response.js'
 import { downloadFile } from '../utils/storage.js'
 import { getVideoAdapter } from './adapters/registry'
+// ★ msg-20261211-001: 视频轮询的【重启接管 / 兜底对账】判定 (纯函数, 零 import ⇒ 可离线断言)
+import {
+  selectRecoverableVideoRows,
+  selectHistoricalZombieRows,
+  claimVideoTask,
+  releaseVideoTask,
+  DEFAULT_STALE_VIDEO_MS,
+  DEFAULT_VIDEO_BUDGET_MS,
+} from './video-poll-recovery.js'
+
 import type { AIConfig } from './adapters/types'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn, redactUrl, truncateForLog } from '../utils/task-logger.js'
 import { sanitizeImagePromptAggressive } from '../utils/prompt-sanitizer.js'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+
+/**
+ * ★ msg-20261211-001: 视频轮询的三个时间口径 (导出来给断言脚本核对)
+ *   · VIDEO_POLL_MAX_DURATION_MS —— 轮询硬上限。★ 原值 30 分钟太紧:
+ *     provider 侧实测 created_at→started_at 排队 8m26s、推理约 4m, 单任务总耗时 12m31s
+ *     ⇒ 队列再长一点, 还在正常排队的任务会被本地判成 failed。放宽到 2 小时。
+ *   · VIDEO_POLL_MAX_ATTEMPTS —— 轮询次数上限 (2 小时 / 最多 30s 间隔 ⇒ 720 次够覆盖)
+ *   · VIDEO_POLL_RECOVER_* —— 兜底对账: 多久没更新算『原来的轮询者已经不在了』+ 多久扫一次
+ */
+export const VIDEO_POLL_MAX_DURATION_MS = 120 * 60 * 1000
+export const VIDEO_POLL_MAX_ATTEMPTS = 720
+export const VIDEO_POLL_RECOVER_STALE_MS = DEFAULT_STALE_VIDEO_MS
+export const VIDEO_POLL_RECOVER_INTERVAL_MS = 2 * 60 * 1000
+export const VIDEO_POLL_RECOVER_BUDGET_MS = DEFAULT_VIDEO_BUDGET_MS
+
+/**
+ * ★ msg-20261211-001: 这些 provider 的【兜底对账】要跳过
+ *   · vidu   —— 走 webhook 回调, 本来就不轮询 (generateVideo 里直接 return)
+ *   · agnes  —— 轮询 URL 要 provider 侧的 video_id, 而 video_generations 表没存这一列
+ *               (do_not_touch: 不新增列) ⇒ 用 task_id 拼出来的 URL 会查错 ⇒ 跳过, 只记日志
+ */
+const VIDEO_RECONCILE_SKIP_PROVIDERS = new Set(['vidu', 'agnes'])
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const STORAGE_ROOT = process.env.STORAGE_PATH || path.resolve(__dirname, '../../../data/static')
@@ -1360,10 +1392,28 @@ async function normalizeVideoReferenceUrls(raw: string | null | undefined): Prom
   return normalized.filter((item): item is string => !!item)
 }
 
+/**
+ * ★ msg-20261211-001: 轮询【认领】包装 —— 同一个 task_id 同时只允许一个轮询者。
+ *   进程内轮询 (generateVideo 拉起的这条) 与【兜底对账 / 重启接管】互斥 ⇒ 不重复轮询同一任务 (AC1 幂等)。
+ *   ★ 进程重启后进程内认领表清空 ⇒ 兜底对账可以重新接管被 CI 杀掉的那批任务。
+ */
 async function pollVideoTask(id: number, config: AIConfig, videoId: string, taskId: string, storyboardId?: number | null) {
+  if (!claimVideoTask(taskId)) {
+    // 已经有别的轮询者在处理这条 (通常是兜底对账) ⇒ 不重复轮询
+    logTaskWarn('VideoTask', 'poll-claim-conflict', { id, taskId })
+    return
+  }
+  try {
+    await pollVideoTaskInner(id, config, videoId, taskId, storyboardId)
+  } finally {
+    releaseVideoTask(taskId)
+  }
+}
+
+async function pollVideoTaskInner(id: number, config: AIConfig, videoId: string, taskId: string, storyboardId?: number | null) {
   const adapter = getVideoAdapter(config.provider)
-  // 总 poll 时长上限 30 分钟(180 次 × 10s);连续 5 次失败就放弃
-  const MAX_POLLS = 180
+  // ★ msg-20261211-001: 轮询上限 30 分钟 → 2 小时 / 720 次 (见文件头 VIDEO_POLL_MAX_* 常量);连续 5 次失败就放弃
+  const MAX_POLLS = VIDEO_POLL_MAX_ATTEMPTS
   const MAX_CONSECUTIVE_FAILS = 5
   // 指数退避轮询: 5s → 10s → 15s → 30s(封顶)
   // 视频生成通常 1-3 分钟,起步快一点确认开始,后段慢一点减轻 agnes 压力
@@ -1372,8 +1422,8 @@ async function pollVideoTask(id: number, config: AIConfig, videoId: string, task
     const idx = Math.min(attempt - 1, POLL_INTERVALS_MS.length - 1)
     return POLL_INTERVALS_MS[idx]
   }
-  // 视频任务超过 30 分钟强制 timeout
-  const MAX_POLL_DURATION_MS = 30 * 60 * 1000
+  // ★ msg-20261211-001: 硬上限 30 分钟 → 2 小时 (provider 侧排队+推理实测 12m31s, 30 分钟会把还在正常排队的任务判成 failed)
+  const MAX_POLL_DURATION_MS = VIDEO_POLL_MAX_DURATION_MS
   // 4xx / JSON 解析错误视为"端点或响应格式不对",再重试无意义,直接放弃
   const PERMANENT_STATUS = new Set([400, 401, 403, 404, 410, 422])
 
@@ -1385,7 +1435,12 @@ async function pollVideoTask(id: number, config: AIConfig, videoId: string, task
     if (Date.now() - startedAt >= MAX_POLL_DURATION_MS) {
       logTaskError('VideoTask', 'poll-duration-timeout', { id, taskId, maxDurationSec: MAX_POLL_DURATION_MS / 1000 })
       db.update(schema.videoGenerations)
-        .set({ status: 'failed', errorMsg: `Poll timeout after ${Math.round((Date.now() - startedAt) / 1000)}s`, updatedAt: now() })
+        .set({
+          status: 'failed',
+          // ★ msg-20261211-001: 超时必须是终态 (failed) + 写明超时时长 (AC4)
+          errorMsg: `轮询超时: 超过 ${Math.round(MAX_POLL_DURATION_MS / 60000)} 分钟仍未拿到结果 (provider 侧可能还在排队或推理)`,
+          updatedAt: now(),
+        })
         .where(eq(schema.videoGenerations.id, id)).run()
       return
     }
@@ -1519,7 +1574,8 @@ async function pollVideoTask(id: number, config: AIConfig, videoId: string, task
   }
   // 用尽 MAX_POLLS
   logTaskError('VideoTask', 'poll-timeout', { id, taskId, maxPolls: MAX_POLLS })
-  const failMsg = `Poll timeout after ${MAX_POLLS} attempts`
+  // ★ msg-20261211-001: 次数用尽也是超时 ⇒ 终态 + 写明超时时长 (AC4)
+  const failMsg = `轮询超时: 超过 ${Math.round(MAX_POLL_DURATION_MS / 60000)} 分钟仍未拿到结果 (provider 侧可能还在排队或推理)`
   db.update(schema.videoGenerations)
     .set({ status: 'failed', errorMsg: failMsg, updatedAt: now() })
     .where(eq(schema.videoGenerations.id, id)).run()
@@ -1540,4 +1596,250 @@ async function handleVideoComplete(id: number, videoUrl: string, duration: numbe
       .where(eq(schema.storyboards.id, storyboardId))
       .run()
   }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * ★ msg-20261211-001: 视频轮询的三层自愈
+ *   ① 重启接管 —— 服务启动即接管库中还在飞 (status=processing + task_id) 的任务
+ *   ② 兜底对账 —— 周期性 (≤2 分钟) 扫一次陈旧行, 查 provider 状态并落库
+ *   ③ 手动重查 —— 用户点一下就能查一次 (只查状态, 不生成、不扣费)
+ * ★ 根因: 轮询原本是【进程内 in-process 循环】(generateVideo 拉起的 pollVideoTask)
+ *   ⇒ CI 重建容器把轮询杀掉 ⇒ provider 侧成功、项目永远 processing ⇒ 刷新无用。
+ * ★ 全部只【查状态】, 绝不重新生成 ⇒ 零扣费。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+export interface VideoReconcileSummary {
+  scanned: number
+  candidates: number
+  completed: number
+  failed: number
+  stillProcessing: number
+  skipped: number
+  skippedNoConfig: number
+  skippedProviderMismatch: number
+  errors: number
+  historicalZombies: number
+}
+
+type VideoStatusProbe =
+  | { outcome: 'completed'; videoUrl: string }
+  | { outcome: 'failed'; errorMsg: string }
+  | { outcome: 'processing' }
+  | { outcome: 'skip'; reason: string }
+
+/**
+ * ★ msg-20261211-001: 查一次 provider 侧的任务状态。
+ * ★ 只查状态 —— 绝不重新生成、绝不扣费。
+ */
+async function probeProviderVideoStatus(
+  row: { id: number; taskId: string; provider?: string | null },
+  config: AIConfig,
+): Promise<VideoStatusProbe> {
+  const adapter = getVideoAdapter(config.provider)
+  const providerKey = String(row.provider || config.provider || '').toLowerCase()
+  if (VIDEO_RECONCILE_SKIP_PROVIDERS.has(providerKey)) {
+    return { outcome: 'skip', reason: `provider=${providerKey} 不支持按 task_id 轮询` }
+  }
+
+  let url = ''
+  let method = 'GET'
+  let headers: Record<string, string> = {}
+  try {
+    const req: any = adapter.buildPollRequest(config, row.taskId, row.taskId)
+    url = req.url
+    method = req.method || 'GET'
+    headers = (req.headers || {}) as Record<string, string>
+  } catch (err: any) {
+    return { outcome: 'skip', reason: `拼轮询请求失败: ${err?.message || String(err)}` }
+  }
+
+  let resp: Response
+  try {
+    resp = await fetch(url, { method, headers, signal: AbortSignal.timeout(30_000) })
+  } catch (err: any) {
+    return { outcome: 'skip', reason: `查询 provider 失败: ${err?.message || String(err)}` }
+  }
+  if (!resp.ok) {
+    // ★ 不写终态: 可能是【配置/端点不对】(active config 换了 / baseUrl 变了) ⇒ 写 failed 会误伤用户数据
+    return { outcome: 'skip', reason: `provider 返回 HTTP ${resp.status}` }
+  }
+
+  const rawText = await resp.text().catch(() => '')
+  let result: any
+  try {
+    result = JSON.parse(rawText)
+  } catch {
+    return { outcome: 'skip', reason: 'provider 返回的不是 JSON' }
+  }
+
+  const pollResp: any = await adapter.parsePollResponse(result)
+  if (pollResp?.status === 'completed' && pollResp.videoUrl) {
+    return { outcome: 'completed', videoUrl: pollResp.videoUrl }
+  }
+  if (pollResp?.status === 'failed') {
+    return { outcome: 'failed', errorMsg: pollResp.error || 'Video generation failed' }
+  }
+  return { outcome: 'processing' }
+}
+
+/**
+ * ★ msg-20261211-001: 兜底对账 —— 扫出【长时间没更新】的 processing 行, 查一次 provider 状态并落库。
+ *
+ * · completed ⇒ 落 video_url + completed_at + local_path, 并把视频地址写回 storyboard (与既有成功路径同一套字段)
+ * · failed    ⇒ 落 failed + error_msg
+ * · processing⇒ 什么都不写 (下一轮再查)
+ * ★ 只查状态, 绝不重新生成 ⇒ 零扣费。
+ * ★ 超过任务总预算的老行 (历史僵尸行) 【不】自动碰 —— 批量写生产库要用户点头 (AC6), 这里只报数。
+ */
+export async function reconcileStaleVideoTasks(opts?: {
+  staleMs?: number
+  budgetMs?: number
+}): Promise<VideoReconcileSummary> {
+  const nowMs = Date.now()
+  const staleMs = opts?.staleMs ?? VIDEO_POLL_RECOVER_STALE_MS
+  const budgetMs = opts?.budgetMs ?? VIDEO_POLL_RECOVER_BUDGET_MS
+  const summary: VideoReconcileSummary = {
+    scanned: 0, candidates: 0, completed: 0, failed: 0, stillProcessing: 0,
+    skipped: 0, skippedNoConfig: 0, skippedProviderMismatch: 0, errors: 0, historicalZombies: 0,
+  }
+
+  const rows: any[] = db.select().from(schema.videoGenerations)
+    .where(eq(schema.videoGenerations.status, 'processing'))
+    .all() as any[]
+  summary.scanned = rows.length
+  summary.historicalZombies = selectHistoricalZombieRows(rows, { now: nowMs, budgetMs }).length
+
+  const candidates: any[] = selectRecoverableVideoRows(rows, { now: nowMs, staleMs, budgetMs })
+  summary.candidates = candidates.length
+  if (candidates.length === 0) return summary
+
+  const config = getActiveConfig('video', { silent: true })
+  if (!config) {
+    summary.skippedNoConfig = candidates.length
+    logTaskWarn('VideoTask', 'reconcile-no-config', { candidates: candidates.length })
+    return summary
+  }
+
+  for (const row of candidates) {
+    const taskId = String(row.taskId || '')
+    if (!claimVideoTask(taskId)) {
+      // 已被进程内轮询者持有 ⇒ 不重复轮询同一任务 (AC1 幂等)
+      summary.skipped++
+      continue
+    }
+    try {
+      // ★ video_generations 表没存 configId (do_not_touch: 不新增列) ⇒ 只能按 provider 对齐
+      if (String(row.provider || '').toLowerCase() !== String(config.provider || '').toLowerCase()) {
+        summary.skippedProviderMismatch++
+        logTaskWarn('VideoTask', 'reconcile-provider-mismatch', {
+          id: row.id, taskId, rowProvider: row.provider, activeProvider: config.provider,
+        })
+        continue
+      }
+      const probe = await probeProviderVideoStatus(row, config)
+      if (probe.outcome === 'completed') {
+        logTaskSuccess('VideoTask', 'reconcile-complete', { id: row.id, taskId })
+        await handleVideoComplete(row.id, probe.videoUrl, null, row.storyboardId)
+        summary.completed++
+      } else if (probe.outcome === 'failed') {
+        logTaskError('VideoTask', 'reconcile-failed', { id: row.id, taskId, error: probe.errorMsg })
+        db.update(schema.videoGenerations)
+          .set({ status: 'failed', errorMsg: probe.errorMsg, updatedAt: now() })
+          .where(eq(schema.videoGenerations.id, row.id)).run()
+        markStoryboardFailed(row.storyboardId, probe.errorMsg)
+        summary.failed++
+      } else if (probe.outcome === 'processing') {
+        summary.stillProcessing++
+      } else {
+        summary.skipped++
+        logTaskWarn('VideoTask', 'reconcile-skip', { id: row.id, taskId, reason: probe.reason })
+      }
+    } catch (err: any) {
+      summary.errors++
+      logTaskError('VideoTask', 'reconcile-error', { id: row.id, taskId, error: err?.message || String(err) })
+    } finally {
+      releaseVideoTask(taskId)
+    }
+  }
+  return summary
+}
+
+export interface VideoRecheckResult {
+  ok: boolean
+  status?: string | null
+  updated: boolean
+  message: string
+}
+
+/**
+ * ★ msg-20261211-001: 手动『重新查状态』——
+ *   查一次 provider 侧的任务状态并落库 (completed ⇒ 落 video_url + completed_at + 写回 storyboard)。
+ * ★ 只查状态, 绝不重新生成、绝不扣费 (AC5)。
+ */
+export async function recheckVideoTaskById(id: number): Promise<VideoRecheckResult> {
+  const row: any = db.select().from(schema.videoGenerations)
+    .where(eq(schema.videoGenerations.id, id)).all()[0] as any
+  if (!row) return { ok: false, updated: false, message: '视频任务不存在' }
+
+  const prevStatus = String(row.status || '')
+  if (prevStatus === 'completed') {
+    return { ok: true, status: prevStatus, updated: false, message: '该任务已经完成, 无需重查' }
+  }
+  const taskId = String(row.taskId || '').trim()
+  if (!taskId) {
+    return { ok: false, status: prevStatus, updated: false, message: '该任务没有 provider 任务号, 无法重查' }
+  }
+  const config = getActiveConfig('video', { silent: true })
+  if (!config) {
+    return { ok: false, status: prevStatus, updated: false, message: '没有可用的视频配置, 无法重查' }
+  }
+  if (String(row.provider || '').toLowerCase() !== String(config.provider || '').toLowerCase()) {
+    return {
+      ok: false, status: prevStatus, updated: false,
+      message: `当前激活的视频配置 (${config.provider}) 与该任务的 provider (${row.provider}) 不一致, 无法重查`,
+    }
+  }
+
+  const probe = await probeProviderVideoStatus(row, config)
+  if (probe.outcome === 'completed') {
+    logTaskSuccess('VideoTask', 'recheck-complete', { id, taskId })
+    await handleVideoComplete(row.id, probe.videoUrl, null, row.storyboardId)
+    return { ok: true, status: 'completed', updated: true, message: '已重新查询: 结果已更新' }
+  }
+  if (probe.outcome === 'failed') {
+    logTaskError('VideoTask', 'recheck-failed', { id, taskId, error: probe.errorMsg })
+    db.update(schema.videoGenerations)
+      .set({ status: 'failed', errorMsg: probe.errorMsg, updatedAt: now() })
+      .where(eq(schema.videoGenerations.id, id)).run()
+    markStoryboardFailed(row.storyboardId, probe.errorMsg)
+    return { ok: true, status: 'failed', updated: true, message: '已重新查询: 对方平台返回失败' }
+  }
+  if (probe.outcome === 'processing') {
+    return { ok: true, status: 'processing', updated: false, message: '已重新查询: 对方平台还没有结果' }
+  }
+  return { ok: false, status: prevStatus, updated: false, message: `已重新查询: ${probe.reason}` }
+}
+
+/**
+ * ★ msg-20261211-001: 启动即接管 + 周期性兜底对账。
+ *   · 启动时先扫一次 ⇒ 被 CI 重启杀掉的那批在飞任务, 立刻有人接管
+ *   · 之后每 2 分钟扫一次 ⇒ provider 侧完成了, 项目这边最多 2 分钟内跟上
+ * ★ fire-and-forget, 不阻塞 serve(); 失败只记日志, 不影响服务启动。
+ */
+export function startVideoPollRecovery(): void {
+  const runOnce = (trigger: string) => {
+    reconcileStaleVideoTasks()
+      .then((sum) => {
+        if (sum.candidates > 0 || sum.completed > 0 || sum.failed > 0 || sum.historicalZombies > 0) {
+          logTaskProgress('VideoTask', 'reconcile-done', { trigger, ...sum })
+        }
+      })
+      .catch((err: any) => {
+        logTaskError('VideoTask', 'reconcile-fail', { trigger, error: err?.message || String(err) })
+      })
+  }
+  runOnce('startup')
+  const timer: any = setInterval(() => runOnce('interval'), VIDEO_POLL_RECOVER_INTERVAL_MS)
+  if (timer && typeof timer.unref === 'function') timer.unref()
 }

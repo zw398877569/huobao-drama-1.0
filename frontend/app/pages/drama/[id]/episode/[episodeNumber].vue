@@ -2101,7 +2101,7 @@
                   <div class="prod-meta-line">{{ sb.shot_type || sb.shotType || '未设景别' }} · {{ sb.duration || 10 }}s</div>
                   <div class="prod-dots">
                     <span :class="['dot', hasImg(sb) && 'ok']" /><span style="font-size:10px">图</span>
-                    <span :class="['dot', hasVid(sb) && 'ok', isPendingVideo(sb.id) && 'pending']" /><span style="font-size:10px">{{ isPendingVideo(sb.id) ? '视频生成中' : '视频' }}</span>
+                    <span :class="['dot', hasVid(sb) && 'ok', (isPendingVideo(sb.id) || isVideoTaskProcessing(sb.id)) && 'pending']" /><span style="font-size:10px">{{ (isPendingVideo(sb.id) || isVideoTaskProcessing(sb.id)) ? '视频生成中' : '视频' }}</span>
                   </div>
                   <div v-if="videoFallbackNote(sb.id)" class="prod-fallback-note" :title="'你选的视频模型与该镜头实际用的工作流不一致, 已自动降级 (不会中断生成)。想强制指定请确认该镜头有参考图/配音; 详细原因见 flow-log 的 VideoTask/model-fallback'">{{ videoFallbackNote(sb.id) }}</div>
                   <!-- ★ Sprint 36 (PM msg-20261106-157): 过渡镜没桥接上的常驻提示 (不是一闪而过的 toast) -->
@@ -2109,6 +2109,19 @@
                   <div v-if="videoFailMessage(sb.id)" class="prod-error">{{ videoFailMessage(sb.id) }}</div>
                 </div>
                 <div class="prod-actions">
+                  <!-- ★ msg-20261211-001: 手动『重新查状态』—— 只查 provider 侧状态, 不重新生成、不扣费。
+                       页面刷新后 (或在飞任务被部署重启打断时), 进程内 pending 状态会丢,
+                       只有库里的 processing 行还在 ⇒ 这里给出自查入口。 -->
+                  <button
+                    v-if="isVideoTaskProcessing(sb.id)"
+                    class="btn btn-sm"
+                    :disabled="recheckingVideoId != null"
+                    :title="'只查一次对方平台的任务状态并回填, 不会重新生成、不会扣费'"
+                    @click="recheckVideoStatus(sb.id)"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+                    {{ recheckingVideoId === videoTaskRowId(sb.id) ? '查询中' : '重新查状态' }}
+                  </button>
                   <button class="btn btn-sm" :disabled="isPendingVideo(sb.id)" @click="genVid(sb, videoConfigId, videoResolutionTier, videoCharacterRefs, videoAspectRatio)">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
                     {{ isPendingVideo(sb.id) ? '生成中' : '生成视频' }}
@@ -3588,6 +3601,8 @@ const {
   isPendingVideo, videoFailMessage, isPendingCompose, composeFailMessage,
   // Sprint 14 (PM msg-20261019-074): 降级 tag —— 用户选的模型跟实际跑的 workflow 不一致时提示
   videoFallbackNote, loadVideoFallbackNotes,
+  // ★ msg-20261211-001: 在飞任务索引 + 手动『重新查状态』(只查状态, 不生成、不扣费)
+  isVideoTaskProcessing, videoTaskRow, recheckVideoStatus, recheckingVideoId,
   // ★ Sprint 36 (PM msg-20261106-157): 过渡镜等后一镜首帧 —— 用它判断"正在生成"还是"根本没生成"
   videoBridgeNote,
   genVid, batchVideos, doCompose, batchCompose, pollVideoGeneration, pollComposeStatus,
@@ -3718,6 +3733,13 @@ const {
   saveRaw, saveScr,
   hasDialogue, hasTTS,
 })
+
+/**
+ * ★ msg-20261211-001: 模板里要拿『这条镜最新一条视频任务的 id』(给重新查状态按钮做 loading 判断)。
+ */
+function videoTaskRowId(id: number): number | null {
+  return videoTaskRow(id)?.id ?? null
+}
 
 // Sprint 14 (PM msg-20261019-074): 降级 tag 在刷新页面后也要能看到, 所以进 videos tab 时拉一次本剧集视频记录。
 // 必须放在 useEpisodePipeline 之后 —— prodTab 在那里才解构出来, 放前面是 TDZ ReferenceError。

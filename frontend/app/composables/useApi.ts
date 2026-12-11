@@ -176,6 +176,8 @@ export const gridAPI = {
 export const videoAPI = {
   generate: (d: any) => api.post('/videos', d),
   get: (id: number) => api.get(`/videos/${id}`),
+  // ★ msg-20261211-001: 手动『重新查状态』(只查 provider 状态, 不生成、不扣费)
+  recheck: (id: number) => api.post(`/videos/${id}/recheck`),
   // 自由创作历史: ?source=free 返回非正式分镜记录 (与正式分镜视频列表隔离)
   listFree: () => api.get('/videos?source=free'),
   // Sprint 14 (PM msg-20261019-074): 按剧集拉视频生成记录, 前端取 fallback_reason 渲染降级 tag

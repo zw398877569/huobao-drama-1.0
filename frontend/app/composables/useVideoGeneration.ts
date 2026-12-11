@@ -66,7 +66,17 @@ function videoErrorText(msg: string | null | undefined): string {
 }
 
 const failedVideoMessages = ref<Record<number, string>>({})
-  const failedComposeMessages = ref<Record<number, string>>({})
+const failedComposeMessages = ref<Record<number, string>>({})
+
+/**
+ * ★ msg-20261211-001: 【在飞视频任务】索引 (key = storyboardId)
+ *   起因: 页面刷新后, 进程内 pendingVideoIds 会清空 ⇒ 界面上看不出『这条还在 provider 侧跑着』,
+ *   而库里那条可能早就成功了 (只是没人去查) ⇒ 用户只能看到『没有视频 / 可以生成』。
+ *   这里从 video_generations 列表里取每个镜最新一条, 让界面显示『生成中』并给出【重新查状态】入口。
+ */
+const videoTaskRows = ref<Record<number, { id: number; status: string; taskId?: string | null }>>({})
+/** 正在点『重新查状态』的那条任务 id (给按钮做 loading/禁用) */
+const recheckingVideoId = ref<number | null>(null)
 
   // Sprint 14 (PM msg-20261019-074): 降级提示, key = storyboardId, value = 展示文案。
   //   后端 video_generations.fallback_reason 落库, 这里只做「原因码 -> 中文」映射。
@@ -109,13 +119,23 @@ const failedVideoMessages = ref<Record<number, string>>({})
       const rows = await videoAPI.list({ drama_id: ctx.dramaId })
       const list = Array.isArray(rows) ? rows : (rows?.data || [])
       const latest: Record<number, { id: number; reason: string | null }> = {}
+      // ★ msg-20261211-001: 顺带记下每个镜最新的一条视频任务 (给『重新查状态』入口用)
+      const latestTask: Record<number, { id: number; status: string; taskId?: string | null }> = {}
       for (const r of list) {
         const sbId = Number(r?.storyboardId ?? r?.storyboard_id)
         if (!sbId) continue
         if (!latest[sbId] || Number(r?.id) > latest[sbId].id) {
           latest[sbId] = { id: Number(r?.id), reason: r?.fallbackReason ?? r?.fallback_reason ?? null }
         }
+        if (!latestTask[sbId] || Number(r?.id) > latestTask[sbId].id) {
+          latestTask[sbId] = {
+            id: Number(r?.id),
+            status: String(r?.status ?? ''),
+            taskId: r?.taskId ?? r?.task_id ?? null,
+          }
+        }
       }
+      videoTaskRows.value = latestTask
       const next: Record<number, string> = {}
       for (const [sbId, info] of Object.entries(latest)) {
         const text = info.reason ? FALLBACK_NOTE_TEXT[info.reason] : undefined
@@ -129,6 +149,46 @@ const failedVideoMessages = ref<Record<number, string>>({})
 
   function isPendingVideo(id: number) {
     return pendingVideoIds.value.includes(id)
+  }
+
+  /**
+   * ★ msg-20261211-001: 该镜头最新一条视频任务是不是【还在飞】(库里 status=processing)。
+   *   页面刷新后 pendingVideoIds 会清空, 只有这个能告诉用户『它还在跑, 别重复提交』。
+   */
+  function isVideoTaskProcessing(id: number) {
+    return String(videoTaskRows.value[id]?.status || '') === 'processing'
+  }
+
+  /** 该镜头最新一条视频任务 (给『重新查状态』用) */
+  function videoTaskRow(id: number) {
+    return videoTaskRows.value[id] || null
+  }
+
+  /**
+   * ★ msg-20261211-001: 手动『重新查状态』——
+   *   只查一次 provider 侧的状态并落库 (不重新生成、不扣费)。
+   *   提示要区分两种结果: 『已重新查询: 结果已更新』 vs 『已重新查询: 对方平台还没有结果』。
+   */
+  async function recheckVideoStatus(storyboardId: number) {
+    const info = videoTaskRows.value[storyboardId]
+    if (!info) {
+      toast.error('该镜头没有可重查的视频任务')
+      return
+    }
+    recheckingVideoId.value = info.id
+    try {
+      const res: any = await videoAPI.recheck(info.id)
+      const r = res?.data ?? res
+      await loadVideoFallbackNotes()
+      await refresh()
+      const msg = String(r?.message || (r?.updated ? '已重新查询: 结果已更新' : '已重新查询: 对方平台还没有结果'))
+      if (r?.updated) toast.success(msg)
+      else toast.info(msg)
+    } catch (e: any) {
+      toast.error(e?.message || '重新查状态失败')
+    } finally {
+      recheckingVideoId.value = null
+    }
   }
   function videoFailMessage(id: number) {
     return failedVideoMessages.value[id]
@@ -513,6 +573,8 @@ const failedVideoMessages = ref<Record<number, string>>({})
     pendingVideoIds, pendingComposeIds, failedVideoMessages, failedComposeMessages,
     isPendingVideo, videoFailMessage, isPendingCompose, composeFailMessage,
     videoFallbackNotes, videoFallbackNote, loadVideoFallbackNotes,
+    // ★ msg-20261211-001: 在飞任务索引 + 手动『重新查状态』
+    videoTaskRows, isVideoTaskProcessing, videoTaskRow, recheckVideoStatus, recheckingVideoId,
     videoBridgeNotes, videoBridgeNote,
     genVid, batchVideos, doCompose, batchCompose, pollVideoGeneration, pollComposeStatus,
   }
