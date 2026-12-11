@@ -914,6 +914,31 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 （两份实现逐字同语义，断言逐条比对防漂移）；消费点：前端 `useImageGeneration.ts` 的角色档案注入。
 断言：`cd backend && npx tsx ../scripts/assert/assert-visibility-tier-20261211-002.ts`
 
+### ★ 视频 prompt 的【主体声明段】按本镜实际出镜生成（msg-20261211-003）
+
+> 2026-12-11 用户拍板 D2：**删人物 + 补道具定义**。
+> 依据：ep40 有 9 镜【画面无人】却声明了人物主体（含绿脸女鬼）—— 镜 1/2/15/18/19/20/21/24/25。
+
+**口径**（H3 四段结构本身不动，只改 `subject_definitions` 段的内容）
+- 纯道具 / 空镜 ⇒ 主体声明里**不出现任何人物外观词**，改声明**本镜真实存在的道具**（笔 / 皮 / 灯 / 窗）；
+  只删人物会让模型不知道该画什么 ⇒ 必须补道具定义。
+- 画外音角色 ⇒ 标 voice-only（`audible only … no physical presence … no visible appearance`），不写外观。
+- 有人物出镜的镜 ⇒ 主体声明**逐字不动**。
+
+**事实源（复用，不另写一套）**
+| 判定 | 事实源 |
+|---|---|
+| 谁在画面里 | `storyboard_characters` 关联表（033/035 的唯一事实源） |
+| 谁只有声音 | `resolveShotVisibility`（msg-20261208-035：描述里可见 ⇒ 以画面为准） |
+| 可见度 | `resolveCharacterVisibilityTier`（msg-20261211-002：判不出 ⇒ 不判） |
+
+**生效时机**：生成期（video generation 注入之后）改写**实际送模型的那份 prompt** ⇒
+**存量拆解产物也能修掉**（用户重刷该镜即可生效），库里 `storyboards.video_prompt` 原文不动。
+
+代码位置：`backend/src/utils/video-subject-definitions.ts`（纯函数，零 import，可离线断言）
++ `backend/src/services/video-generation.ts`（查事实源 + 生成期接线）。
+断言：`cd backend && npx tsx ../scripts/assert/assert-video-subject-definitions-20261211-003.ts`
+
 ### 两端必须一起改
 
 生图侧（前端 `useImageGeneration`）与视频侧（后端 `resolveStoryboardCharacterReferenceImages`）

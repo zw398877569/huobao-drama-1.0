@@ -22,6 +22,10 @@ import {
   type RefAudioSegmentInput,
 } from './ref-audio-speaker-plan.js'
 import { buildSpeakerTracks, resolveStaticAudioAbsPath } from './ref-audio-speaker-tracks.js'
+// ★ msg-20261211-003: 视频 prompt 的【主体声明段】按本镜实际出镜生成 (空镜不注人物 + 补道具定义)
+import { rewriteSubjectDefinitions, type ShotSubjectFacts } from '../utils/video-subject-definitions.js'
+// ★ msg-20261211-003: 出镜/画外音/可见度判定【复用既有事实源】, 不另写一套
+import { resolveShotVisibility, resolveCharacterVisibilityTier } from '../utils/shot-visibility.js'
 // ★ msg-20261204-002: 拼「某角色在本镜的全部台词音频段」复用 TTS 侧同一套 ffmpeg 拼接 + 兜底 (只 import, 不改它)
 import { ffmpegConcat } from './tts-concat.js'
 // ★ msg-20261204-002: <Audio k> 声明里的 <Subject N> / (S{N}) 编号必须跟对白块用同一套匹配 → 复用模板层纯函数
@@ -593,6 +597,37 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
             })
           }
 
+          // ★ msg-20261211-003: 【主体声明段】按本镜实际出镜生成 ——
+          //   画面无人（空镜/纯道具镜）⇒ 不声明任何人物, 改声明本镜真实道具; 画外音 ⇒ 标 voice-only。
+          //   ★ 放在 inject 之后 ⇒ 连注入补的 <Subject N> 定义行也一起换掉（否则画外音角色会被补上外观）。
+          //   ★ 有人物出镜 ⇒ 主体声明逐字不动（AC4）。
+          try {
+            const subjectFacts = await collectShotSubjectFacts(
+              vRecord.storyboardId,
+              (injectCtx.characters || []).map(c => ({ id: Number(c.id), name: String(c.name || '') })),
+            )
+            if (subjectFacts) {
+              const rewritten = rewriteSubjectDefinitions(finalPrompt, subjectFacts)
+              if (rewritten.changed) {
+                finalPrompt = rewritten.prompt
+                // ★ 重建 request —— 让 adapter 把改过的 prompt 放进它该放的字段
+                built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+                logTaskWarn('VideoTask', 'subject-definitions-rewritten', {
+                  id,
+                  storyboardId: vRecord.storyboardId,
+                  reason: rewritten.reason,
+                  props: subjectFacts.props.map(p => p.name),
+                  voiceOnly: subjectFacts.voiceOnlyCharacters.map(v => v.name),
+                  hint: '本镜画面无人 ⇒ 主体声明段不再声明人物, 改声明本镜真实道具（画外音标 voice-only）',
+                })
+              }
+            }
+          } catch (err: any) {
+            logTaskWarn('VideoTask', 'subject-definitions-rewrite-fail', {
+              id, storyboardId: vRecord.storyboardId, error: err?.message || String(err),
+            })
+          }
+
           // ★ msg-20261204-002: 分角色路径 → prompt 里的 <Audio k> 声明必须跟【实际发出去的槽位】对齐。
           //   官方格式: <Audio 1> is the voice-timbre reference for <Subject 1> (S1).
           //   ★ LLM 自己写的 <Audio …> 行一律摘掉 (编号/内容都不可信; 且平台对「prompt 引用了 <Audio k>
@@ -1127,6 +1162,97 @@ async function resolveStoryboardPropReferenceImages(
  *
  * ★ fail-safe: 查表失败 / 角色没图 → 返回空数组, 绝不连带视频生成失败 (与道具参考图同一套行为)。
  */
+
+/**
+ * ★ msg-20261211-003: 收集【本镜主体事实】(出镜角色 / 画外音角色 / 本镜道具)。
+ *
+ * ★ 出镜判定的三个事实源（AC5: 复用, 不另写一套）:
+ *   ① 出镜角色 = storyboard_characters 关联表（033/035 的唯一事实源）
+ *   ② 画外音   = resolveShotVisibility（msg-20261208-035: 描述里可见 ⇒ 以画面为准）
+ *   ③ 可见度   = resolveCharacterVisibilityTier（msg-20261211-002: 判不出 ⇒ 不判）
+ */
+async function collectShotSubjectFacts(
+  storyboardId: number | null | undefined,
+  episodeCharacters: Array<{ id: number; name: string }>,
+): Promise<ShotSubjectFacts | null> {
+  if (!storyboardId) return null
+  try {
+    const sbRows = db.select().from(schema.storyboards)
+      .where(eq(schema.storyboards.id, storyboardId)).all()
+    const sb: any = sbRows[0]
+    if (!sb) return null
+
+    // ① 出镜角色 = 关联表
+    const links = db.select({ characterId: schema.storyboardCharacters.characterId })
+      .from(schema.storyboardCharacters)
+      .where(eq(schema.storyboardCharacters.storyboardId, storyboardId)).all() as any[]
+    const linkIds = new Set<number>(links.map(l => Number(l.characterId)).filter(Boolean))
+    const onscreen = episodeCharacters.filter(c => linkIds.has(Number(c.id)))
+
+    // ② 画外音 = 035 口径（描述里可见 ⇒ 以画面为准 ⇒ 不算 voice-only）
+    const offScreenNames = parseOffScreenSpeakers(sb.offScreenSpeakers)
+    const visibility = resolveShotVisibility({
+      description: sb.description,
+      action: sb.action,
+      characters: episodeCharacters,
+      offScreenNames,
+    })
+    const onscreenNames = new Set(onscreen.map(c => c.name))
+    const voiceOnlyNames = [...visibility.voiceOnlyNames, ...visibility.markerOnlyNames]
+      .filter(n => !onscreenNames.has(n))
+
+    // ③ 可见度 = 002 的四档（判不出 ⇒ 不判 ⇒ 保守不写 voice-only）
+    const voiceOnlyCharacters = voiceOnlyNames
+      .map(name => {
+        const ch = episodeCharacters.find(c => c.name === name)
+        const tier = ch ? resolveCharacterVisibilityTier({
+          shotType: sb.shotType,
+          description: sb.description,
+          action: sb.action,
+          characterName: name,
+          characterNames: episodeCharacters.map(c => c.name),
+        }) : null
+        // ★ 描述里明显拍得到他 ⇒ 他不是 voice-only（035 口径 + 002 的可见度交叉验证）
+        if (tier && tier.tier === 'face_visible') return null
+        const idx = episodeCharacters.findIndex(c => c.name === name)
+        return { name, subjectIndex: idx >= 0 ? idx + 1 : null }
+      })
+      .filter(Boolean) as Array<{ name: string; subjectIndex: number | null }>
+
+    // ④ 本镜道具 = storyboard_props 关联 + props 行（取英文描述; 中文描述不塞进英文 prompt）
+    const propLinks = db.select({ propId: schema.storyboardProps.propId })
+      .from(schema.storyboardProps)
+      .where(eq(schema.storyboardProps.storyboardId, storyboardId)).all() as any[]
+    const propIds = propLinks.map(l => Number(l.propId)).filter(Boolean)
+    let props: Array<{ name: string; text: string | null }> = []
+    if (propIds.length) {
+      const propRows = db.select({
+        id: schema.props.id,
+        name: schema.props.name,
+        prompt: schema.props.prompt,
+        description: schema.props.description,
+      }).from(schema.props).where(inArray(schema.props.id, propIds)).all() as any[]
+      props = propRows.map(p => ({
+        name: String(p.name || ''),
+        // ★ 道具的英文描述（props.prompt 优先, 与道具图入口同一口径）
+        text: String(p.prompt || p.description || ''),
+      }))
+    }
+
+    return {
+      onscreenCharacters: onscreen.map(c => ({ id: c.id, name: c.name })),
+      voiceOnlyCharacters,
+      props,
+    }
+  } catch (err: any) {
+    logTaskWarn('VideoTask', 'subject-facts-collect-fail', {
+      storyboardId,
+      error: err?.message || String(err),
+    })
+    return null
+  }
+}
+
 async function resolveStoryboardCharacterReferenceImages(
   vRecordId: number,
   storyboardId: number | null | undefined,
