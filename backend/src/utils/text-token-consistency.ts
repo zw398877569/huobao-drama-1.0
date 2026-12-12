@@ -120,6 +120,28 @@ export const CONTINUITY_CLASS_B_MARKERS = [
   'do not duplicate',
 ]
 
+/* ★ msg-20261211-006 (QA 追加项⑤): B 类【语义命中】——
+   登记词表只认了 11 种写法, 生产真实 prompt 里还有 'avoiding a repeat' / 'not repeated' /
+   'not copied directly' / 'no inherited' 这类同义写法 ⇒ 连续镜里 A 类(承接上一镜) 与
+   B 类(不承接上一镜) 同句并存、自相矛盾 ⇒ 判定从『词表命中』扩到【语义命中】。 */
+export const CONTINUITY_B_STRONG_ANCHORS = [
+  'carry over', 'carried over', 'carryover',
+  'inherit', 'inherited', 'inheriting',
+]
+export const CONTINUITY_B_WEAK_ANCHORS = [
+  'copy', 'copied', 'copies', 'copying',
+  'repeat', 'repeated', 'repeats', 'repeating', 'repetition',
+  'duplicate', 'duplicated', 'duplicates', 'duplicating',
+]
+/** 否定线索: 锚点带上它才是【不承接上一镜】的语义（只认锚点会把 'no duplicate characters' 误删） */
+const B_NEGATION_CUE_RE = /(?:do not|does not|did not|don't|doesn't|cannot|can't|not|never|without|avoid|avoiding|omit|omitting|drop|dropping|exclude|excluding|free of|free from|rather than|instead of|no longer|no)(?![a-z])/gi
+/** 跨镜指代: 证明这段话讲的是【上一镜】而不是本镜内容 */
+const CONTINUITY_REFERENT_RE = /(?:previous|preceding|last|prior|earlier|former)\s+(?:shot|frame|scene|image|take|setup)|image\s*1\b|shot\s*1\b|continuity|continues\s+from|previous skipped/i
+/** 宾语是内容对象(角色/道具/图案…)时属【内容约束】(如 no duplicate characters) ⇒ 不是跨镜指令, 不删 */
+const B_CONTENT_SCOPE_RE = /\b(?:dupe|dupes|duped|duplicat(?:e|es|ed|ing)|repe(?:at|ats|ated|ating|ition)|cop(?:y|ies|ied|ying))\s+(?:\w+\s+){0,3}(?:character|characters|person|persons|people|prop|props|object|objects|element|elements|pattern|patterns|logo|logos|watermark|text|caption|label|item|items|figure|figures|face|faces)\b/i
+/** 跨镜指代的邻域窗口(子句数)——B 类弱锚点必须落在【讲上一镜】的上下文里 */
+const CONTINUITY_REFERENT_WINDOW = 5
+
 export type ContinuityKind = 'space' | 'character_entry' | 'continuous' | 'standalone'
 
 /**
@@ -151,13 +173,123 @@ export function applyContinuitySingleSource(
   } else if (kind === 'character_entry' || kind === 'standalone') {
     drop(CONTINUITY_CLASS_A_MARKERS)
     drop(CONTINUITY_CLASS_B_MARKERS)
+    // ★ msg-20261211-006 (QA 追加项⑤): 语义命中的 B 类也要删（登记词表没覆盖的同义写法）
+    out = dropSemanticContinuityB(out, removed)
   } else {
     // 连续镜（transition_kind 为空）⇒ 只留 A 类
     drop(CONTINUITY_CLASS_B_MARKERS)
+    // ★ msg-20261211-006 (QA 追加项⑤): B 类判定扩到【语义命中】——
+    //   'avoiding a repeat' / 'not repeated' / 'not copied directly' / 'no inherited' 这类同义写法
+    //   也表示【不承接上一镜】, 连续镜里必须零残留（否则 A/B 两类指令并存、自相矛盾）。
+    out = dropSemanticContinuityB(out, removed)
   }
+  // ★ 子句删除后可能留下连续逗号（', ,'）⇒ 收拢成单个逗号, 不动其它字符
+  out = out.replace(/,\s*,+/g, ',')
   return { text: out, removed }
 }
 
+/* ★ msg-20261211-006 (QA 追加项⑤): B 类语义删除 —— 判定 = 否定线索 + 跨镜动作锚点 */
+type ContinuityClause = { content: string; delim: string }
+
+function splitContinuityClauses(text: string): ContinuityClause[] {
+  const out: ContinuityClause[] = []
+  let cur = ''
+  for (const ch of text) {
+    cur += ch
+    if (ch === ',' || ch === ';' || ch === '.') {
+      out.push({ content: cur.slice(0, -1), delim: ch })
+      cur = ''
+    }
+  }
+  if (cur) out.push({ content: cur, delim: '' })
+  return out
+}
+
+/** 锚点之前最近的否定线索（没有 ⇒ 不是 B 类语义） */
+function findNegationCue(clause: string, beforeIndex: number): number {
+  B_NEGATION_CUE_RE.lastIndex = 0
+  let best = -1
+  let m: RegExpExecArray | null
+  while ((m = B_NEGATION_CUE_RE.exec(clause))) {
+    if (m.index > beforeIndex) break
+    best = m.index
+  }
+  return best
+}
+
+/** 锚点命中（整词边界） */
+function findContinuityAnchors(clause: string): Array<{ index: number; len: number; strong: boolean }> {
+  const lower = clause.toLowerCase()
+  const hits: Array<{ index: number; len: number; strong: boolean }> = []
+  const collect = (anchors: string[], strong: boolean) => {
+    for (const a of anchors) {
+      let idx = lower.indexOf(a)
+      while (idx >= 0) {
+        const prev = idx > 0 ? lower[idx - 1] : ' '
+        const next = lower[idx + a.length] ?? ' '
+        if (!/[\w]/.test(prev) && !/[\w]/.test(next)) {
+          hits.push({ index: idx, len: a.length, strong })
+        }
+        idx = lower.indexOf(a, idx + 1)
+      }
+    }
+  }
+  collect(CONTINUITY_B_STRONG_ANCHORS, true)
+  collect(CONTINUITY_B_WEAK_ANCHORS, false)
+  hits.sort((x, y) => x.index - y.index || y.len - x.len)
+  return hits
+}
+
+/** 紧邻否定线索的连接词（while / with / and …）—— 从它开始删, 保留前半句的信息 */
+function findBindingConnective(before: string): number {
+  const re = /\b(?:with|without|while|and|or|plus|nor|but|rather than|instead of|to)\b/gi
+  let best = -1
+  let m: RegExpExecArray | null
+  while ((m = re.exec(before))) {
+    if (/^\s*$/.test(before.slice(m.index + m[0].length))) best = m.index
+  }
+  return best
+}
+
+/**
+ * 删掉【不承接上一镜】的语义（B 类）。
+ *   · 强锚点（carry over / inherit）: 否定线索 + 锚点 ⇒ 直接删
+ *   · 弱锚点（copy / repeat / duplicate）: 还要有【跨镜指代】在邻域里, 且宾语不是内容对象
+ *   · 删除粒度 = 子句: 前半句有信息（'different spatial setting from the previous shot'）就只删后半句
+ */
+function dropSemanticContinuityB(text: string, removed: string[]): string {
+  const clauses = splitContinuityClauses(text)
+  if (!clauses.length) return text
+  const referent = clauses.map(c => CONTINUITY_REFERENT_RE.test(c.content))
+  for (let i = 0; i < clauses.length; i++) {
+    const content = clauses[i].content
+    if (!content.trim()) continue
+    const hits = findContinuityAnchors(content)
+    if (!hits.length) continue
+    const contentScoped = B_CONTENT_SCOPE_RE.test(content)
+    const nearReferent = referent
+      .slice(Math.max(0, i - CONTINUITY_REFERENT_WINDOW), i + CONTINUITY_REFERENT_WINDOW + 1)
+      .some(Boolean)
+    let removalStart = -1
+    for (const h of hits) {
+      const cue = findNegationCue(content, h.index)
+      if (cue < 0) continue
+      if (!h.strong) {
+        if (contentScoped) continue
+        if (!nearReferent) continue
+      }
+      const connective = findBindingConnective(content.slice(0, cue))
+      removalStart = connective >= 0 ? connective : 0
+      break
+    }
+    if (removalStart < 0) continue
+    const cut = content.slice(removalStart).trim()
+    if (cut) removed.push(cut)
+    let keep = content.slice(0, removalStart).replace(/\s*\b(?:and|with|while|or|plus|nor|but|to)\s*$/i, '')
+    clauses[i] = { content: keep, delim: clauses[i].delim }
+  }
+  return clauses.map(c => c.content + c.delim).join('')
+}
 /* ④ 长度上限 */
 export const DEFAULT_PROMPT_LENGTH_LIMIT = 2200
 

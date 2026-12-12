@@ -932,6 +932,17 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 | 连续镜（`transition_kind` 为空） | **只写 A 类** | 承接空间/机位/光线/人物位置；**不**重复上一镜构图与动作 |
 | `character_entry` / 独立镜 | **不写跨镜指令** | — |
 
+**③-2 B 类判定按【语义】不只按词表**（2026-12-12 QA 追加项⑤）：
+连续镜里只要还留着任何『不承接上一镜』的措辞，就会与 A 类（承接上一镜）自相矛盾。
+生产实测这 4 条连续镜 prompt 同句里 A/B 并存：
+`avoiding a repeat of its subject and action`（sb1357）/ `previous shot composition not repeated`（sb1371）/
+`content and action not copied directly`（sb1382）/ `with no inherited background or lighting`（sb1368）。
+⇒ B 类判定 = **否定线索 + 跨镜动作锚点**（carry over / inherit / copy / repeat / duplicate），
+不依赖登记词表；同时**内容约束不许误删**（`no duplicate characters` / `no repeating pattern`
+这类宾语是角色/道具/图案的 ⇒ 属画风/内容约束，不是跨镜指令）。
+删除粒度仍是**子句**：前半句有信息（`different spatial setting from the previous shot`）就只删后半句。
+★ `space` 镜反之 —— B 类措辞必须保留（那是它该写的）。
+
 **④ 单镜 prompt 不重复 + 有上限**：正文里重复的景别措辞只留一处；
 超过 2200 字符时**优先删『角色全要素复述』**，且**绝不截断画风段与硬约束段**（超出的部分只报不改）。
 

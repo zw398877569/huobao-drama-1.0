@@ -25,6 +25,8 @@ import {
   enforcePromptLength,
   CONTINUITY_CLASS_A_MARKERS,
   CONTINUITY_CLASS_B_MARKERS,
+  CONTINUITY_B_STRONG_ANCHORS,
+  CONTINUITY_B_WEAK_ANCHORS,
 } from '../../backend/src/utils/text-token-consistency.ts'
 
 let pass = 0
@@ -51,6 +53,15 @@ const PROMPT_WITH_CYAN =
   'A slender woman with cyan knuckles and cyan-blue cloth, close-up framing, cinematic still.'
 const ZH_WITH_JADE = '一只青色指节的手，皮肤如浸水青布，镜中一张翠色美人脸'
 const ZH_WITHOUT_JADE = '一只苍白的手，镜中一张普通美人脸'
+
+/* ★ QA 追加项⑤: 生产 fixture —— image_generations 900/925/949/965 的 prompt 原文（逐字, 2026-12-12 取） */
+const PROD_CASES: Array<{ id: number; sb: number; prompt: string }> = [
+  { id: 900, sb: 1357, prompt: "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, Shot #6, close-up, overhead view, fixed camera, cold blue-gray alley floor with faint warm light spots, unusually quiet folk mystery atmosphere, the woman’s shoe steps silently across pale gray dust without raising it, the floor remains smooth and unmarked, the shoe surface stays clean, Wang Sheng appears only as an off-screen voice, the shoe tip completes its silent step across the pale gray dust with a level unmarked surface and clean shoe surface, young woman with an apparent age around twenty and an unknown true age, feminine youthful appearance, faint emerald coloration, emerald-toned skin before the transformation, black long loose hair falling across her shoulders and back, no outer garment shown, clothing concealed beneath the skin, south city alley at night, final frame emphasizing the completed action and resulting state, composition continues from image 1 with the same spatial layout, camera height, light direction, character position, and line of sight while avoiding a repeat of its subject and action, image 1 shows the ending frame of the previous skipped transition shot, image 2 shows the woman, image 3 shows the south city alley at night, image 4 is the generated first frame, strictly preserve the woman’s facial features, hairstyle, apparent age, clothing, and body shape from image 2 in the first frame without changing her face or body shape, cinematic still, dramatic tension, artistic composition" },
+  { id: 925, sb: 1371, prompt: "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, overhead close-up, slow push-in, dim yellow light with a touch of crimson, old house at night in the south of the city, brush tip touching the lips of a human-skin prop, a small red mark slowly spreading and tracing the complete lip line, the face-shaped prop nearly finished, brush tip hovering above the surface, complete red lip line visible on the prop, brush tip paused before the final stroke, ending action, emotional pause, clear result state, same space, same camera height and light direction, continuous character position and gaze direction from the previous shot, previous shot composition not repeated, scene reference, human-skin prop reference, generated first-frame reference, cinematic still, dramatic tension, artistic composition" },
+  { id: 949, sb: 1382, prompt: "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, Shot #31, true face with a verdant mask-like complexion, skin resembling water-soaked green cloth, mouth filled with jagged pointed teeth, one tooth tip marked with a spot of red, long black hair flowing to the waist, after applying the covering a strand tucked behind the ear, slender figure, light silent movements, entire body enclosed in a thin body-colored shell closely fitted around the neck, faint green shadow over the body, underlying green skin with a wet cloth appearance, clothing concealed beneath the skin, no outer garment indicated, old house in the south of the city at night, cold gray window paper and warm yellow interior light, old window pushed open from inside, painted-skin woman standing behind it, fingertips rotating a colored brush through half a turn with the tip pointing outside, window beginning to close, window paper reflecting her verdant face and jagged mouth, brush tip directed outward, a beautiful woman's voice coming from inside the room, end keyframe emphasizing the completed action and settled expression, medium shot, eye-level camera, slow push, same spatial layout, camera height, light direction, character position, and gaze direction as the previous shot, content and action not copied directly, consistent with the character reference, retain the same facial features, hairstyle, apparent age, clothing, and slender build, sheep-hair colored brush matching the prop reference, cinematic still, dramatic tension, artistic composition" },
+  { id: 965, sb: 1368, prompt: "1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography, Shot #17, establishing keyframe, green-toned female face, water-soaked blue-green skin, numerous pointed teeth, tiny red accents at the tips, young woman appearance, age around twenty, long black hair falling across her shoulders and back, clothing concealed beneath the skin, holding a wet sheep-hair brush, approaching a human skin prop, looking downward and speaking, close-up, low-angle view, slow push-in, old room in south city at night, dim yellow oil lamp, wet green-toned surface, skin-like prop, brush positioned near the skin, face moving closer from above, red points between the pointed teeth, brush gripped in one hand, continuity with the previous shot limited to the character’s position, gaze direction, movement direction, and physical state, different spatial setting from the previous shot with no inherited background or lighting, image 1 previous shot ending frame, image 2 full-body character reference, image 3 south city old room at night, image 4 sheep-hair brush prop reference, image 5 human skin prop reference, image 6 character face reference, character face, hairstyle, age, and body type consistent with image 2, cinematic still, dramatic tension, artistic composition" },
+]
+
 
 async function main() {
   // ── A 地名 token (AC1) ──────────────────────────────────────────────────
@@ -250,6 +261,59 @@ async function main() {
       normalizeJadeColorToken(P940, { chineseSource: 'a hand under the covering' }).text === P940)
     check('④ ★ 青色判定源不再用【翻译后的英文 prompt】（image-generation / video-generation 都不用 genRecord.prompt / vRecord.prompt 当源）',
       !/chineseSource: genRecord\.prompt/.test(imgGenSrc) && !/chineseSource: vRecord\.prompt/.test(vgSrc))
+  }
+
+
+  // ── ★ QA 追加项⑤: B 类语义命中（不只登记词表）──────────────────────────
+  group('★ QA 追加项⑤: B 类语义命中（avoiding a repeat / not repeated / not copied directly / no inherited）')
+  {
+    const B_RESIDUE = [/avoiding a repeat/i, /not repeated/i, /not copied directly/i, /no inherited/i]
+    /* ★ QA 自己的语义级扫描口径（不依赖登记词表） */
+    const SEMANTIC_B = /(carry over|carryover|inherit|cop(?:y|ied)|repeat|duplicat)/i
+    const A_KEEP: Record<number, string[]> = {
+      900: ['same spatial layout'],
+      925: ['same camera height', 'from the previous shot'],
+      949: ['same spatial layout', 'as the previous shot'],
+      965: ['from the previous shot'],
+    }
+    for (const c of PROD_CASES) {
+      const cont = applyContinuitySingleSource(c.prompt, { transitionKind: null })
+      const space = applyContinuitySingleSource(c.prompt, { transitionKind: 'space' })
+      check(`⑤ 生产 id=${c.id}（sb ${c.sb}）连续镜 ⇒ 零 B 类措辞残留`,
+        B_RESIDUE.every(r => !r.test(cont.text)), { removed: cont.removed })
+      check(`⑤ 生产 id=${c.id} 连续镜 ⇒ 语义级扫描零残留（QA 同口径正则）`,
+        !SEMANTIC_B.test(cont.text), { text: cont.text.slice(0, 300) })
+      check(`⑤ 生产 id=${c.id} space 镜对照 ⇒ B 类措辞必须保留`,
+        B_RESIDUE.some(r => r.test(space.text)), { text: space.text.slice(0, 240) })
+      check(`⑤ 生产 id=${c.id} 连续镜 ⇒ 同句 A 类措辞逐字保留`,
+        A_KEEP[c.id].every(k => cont.text.toLowerCase().includes(k.toLowerCase())),
+        { want: A_KEEP[c.id], text: cont.text.slice(0, 300) })
+    }
+    {
+      /* 内容约束（no duplicate characters / no repeating pattern）不是跨镜指令 ⇒ 不许删 */
+      const contentOnly = 'A night alley, no duplicate characters, no repeating pattern in the fabric, no duplicate props, cinematic still.'
+      const out = applyContinuitySingleSource(contentOnly, { transitionKind: null })
+      check('⑤ 内容约束（no duplicate characters 等）不得被当成 B 类删掉',
+        out.text.includes('no duplicate characters') && out.text.includes('no repeating pattern')
+        && out.text.includes('no duplicate props'), { text: out.text })
+    }
+    {
+      /* ★ 子句级删除机制（追加项②）不许回退 */
+      const mixed = 'A night alley, maintain the same space, camera height and light direction as the preceding shot, without copying its composition or action. cinematic still.'
+      const cont = applyContinuitySingleSource(mixed, { transitionKind: null })
+      const space = applyContinuitySingleSource(mixed, { transitionKind: 'space' })
+      check('⑤ ★ 子句级删除机制不回退（连续镜删 B 留 A / space 镜删 A 留 B）',
+        cont.text.includes('same space') && !/without copying/.test(cont.text)
+        && space.text.includes('without copying') && !space.text.includes('same space'),
+        { cont: cont.text, space: space.text })
+    }
+    check('⑤ 源码级: 连续镜/独立镜分支真的调用了语义 B 删除',
+      (modSrc.match(/dropSemanticContinuityB\(out, removed\)/g) || []).length >= 2)
+    check('⑤ 源码级: 语义层含强/弱锚点 + 否定线索 + 内容约束保护',
+      CONTINUITY_B_STRONG_ANCHORS.length > 0 && CONTINUITY_B_WEAK_ANCHORS.length > 0
+      && /B_NEGATION_CUE_RE/.test(modSrc) && /B_CONTENT_SCOPE_RE/.test(modSrc))
+    check('⑤ 登记词表仍在（兼容旧口径）',
+      CONTINUITY_CLASS_B_MARKERS.some(m => /without copying/.test(m)), CONTINUITY_CLASS_B_MARKERS)
   }
 
   // ── I 自检 ────────────────────────────────────────────────────────────
