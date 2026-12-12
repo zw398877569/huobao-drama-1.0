@@ -24,6 +24,14 @@ import {
 import { buildSpeakerTracks, resolveStaticAudioAbsPath } from './ref-audio-speaker-tracks.js'
 // ★ msg-20261211-003: 视频 prompt 的【主体声明段】按本镜实际出镜生成 (空镜不注人物 + 补道具定义)
 import { rewriteSubjectDefinitions, type ShotSubjectFacts } from '../utils/video-subject-definitions.js'
+// ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
+import {
+  normalizePlaceTokens,
+  normalizeJadeColorToken,
+  applyContinuitySingleSource,
+  dedupeFramingPhrases,
+  enforcePromptLength,
+} from '../utils/text-token-consistency.js'
 // ★ msg-20261211-003: 出镜/画外音/可见度判定【复用既有事实源】, 不另写一套
 import { resolveShotVisibility, resolveCharacterVisibilityTier } from '../utils/shot-visibility.js'
 // ★ msg-20261204-002: 拼「某角色在本镜的全部台词音频段」复用 TTS 侧同一套 ffmpeg 拼接 + 兜底 (只 import, 不改它)
@@ -597,6 +605,43 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
             })
           }
 
+          // ★ msg-20261211-006: 文本口径钉死 —— ① 地名 token ② 青色译 emerald
+          //   ③ 连续性指令按 transition_kind 二选一 ④ 重复景别只留一处 + 长度上限
+          //   （超限先删【角色全要素复述】, 绝不截断画风/硬约束段）。
+          try {
+            if (finalPrompt) {
+              const place = normalizePlaceTokens(finalPrompt)
+              const jade = normalizeJadeColorToken(place.text, { chineseSource: vRecord.prompt })
+              const continuity = applyContinuitySingleSource(jade.text, {
+                transitionKind: resolveShotTransitionKind(vRecord.storyboardId),
+              })
+              const framing = dedupeFramingPhrases(continuity.text)
+              const capped = enforcePromptLength(framing.text, { limit: 2200 })
+              if (place.applied.length || jade.applied.length || continuity.removed.length
+                || framing.removed.length || capped.removed.length) {
+                finalPrompt = capped.text
+                logTaskWarn('VideoTask', 'text-tokens-normalized', {
+                  id,
+                  storyboardId: vRecord.storyboardId,
+                  transitionKind: resolveShotTransitionKind(vRecord.storyboardId),
+                  place: place.applied,
+                  jade: jade.applied,
+                  continuityRemoved: continuity.removed.length,
+                  framingRemoved: framing.removed.length,
+                  lengthRemoved: capped.removed.length,
+                  stillOverLimit: capped.overLimit,
+                  length: capped.text.length,
+                })
+                // ★ 重建 request —— 让 adapter 把改过的 prompt 放进它该放的字段
+                built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+              }
+            }
+          } catch (err: any) {
+            logTaskWarn('VideoTask', 'text-tokens-normalize-fail', {
+              id, storyboardId: vRecord.storyboardId, error: err?.message || String(err),
+            })
+          }
+
           // ★ msg-20261211-003: 【主体声明段】按本镜实际出镜生成 ——
           //   画面无人（空镜/纯道具镜）⇒ 不声明任何人物, 改声明本镜真实道具; 画外音 ⇒ 标 voice-only。
           //   ★ 放在 inject 之后 ⇒ 连注入补的 <Subject N> 定义行也一起换掉（否则画外音角色会被补上外观）。
@@ -1162,6 +1207,22 @@ async function resolveStoryboardPropReferenceImages(
  *
  * ★ fail-safe: 查表失败 / 角色没图 → 返回空数组, 绝不连带视频生成失败 (与道具参考图同一套行为)。
  */
+
+/**
+ * ★ msg-20261211-006: 本镜的过渡类型（连续性指令的单一事实源）。
+ *   space ⇒ 只写 B 类（不继承背景与光线）; 连续镜(空) ⇒ 只写 A 类; character_entry ⇒ 不写跨镜指令。
+ */
+function resolveShotTransitionKind(storyboardId: number | null | undefined): string {
+  if (!storyboardId) return ''
+  try {
+    const rows = db.select({ transitionKind: schema.storyboards.transitionKind })
+      .from(schema.storyboards)
+      .where(eq(schema.storyboards.id, storyboardId)).all()
+    return String(rows[0]?.transitionKind || '')
+  } catch {
+    return ''
+  }
+}
 
 /**
  * ★ msg-20261211-003: 收集【本镜主体事实】(出镜角色 / 画外音角色 / 本镜道具)。

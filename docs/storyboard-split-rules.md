@@ -914,6 +914,31 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 （两份实现逐字同语义，断言逐条比对防漂移）；消费点：前端 `useImageGeneration.ts` 的角色档案注入。
 断言：`cd backend && npx tsx ../scripts/assert/assert-visibility-tier-20261211-002.ts`
 
+### ★ 文本口径钉死：地名 token / 青色译法 / 连续性单一事实源 / prompt 长度上限（msg-20261211-006）
+
+> 2026-12-11 用户拍板 D6+D7+P2。
+
+**① 地名只有一个 token**：城南巷子 = `Chengnan lane`，旧屋 = `old house`。
+（改前同一地点 5 种写法并存：south city 23 次 / city south 3 / Chengdu south 2 / Chengnan lane 2 / southern town 1。）
+
+**② 青色只译 `emerald`**：中文『青/翠』的语境一律产出 emerald，不产生 cyan
+（改前镜28 同时出现 cyan 与 jade/emerald/teal）。★ 中文源里没有『青/翠』时一个词都不改
+（与青无关的英文语境不受影响）。
+
+**③ 连续性指令按 `transition_kind` 二选一**（单一事实源）：
+| 镜类型 | 写哪类 | 内容 |
+|---|---|---|
+| `space`（跨空间过渡） | **只写 B 类** | 只保留人物位置/视线/运动方向/状态；**不**继承背景与光线 |
+| 连续镜（`transition_kind` 为空） | **只写 A 类** | 承接空间/机位/光线/人物位置；**不**重复上一镜构图与动作 |
+| `character_entry` / 独立镜 | **不写跨镜指令** | — |
+
+**④ 单镜 prompt 不重复 + 有上限**：正文里重复的景别措辞只留一处；
+超过 2200 字符时**优先删『角色全要素复述』**，且**绝不截断画风段与硬约束段**（超出的部分只报不改）。
+
+代码位置：`backend/src/utils/text-token-consistency.ts`（纯函数，零 import，可离线断言）；
+接线：后端 `image-generation.ts`（镜头图最终 prompt）与 `video-generation.ts`（视频 prompt）。
+断言：`cd backend && npx tsx ../scripts/assert/assert-text-tokens-and-continuity-20261211-006.ts`
+
 ### ★ 参考图 canonical 化 + 语义标签（msg-20261211-005）
 
 > 2026-12-11 用户拍板 D5：**每个场景/道具定唯一 canonical 参考图，全片统一引用，禁两版并存；参考图清单补语义标签**。

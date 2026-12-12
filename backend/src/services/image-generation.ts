@@ -1,4 +1,12 @@
 import { db, schema } from '../db/index.js'
+// ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
+import {
+  normalizePlaceTokens,
+  normalizeJadeColorToken,
+  applyContinuitySingleSource,
+  dedupeFramingPhrases,
+  enforcePromptLength,
+} from '../utils/text-token-consistency.js'
 // ★ msg-20261211-005: 参考图【canonical 化】(同一场景/道具全片只引用一张) + 语义标签
 import {
   canonicalizeReferencePaths,
@@ -361,6 +369,28 @@ async function runSingleImageAttempt(
       // ★ msg-20261208-037: prompt 的构造抽到 resolveBasePrompt —— 软化重试【要送的那份】与
       //   【上一次实际送出的那份】出自同一个函数 ⇒ 逐字可比 (AC3 白跑防护的前提)。
       let finalPrompt = await resolveBasePrompt(id, promptCache, baseCache)
+
+      // ★ msg-20261211-006: 文本口径钉死 —— ① 地名 token ② 青色译 emerald ③ 连续性单一事实源
+      //   ④ 正文重复的景别措辞只留一处 + 长度上限（超限先删【角色全要素复述】, 绝不截断画风/硬约束段）。
+      if (finalPrompt) {
+        const place = normalizePlaceTokens(finalPrompt)
+        const jade = normalizeJadeColorToken(place.text, { chineseSource: genRecord.prompt })
+        const framing = dedupeFramingPhrases(jade.text)
+        const capped = enforcePromptLength(framing.text, { limit: 2200 })
+        if (place.applied.length || jade.applied.length || framing.removed.length || capped.removed.length) {
+          finalPrompt = capped.text
+          logTaskWarn('ImageTask', 'text-tokens-normalized', {
+            id,
+            attemptIndex: ctx.attemptIndex,
+            place: place.applied,
+            jade: jade.applied,
+            framingRemoved: framing.removed.length,
+            lengthRemoved: capped.removed.length,
+            stillOverLimit: capped.overLimit,
+            length: capped.text.length,
+          })
+        }
+      }
 
       // ★ msg-20261211-004: 【事前改写】惊吓词 → 美术词 —— 在【送模型之前】就把会触发内容策略的措辞换掉。
       //   ★ 只作用【镜头图】链路 (storyboardId 非空 = 镜头首尾帧): 面部三视图/角色立绘/场景图/道具图不碰

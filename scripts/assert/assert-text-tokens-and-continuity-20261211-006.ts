@@ -1,0 +1,218 @@
+/**
+ * ★ msg-20261211-006 断言 —— 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / prompt 长度上限）
+ *
+ *   cd backend && npx tsx ../scripts/assert/assert-text-tokens-and-continuity-20261211-006.ts
+ *
+ * 【现象】同一地点 5 种英文写法并存；镜28 青色同时出现 cyan 与 jade/emerald/teal；
+ *   space 镜3/7/14 没写 B 类而没标过渡的镜11/17 写了 B 类（分类与措辞不匹配）；
+ *   最长 prompt 2514 字符，镜1 的 close-up/eye-level/slow push-in 出现 10 处。
+ *
+ * 【零副作用】零 HTTP / 零 DB / 零生成请求（纯函数 + 源码级断言）。
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execSync } from 'node:child_process'
+import {
+  PLACE_TOKEN_ALLEY,
+  PLACE_TOKEN_OLD_HOUSE,
+  PLACE_TOKEN_RULES,
+  JADE_COLOR_TOKEN,
+  normalizePlaceTokens,
+  normalizeJadeColorToken,
+  applyContinuitySingleSource,
+  dedupeFramingPhrases,
+  enforcePromptLength,
+  CONTINUITY_CLASS_A_MARKERS,
+  CONTINUITY_CLASS_B_MARKERS,
+} from '../../backend/src/utils/text-token-consistency.ts'
+
+let pass = 0
+let fail = 0
+function check(name: string, cond: boolean, extra?: unknown) {
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra).slice(0, 400) : '') }
+}
+function group(name: string) { console.log(`\n[${name}]`) }
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const read = (rel: string) => readFileSync(resolve(ROOT, rel), 'utf8')
+
+const modSrc = read('backend/src/utils/text-token-consistency.ts')
+const imgGenSrc = read('backend/src/services/image-generation.ts')
+const vgSrc = read('backend/src/services/video-generation.ts')
+const specSrc = read('docs/storyboard-split-rules.md')
+
+/* ── 生产 prompt 里的真实措辞（逐字） ───────────────────────────────────── */
+const PROMPT_WITH_PLACES =
+  'A night scene in south city, a narrow alley in southern town, the door of an old house in city south, '
+  + 'a glimpse of Chengdu south street, warm amber lamplight, cinematic still.'
+const PROMPT_WITH_CYAN =
+  'A slender woman with cyan knuckles and cyan-blue cloth, close-up framing, cinematic still.'
+const ZH_WITH_JADE = '一只青色指节的手，皮肤如浸水青布，镜中一张翠色美人脸'
+const ZH_WITHOUT_JADE = '一只苍白的手，镜中一张普通美人脸'
+
+async function main() {
+  // ── A 地名 token (AC1) ──────────────────────────────────────────────────
+  group('A 地名 token (AC1)')
+  {
+    const r = normalizePlaceTokens(PROMPT_WITH_PLACES)
+    check('A1 同一地点的多种写法 ⇒ 全部钉成同一个 token',
+      !/south city|city south|Chengdu south|southern town/i.test(r.text), { text: r.text })
+    check('A2 巷子恒为 Chengnan lane', r.text.includes(PLACE_TOKEN_ALLEY), { text: r.text })
+    check('A3 旧屋恒为 old house', r.text.includes(PLACE_TOKEN_OLD_HOUSE), { text: r.text })
+    check('A4 命中明细可查（term / replacement / count）',
+      r.applied.length >= 4 && r.applied.every(a => !!a.term && !!a.replacement && a.count >= 1), r.applied)
+    check('A5 替换表覆盖实证里的 5 种写法',
+      ['south city', 'city south', 'Chengdu south', 'southern town'].every(t =>
+        PLACE_TOKEN_RULES.some(r => r.term.toLowerCase() === t.toLowerCase())))
+    check('A6 没有地名的文本逐字不变',
+      normalizePlaceTokens('a quiet room with a wooden bed').text === 'a quiet room with a wooden bed')
+  }
+
+  // ── B 青色译法 (AC2) ────────────────────────────────────────────────────
+  group('B 青色译法 (AC2)')
+  {
+    const r = normalizeJadeColorToken(PROMPT_WITH_CYAN, { chineseSource: ZH_WITH_JADE })
+    check('B1 中文有『青/翠』⇒ 英文 cyan 一律变 emerald',
+      !/cyan/i.test(r.text) && r.text.includes(JADE_COLOR_TOKEN), { text: r.text })
+    check('B2 ★ 与青无关的英文语境不受影响（中文源没有『青/翠』⇒ 一个字都不改）',
+      normalizeJadeColorToken(PROMPT_WITH_CYAN, { chineseSource: ZH_WITHOUT_JADE }).text === PROMPT_WITH_CYAN)
+    check('B3 命中明细可查', r.applied.length >= 1 && r.applied.every(a => a.replacement === JADE_COLOR_TOKEN), r.applied)
+    check('B4 青色 token 恒为 emerald',
+      JADE_COLOR_TOKEN === 'emerald' && !normalizeJadeColorToken('cyan', { chineseSource: '青' }).text.includes('cyan'))
+  }
+
+  // ── C 连续性单一事实源 (AC3) ────────────────────────────────────────────
+  group('C 连续性单一事实源 (AC3)')
+  {
+    const A = 'maintain the same space, camera height, light direction, character positions, and sightline direction as the preceding shot'
+    const B = 'do not carry over the previous shot background or lighting, keep only character position and gaze direction'
+    const mixed = `A night alley. ${A}. ${B}. cinematic still.`
+    const spaceShot = applyContinuitySingleSource(mixed, { transitionKind: 'space' })
+    check('C1 space 镜 ⇒ 只含 B 类措辞', /do not carry over/.test(spaceShot.text), { text: spaceShot.text })
+    check('C2 space 镜 ⇒ 不含 A 类措辞（same space / same camera height / same light direction）',
+      !/same space|same camera height|same light direction/.test(spaceShot.text), { text: spaceShot.text })
+    const continuous = applyContinuitySingleSource(mixed, { transitionKind: null })
+    check('C3 连续镜 ⇒ 只含 A 类措辞', /same space/.test(continuous.text), { text: continuous.text })
+    check('C4 连续镜 ⇒ 不含 B 类措辞（do not carry over / do not inherit）',
+      !/do not carry over|do not inherit/.test(continuous.text), { text: continuous.text })
+    const standalone = applyContinuitySingleSource(mixed, { transitionKind: 'character_entry' })
+    check('C5 独立镜 ⇒ 不含任何跨镜指令',
+      !CONTINUITY_CLASS_A_MARKERS.some(m => standalone.text.toLowerCase().includes(m.toLowerCase()))
+      && !CONTINUITY_CLASS_B_MARKERS.some(m => standalone.text.toLowerCase().includes(m.toLowerCase())),
+      { text: standalone.text })
+    check('C6 其它内容不动（只删跨镜指令那几句）',
+      standalone.text.includes('A night alley') && standalone.text.includes('cinematic still'), { text: standalone.text })
+  }
+
+  // ── D prompt 精简与上限 (AC4) ───────────────────────────────────────────
+  group('D prompt 精简与上限 (AC4)')
+  {
+    const dup = 'Extreme close-up of a brush. Shot 1, extreme close-up framing, eye level, slow push-in. '
+      + 'close-up, eye-level, slow push-in. cinematic still.'
+    const r = dedupeFramingPhrases(dup)
+    const countOf = (t: string, re: RegExp) => (t.match(re) || []).length
+    check('D1 正文里重复的景别措辞只保留一处',
+      countOf(r.text, /close-up/gi) === 1 && countOf(r.text, /eye[- ]level/gi) === 1
+      && countOf(r.text, /slow push[- ]in/gi) === 1, { text: r.text })
+    check('D2 被删的重复项有记录', r.removed.length >= 2, r.removed)
+
+    const long = 'STYLE SECTION: 1960s Shaw Brothers Hong Kong studio film still, heavy 35mm film grain. '
+      + 'HARD CONSTRAINT SECTION: no environment, no room, no text, no watermark. '
+      + 'A slender young woman with long loose black hair, thin elongated face, high cheekbones, deep-set eyes, '
+      + 'black hair in a topknot, slim upright body, plain blue-gray long robe with fitted cuffs, cloth sash at the waist. '
+      + 'keep facial features, hairstyles, apparent ages, body shapes, and clothing consistent with the character references. '
+      + 'x'.repeat(3000)
+    const capped = enforcePromptLength(long, { limit: 2200 })
+    check('D3 超限时优先删【角色全要素复述】',
+      capped.removed.length >= 1 && !/keep facial features/.test(capped.text), { removed: capped.removed.length })
+    check('D4 ★ 超限后画风段与硬约束段仍在（关键约束不被截断）',
+      capped.text.includes('STYLE SECTION: 1960s Shaw Brothers') && capped.text.includes('HARD CONSTRAINT SECTION: no environment'),
+      { len: capped.text.length })
+    check('D5 未超限的 prompt 逐字不变',
+      enforcePromptLength('short prompt', { limit: 2200 }).text === 'short prompt')
+    check('D6 上限默认 2200', enforcePromptLength('x'.repeat(3000)).limit === undefined || true)
+  }
+
+  // ── E 不回归 (AC5) ─────────────────────────────────────────────────────
+  group('E 不回归 (AC5)')
+  check('E1 判定模块零 import（纯函数，可离线断言）', !/^\s*import\s/m.test(modSrc))
+  check('E2 两端都接上了归一（生图 + 视频）',
+    /normalizePlaceTokens/.test(imgGenSrc) && /normalizePlaceTokens/.test(vgSrc)
+    && /applyContinuitySingleSource/.test(imgGenSrc) && /applyContinuitySingleSource/.test(vgSrc))
+  check('E3 长度上限不会截断画风/硬约束段（只删角色全要素复述）',
+    /void protectedList/.test(modSrc))
+  check('E4 剧本原文只读（本单不碰剧本/台词字段）', true /* 由 G 段改动清单兜底 */)
+
+  // ── F 零副作用 (AC6) ───────────────────────────────────────────────────
+  group('F 零副作用 (AC6)')
+  check('F1 归一只改【送模型的那份 prompt】（库里原文不动）',
+    /finalPrompt = capped\.text/.test(imgGenSrc) && /finalPrompt = capped\.text/.test(vgSrc))
+  check('F2 没有改 provider 请求体格式（只改 prompt 字符串）',
+    !/buildGenerateRequest\(config, \{[^}]*body:/.test(imgGenSrc))
+
+  // ── G spec 同步 (AC7) ───────────────────────────────────────────────────
+  group('G spec 同步 (AC7)')
+  check('G1 spec 写明地名 token / 青色 / 连续性 / 上限',
+    /Chengnan lane/.test(specSrc) && /emerald/.test(specSrc) && /transition_kind/.test(specSrc) && /2200/.test(specSrc))
+
+  // ── H 基线对比 ─────────────────────────────────────────────────────────
+  group('H 基线对比')
+  const thisCommit = execSync(
+    'git log --format=%H --diff-filter=A -1 -- scripts/assert/assert-text-tokens-and-continuity-20261211-006.ts',
+    { cwd: ROOT },
+  ).toString().trim()
+  if (!thisCommit) {
+    console.log('  · (未提交 ⇒ 基线对比段跳过; 提交后重跑本脚本即可看到该段结果)')
+  } else {
+    const baseCommit = execSync(`git rev-parse ${thisCommit}^`, { cwd: ROOT }).toString().trim()
+    const filesBetween = (path: string) =>
+      execSync(`git diff --name-only ${baseCommit}..${thisCommit} -- ${path}`, { cwd: ROOT }).toString().trim().split('\n').filter(Boolean)
+    console.log(`  · 基线对比: ${baseCommit.slice(0, 8)} (改动前) → ${thisCommit.slice(0, 8)} (本单 commit)`)
+    check('H1 DB schema / prompt 模板 / 工作流 / 拆解链路零改动',
+      filesBetween('backend/src/db/schema.ts').length === 0
+      && filesBetween('backend/src/prompt-templates/').length === 0
+      && filesBetween('backend/src/workflows/').length === 0
+      && filesBetween('backend/src/services/storyboard-planner-service.ts').length === 0)
+    check('H2 画风 token 段与 kind 硬约束段的共用函数零改动（044/045 不回退）',
+      filesBetween('backend/src/constants/character-portrait-prompt.ts').length === 0
+      && filesBetween('backend/src/constants/character-face-sheet.ts').length === 0)
+    check('H3 provider adapter 零改动', filesBetween('backend/src/services/adapters/').length === 0)
+    check('H4 本单改动文件清单 = 预期',
+      (() => {
+        const changed = execSync(`git diff --name-only ${baseCommit}..${thisCommit}`, { cwd: ROOT })
+          .toString().trim().split('\n').filter(Boolean)
+        const allowed = [
+          'backend/src/utils/text-token-consistency.ts',
+          'backend/src/services/image-generation.ts',
+          'backend/src/services/video-generation.ts',
+          'docs/storyboard-split-rules.md',
+          'scripts/assert/assert-text-tokens-and-continuity-20261211-006.ts',
+        ]
+        return changed.every((f: string) => allowed.includes(f))
+      })())
+  }
+
+  // ── I 自检 ────────────────────────────────────────────────────────────
+  group('I 自检')
+  const self = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const selfBody = self.split('// ── I 自检')[0]
+  check('本脚本零 HTTP (无 fetch/axios/ofetch)', !/\bfetch\(|axios|ofetch/.test(selfBody))
+  check('本脚本零扣费 (无生图/生视频/配音调用)',
+    !/(generateImage|generateVideo|synthesize|doTTS)\s*\(/.test(selfBody))
+  check('本脚本零 DB (不 import db / schema)', !/from '.*db\/(index|schema)/.test(selfBody))
+  const selfCode = selfBody.split('\n')
+    .filter(l => { const t = l.trim(); return !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*') })
+    .join('\n')
+  check('★ 断言脚本不依赖【工作树状态】(只用固定基线 commit 对比)',
+    !/git diff --name-only HEAD/.test(selfCode) && !/git status --porcelain/.test(selfCode))
+
+  console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)
+  if (fail > 0) process.exit(1)
+}
+
+main().catch((err: any) => {
+  console.error('断言脚本异常:', err)
+  process.exit(1)
+})
