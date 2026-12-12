@@ -101,6 +101,23 @@ const ILLUSTRATED_CONFLICT_WORDS = [
 
 export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
+    // ★ msg-20261211-007 (AC1): 聊斋怪谈 / 民俗惊悚 画风 (2026-12-11 用户拍板新建)。
+    //   ★ 只新增 —— 既有剧集不会被自动切到这个 preset（drama.style 不动 ⇒ 用户显式选择才生效）。
+    //   ★ 样例图由用户生成, 本单不负责出图。
+    slug: 'folk-horror',
+    label: '聊斋怪谈',
+    hint: '聊斋 / 民间怪谈 / 民俗惊悚 (冷青环境 + 油灯暖琥珀双光源)',
+    keywords: ['folk-horror', 'folk_horror', '聊斋', '怪谈', '民俗惊悚', '灵异'],
+    shotTokens: 'folk horror period cinematography, cold jade-green environment tones, warm amber oil-lamp key light, '
+      + 'high contrast chiaroscuro, heavy 35mm film grain, aged archival print texture, subtle supernatural haze',
+    characterTokens: 'folk horror character portrait, cold jade-green complexion under warm amber lamplight, '
+      + 'aged archival texture, high contrast chiaroscuro, restrained folkloric styling',
+    // ★ 不加固定尾巴（AC3）
+    suffix: '',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, ...ILLUSTRATED_CONFLICT_WORDS],
+  },
+  {
     slug: 'realistic',
     label: '写实',
     hint: '都市写实 / 职场情感 / 家庭伦理',
@@ -112,7 +129,9 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //   ★ 本预设只管【画风】(shotTokens / characterTokens), 角色美学不在这条线上 —— 别把它绑回来。
     characterTokens: 'photorealistic character portrait, natural skin texture, candid photography, realistic proportions',
     // 写实/电影感 = 保留旧尾巴 (零回归)
-    suffix: LEGACY_CINEMATIC_TAIL,
+    // ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】—— 画风观感由 shotTokens/characterTokens 承载
+    //   (逐字不动 ⇒ 既有 preset 不回退); 内容上确实需要这层语义的镜, 由模型环节按内容显式表达。
+    suffix: '',
     photorealFamily: true,
     conflictWords: ILLUSTRATED_CONFLICT_WORDS,
   },
@@ -123,7 +142,9 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     keywords: ['cinematic', '电影感', 'film', 'cinematography'],
     shotTokens: 'film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade',
     characterTokens: 'film still character portrait, anamorphic look, atmospheric practical lighting, shallow depth of field',
-    suffix: LEGACY_CINEMATIC_TAIL,
+    // ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】—— 画风观感由 shotTokens/characterTokens 承载
+    //   (逐字不动 ⇒ 既有 preset 不回退); 内容上确实需要这层语义的镜, 由模型环节按内容显式表达。
+    suffix: '',
     photorealFamily: true,
     conflictWords: ILLUSTRATED_CONFLICT_WORDS,
   },
@@ -198,7 +219,9 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     shotTokens: '1960s Shaw Brothers Hong Kong studio film still, warm tungsten stage lighting, deep amber and crimson palette, heavy 35mm film grain, faded washed-out color, light leaks and film scratches, strong chiaroscuro shadows, painted studio set depth, aged archival film print texture, melodramatic period costume drama cinematography',
     characterTokens: '1960s Shaw Brothers period costume character portrait, warm tungsten stage lighting, stage makeup, painted studio backdrop, melodramatic period drama still',
     // 写实/电影感家族 ⇒ 尾巴照旧 (PM 2026-12-07 拍板: 邵氏 = 保留旧电影感尾)。
-    suffix: LEGACY_CINEMATIC_TAIL,
+    // ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】—— 画风观感由 shotTokens/characterTokens 承载
+    //   (逐字不动 ⇒ 既有 preset 不回退); 内容上确实需要这层语义的镜, 由模型环节按内容显式表达。
+    suffix: '',
     photorealFamily: true,
     conflictWords: [
       'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',

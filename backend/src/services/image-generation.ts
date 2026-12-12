@@ -1,5 +1,7 @@
 import { db, schema } from '../db/index.js'
 // ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
+// ★ msg-20261211-007 (AC4): provider 没有负词通道时, 把负词显式写进正向排除句（约束不许丢）
+import { injectNegativeAsPositive } from '../utils/negative-as-positive.js'
 import {
   normalizePlaceTokens,
   normalizeJadeColorToken,
@@ -466,10 +468,23 @@ async function runSingleImageAttempt(
       const negativeWithStripped = negativeForProvider
         ? mergeNegativePrompts(negativeForProvider, negativeListStrip?.stripped || [])
         : negativeForProvider
+      // ★ msg-20261211-007 (AC4): provider 没有负词通道（生产用的 grsai 就是）⇒ 负词列写了也没人收
+      //   ⇒ 把负词条目【显式写成正向排除】再送出去（约束不丢, 且不依赖 provider 支不支持负词）。
+      const positiveWithNegative = negativeForProvider
+        ? { prompt: promptForProvider, injected: '' }
+        : injectNegativeAsPositive(promptForProvider, genRecord.negativePrompt)
+      if (positiveWithNegative.injected) {
+        logTaskWarn('ImageTask', 'negative-as-positive', {
+          id,
+          provider: config.provider,
+          injected: positiveWithNegative.injected,
+          hint: 'provider 不支持负词通道 ⇒ 负词已显式写成正向排除句（拆解侧存的 negative_prompt 不再被丢弃）',
+        })
+      }
       const { url, method, headers, body } = adapter.buildGenerateRequest(config, {
         id: genRecord.id,
         model: genRecord.model,
-        prompt: promptForProvider,
+        prompt: positiveWithNegative.prompt,
         negativePrompt: negativeWithStripped,
         size: genRecord.size,
         frameType: genRecord.frameType,

@@ -131,7 +131,7 @@ export const NEGATIVE_PROMPT_PRESETS: NegativePromptPreset[] = [
     label: '通用',
     keywords: [], // 永不主动匹配，只作为 fallback
     prompt:
-      'blurry, watermark, text, low quality, deformed, ugly, extra fingers, disfigured, bad anatomy, jpeg artifacts',
+      'modern face, extra limbs, blurry, watermark, text, low quality, deformed, ugly, extra fingers, disfigured, bad anatomy, jpeg artifacts',
   },
 ]
 

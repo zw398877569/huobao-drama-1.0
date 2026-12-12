@@ -1,0 +1,58 @@
+# 画风库（VISUAL_STYLES）
+
+> ★ 2026-12-11 用户拍板 D9：新建『聊斋怪谈』preset，并治画风管线的 4 条根因。
+> 事实来源：`backend/src/utils/visual-style-prompt.ts`（`VISUAL_STYLES`）。
+> 负词表：`backend/src/services/negative-prompt-presets.ts`（`NEGATIVE_PROMPT_PRESETS`）。
+
+## ① preset 结构（一个条目长什么样）
+
+```ts
+{
+  slug: 'folk-horror',            // 唯一标识
+  label: '聊斋怪谈',              // 界面显示名
+  hint: '聊斋 / 民间怪谈 / 民俗惊悚', // 一句话说明
+  keywords: ['folk-horror', '聊斋', '怪谈'], // drama.style 匹配用
+  shotTokens: '…',                 // 镜头图 / 场景图 / 道具图 的画风 token
+  characterTokens: '…',            // 角色图的画风 token
+  suffix: '',                      // ★ 固定尾巴：默认空（见 §③）
+  photorealFamily: false,          // 是否属于"写实家族"
+  conflictWords: [...],            // 与该风格相冲的画风词（出现在风格位就要剥）
+}
+```
+
+## ② 怎么为一个题材新增 preset（照这几步做，不用改判定代码）
+
+1. 在 `VISUAL_STYLES` 里加一条（照上面的结构写全）。
+2. `keywords` 要覆盖用户可能写的说法（英文 slug + 中文名 + 口语说法）⇒ `drama.style` 才能匹配上。
+3. `shotTokens` / `characterTokens` 写【画面语言】（光线、影调、质感、年代），不要写剧情内容。
+4. `conflictWords` 写【与它相冲的画风词】（写实族 + 插画族按需组合）。
+5. `suffix` 留空（§③）。
+6. 跑断言：`cd backend && npx tsx ../scripts/assert/assert-folk-horror-style-preset-20261211-007.ts`。
+
+★ **新增 preset 不会自动切换任何既有剧集** —— `drama.style` 不动，只有用户在剧集设置里显式选它才生效。
+
+## ③ 固定尾巴不再无条件追加（AC3）
+
+- 旧口径：写实/电影感两个 preset 的 `suffix` 是 `cinematic still, dramatic tension, artistic composition`，
+  **无条件**拼到每个 prompt 尾巴 ⇒ 34/34 行最终 prompt 都带同一句，把画面拽回写实电影感。
+- 现口径：`suffix` 默认空；画风观感由 `shotTokens` / `characterTokens` 承载（逐字不动 ⇒ 既有 preset 不回退）。
+  内容上确实需要这层语义的镜，由**模型环节按内容显式表达**，不由固定尾巴塞。
+- 历史参照常量 `LEGACY_CINEMATIC_TAIL` 保留（用于把存量 prompt 里的旧尾巴剥掉）。
+
+## ④ 负词真正送到模型（AC4）
+
+- 生产用的 `grsai` 走 OpenAI 兼容接口，**请求体里没有 negative 字段** ⇒ 拆解侧存下来的
+  `negative_prompt` 到了 provider 就没了 ⇒ 那批约束等于没送到模型。
+- 现口径：provider **不支持**负词通道时，把负词条目**显式写成正向排除**再送出去
+  （`no modern faces, no cartoon style, no extra limbs, no gore …`）⇒ 约束不丢，且不依赖 provider 支不支持。
+  支持负词通道的 provider 仍走原生 `negative` 字段（逐字不变）。
+- 代码：`backend/src/utils/negative-as-positive.ts`（`buildNegativeAsPositivePhrase` / `injectNegativeAsPositive`）。
+
+## ⑤ 风格 token 的单一来源（AC2）
+
+- 镜头图：画风 token 在**入库前**就随镜头的 image prompt 落库（拆解侧注入），
+  生成期**不重复前置**（`composeFinalImagePrompt({ prependTokens: false })`）⇒ 一镜一份。
+- 场景图 / 道具图：由 `composeFinalImagePrompt` 前置一次（这俩没有"入库前 prompt"）⇒ 也是一份。
+- 两个资产类型各自的 token 都只从 `VISUAL_STYLES` 进管线 ⇒ 画风表改一处，两边同时生效。
+
+断言：`cd backend && npx tsx ../scripts/assert/assert-folk-horror-style-preset-20261211-007.ts`
