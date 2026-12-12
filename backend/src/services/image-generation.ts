@@ -339,6 +339,35 @@ async function resolveBasePrompt(
  * ctx.moderationRetry = true ⇒ 这次是【内容审核软化重试】, 出参提示词走替换表软化 (只改送给模型的这份, 不写回库里的原文)。
  * 返回的 outcome 只描述【这一次的结局】, 要不要再试由外层 runImageGenerationAttempts 决定。
  */
+/**
+ * ★ msg-20261211-006 (QA 追加项 ①/④): 本镜的【文字事实】——
+ *   transitionKind（连续性 A/B 类的唯一依据）+ 原始中文描述/动作（青色判定的依据）。
+ */
+function resolveShotTextFacts(storyboardId: number | null | undefined): {
+  transitionKind: string
+  description: string
+  action: string
+} {
+  const empty = { transitionKind: '', description: '', action: '' }
+  if (!storyboardId) return empty
+  try {
+    const rows = db.select({
+      transitionKind: schema.storyboards.transitionKind,
+      description: schema.storyboards.description,
+      action: schema.storyboards.action,
+    }).from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+    const sb: any = rows[0]
+    if (!sb) return empty
+    return {
+      transitionKind: String(sb.transitionKind || ''),
+      description: String(sb.description || ''),
+      action: String(sb.action || ''),
+    }
+  } catch {
+    return empty
+  }
+}
+
 async function runSingleImageAttempt(
   id: number,
   config: AIConfig,
@@ -376,17 +405,28 @@ async function runSingleImageAttempt(
       // ★ msg-20261211-006: 文本口径钉死 —— ① 地名 token ② 青色译 emerald ③ 连续性单一事实源
       //   ④ 正文重复的景别措辞只留一处 + 长度上限（超限先删【角色全要素复述】, 绝不截断画风/硬约束段）。
       if (finalPrompt) {
+        // ★ msg-20261211-006 (QA 追加项 ①/④): 判定源必须是【该镜的事实】——
+        //   · transition_kind（连续性 A/B 类的唯一依据）
+        //   · 原始中文源（storyboard.description/action + 翻译前的中文 prompt）
+        //     ★ 不能用 genRecord.prompt（那是翻译后的英文, 不含汉字青/翠 ⇒ 青色判定永远不触发）
+        const shotFacts = resolveShotTextFacts(genRecord.storyboardId)
+        const chineseSource = [shotFacts.description, shotFacts.action, baseCache.text].filter(Boolean).join(' ')
         const place = normalizePlaceTokens(finalPrompt)
-        const jade = normalizeJadeColorToken(place.text, { chineseSource: genRecord.prompt })
-        const framing = dedupeFramingPhrases(jade.text)
+        const jade = normalizeJadeColorToken(place.text, { chineseSource })
+        // ★ 连续性单一事实源: 按本镜 transition_kind 二选一（space⇒只留B类 / 连续镜⇒只留A类 / character_entry⇒两类都删）
+        const continuity = applyContinuitySingleSource(jade.text, { transitionKind: shotFacts.transitionKind })
+        const framing = dedupeFramingPhrases(continuity.text)
         const capped = enforcePromptLength(framing.text, { limit: 2200 })
-        if (place.applied.length || jade.applied.length || framing.removed.length || capped.removed.length) {
+        if (place.applied.length || jade.applied.length || continuity.removed.length
+          || framing.removed.length || capped.removed.length) {
           finalPrompt = capped.text
           logTaskWarn('ImageTask', 'text-tokens-normalized', {
             id,
             attemptIndex: ctx.attemptIndex,
+            transitionKind: shotFacts.transitionKind,
             place: place.applied,
             jade: jade.applied,
+            continuityRemoved: continuity.removed.length,
             framingRemoved: framing.removed.length,
             lengthRemoved: capped.removed.length,
             stillOverLimit: capped.overLimit,

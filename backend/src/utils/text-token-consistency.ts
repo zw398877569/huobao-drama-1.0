@@ -112,6 +112,12 @@ export const CONTINUITY_CLASS_B_MARKERS = [
   'do not copy',
   'without carrying over',
   'without inheriting',
+  // ★ msg-20261211-006 (QA 追加项 ②): 生产真实写法（ep40 实测 9 条命中真实措辞, 但只有 1 条命中旧标记）
+  'without copying',
+  'without repeating',
+  'without duplicating',
+  'do not repeat',
+  'do not duplicate',
 ]
 
 export type ContinuityKind = 'space' | 'character_entry' | 'continuous' | 'standalone'
@@ -131,7 +137,9 @@ export function applyContinuitySingleSource(
   const kind = String(opts?.transitionKind || '').trim()
   const drop = (markers: string[]) => {
     for (const marker of markers) {
-      const re = new RegExp(`[^.;]*\\b${escapeRe(marker)}\\b[^.;]*`, 'gi')
+      // ★ msg-20261211-006 (QA 追加项 ③): 【只删含该标记的子句】, 不删整句 ——
+      //   同一句里 A/B 两类措辞并存时, 删一类不许连带删另一类。
+      const re = new RegExp(`[^,.;]*\\b${escapeRe(marker)}\\b[^,.;]*`, 'gi')
       out = out.replace(re, (m) => {
         removed.push(m.trim())
         return ''

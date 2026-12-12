@@ -194,6 +194,64 @@ async function main() {
       })())
   }
 
+
+  // ── ★ QA 追加验收项（msg-20261211-006）─────────────────────────────────
+  group('★ QA 追加项: 连续性接线 / B类生产措辞 / 删一类不连带 / 青色判定源')
+
+  /* ★ 生产真实措辞（ep40 实测: 20 条 prompt 里 10 条带 A 类, 9 条命中 B 类真实写法） */
+  const A_REAL = 'maintain the same space, camera height, light direction, character positions, and sightline direction as the preceding shot'
+  const B_REAL = 'without copying its composition or action'
+
+  check('① 连续性判定在【镜头图链路】里真的被调用（不是只 import）',
+    /applyContinuitySingleSource\(jade\.text/.test(imgGenSrc)
+    && /resolveShotTextFacts\(genRecord\.storyboardId\)/.test(imgGenSrc))
+  check('① 连续性判定源 = 该镜的 transition_kind（不是猜的）',
+    /transitionKind: shotFacts\.transitionKind/.test(imgGenSrc)
+    && /transitionKind: schema\.storyboards\.transitionKind/.test(imgGenSrc))
+  check('① 视频链路的判定源同样是该镜 transition_kind',
+    /transitionKind: shotFacts\.transitionKind/.test(vgSrc))
+
+  check('② B 类词表覆盖生产真实措辞（without copying…）',
+    CONTINUITY_CLASS_B_MARKERS.some(m => /without copying/.test(m)), CONTINUITY_CLASS_B_MARKERS)
+
+  {
+    const both = `A night alley. ${A_REAL}, and ${B_REAL}. cinematic still.`
+    const space = applyContinuitySingleSource(both, { transitionKind: 'space' })
+    check('③ ★ space 镜删 A 类【不连带删 B 类】',
+      !space.text.includes('same space') && space.text.includes('without copying'), { text: space.text })
+    const cont = applyContinuitySingleSource(both, { transitionKind: null })
+    check('③ ★ 连续镜删 B 类【不连带删 A 类】',
+      !cont.text.includes('without copying') && cont.text.includes('same space'), { text: cont.text })
+  }
+
+  {
+    const both = `A night alley. ${A_REAL}. ${B_REAL}. cinematic still.`
+    const space = applyContinuitySingleSource(both, { transitionKind: 'space' })
+    check('① space 镜 ⇒ 只剩 B 类措辞', !space.text.includes('same space') && space.text.includes('without copying'))
+    const cont = applyContinuitySingleSource(both, { transitionKind: null })
+    check('① 连续镜（transition_kind 为空）⇒ 只剩 A 类措辞',
+      cont.text.includes('same space') && !cont.text.includes('without copying'))
+    const entry = applyContinuitySingleSource(both, { transitionKind: 'character_entry' })
+    check('① character_entry ⇒ 两类都不留',
+      !entry.text.includes('same space') && !entry.text.includes('without copying'))
+  }
+
+  {
+    /* ★ 生产 image_generations 940/942（ep40 镜28）的 prompt 片段 —— 含 pale cyan / cyan knuckles */
+    const P940 = 'Shot #28, slender female figure moving lightly and silently, translucent skin-like outer covering with faint emerald tones, '
+      + 'dim yellow side light blended with pale cyan, close-up, side view, fixed camera, one hand extending from beneath the outer covering, '
+      + 'cyan knuckles gradually fading to white, nails shortening and becoming clean, sleeve slipping down, wrist returning to a natural flesh tone'
+    /* ★ 镜28 的原始中文描述（生产 storyboards.description 逐字） */
+    const ZH28 = '一只手从人皮下伸出，青色指节逐节褪成白色，指甲同时变短、变干净。袖口滑落，露出恢复常色的手腕。'
+    const r = normalizeJadeColorToken(P940, { chineseSource: ZH28 })
+    check('④ ★ 青色按【原始中文源】判定 ⇒ cyan 全部变 emerald（生产 id=940/942 用例）',
+      !/cyan/i.test(r.text) && /emerald/i.test(r.text), { text: r.text })
+    check('④ 中文源没有『青/翠』⇒ 一个字都不动（与青无关的英文语境不受影响）',
+      normalizeJadeColorToken(P940, { chineseSource: 'a hand under the covering' }).text === P940)
+    check('④ ★ 青色判定源不再用【翻译后的英文 prompt】（image-generation / video-generation 都不用 genRecord.prompt / vRecord.prompt 当源）',
+      !/chineseSource: genRecord\.prompt/.test(imgGenSrc) && !/chineseSource: vRecord\.prompt/.test(vgSrc))
+  }
+
   // ── I 自检 ────────────────────────────────────────────────────────────
   group('I 自检')
   const self = readFileSync(fileURLToPath(import.meta.url), 'utf8')

@@ -610,10 +610,12 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
           //   （超限先删【角色全要素复述】, 绝不截断画风/硬约束段）。
           try {
             if (finalPrompt) {
+              const shotFacts = resolveShotTextFacts(vRecord.storyboardId)
+              const chineseSource = [shotFacts.description, shotFacts.action].filter(Boolean).join(' ')
               const place = normalizePlaceTokens(finalPrompt)
-              const jade = normalizeJadeColorToken(place.text, { chineseSource: vRecord.prompt })
+              const jade = normalizeJadeColorToken(place.text, { chineseSource })
               const continuity = applyContinuitySingleSource(jade.text, {
-                transitionKind: resolveShotTransitionKind(vRecord.storyboardId),
+                transitionKind: shotFacts.transitionKind,
               })
               const framing = dedupeFramingPhrases(continuity.text)
               const capped = enforcePromptLength(framing.text, { limit: 2200 })
@@ -1213,14 +1215,36 @@ async function resolveStoryboardPropReferenceImages(
  *   space ⇒ 只写 B 类（不继承背景与光线）; 连续镜(空) ⇒ 只写 A 类; character_entry ⇒ 不写跨镜指令。
  */
 function resolveShotTransitionKind(storyboardId: number | null | undefined): string {
-  if (!storyboardId) return ''
+  return resolveShotTextFacts(storyboardId).transitionKind
+}
+
+/**
+ * ★ msg-20261211-006 (QA 追加项 ①/④): 本镜的【文字事实】——
+ *   transitionKind（连续性 A/B 类的唯一依据）+ 原始中文描述/动作（青色判定的依据）。
+ *   ★ 青色判定不能用 vRecord.prompt（那是翻译/改写后的英文, 不含汉字青/翠 ⇒ 永远不触发）。
+ */
+function resolveShotTextFacts(storyboardId: number | null | undefined): {
+  transitionKind: string
+  description: string
+  action: string
+} {
+  const empty = { transitionKind: '', description: '', action: '' }
+  if (!storyboardId) return empty
   try {
-    const rows = db.select({ transitionKind: schema.storyboards.transitionKind })
-      .from(schema.storyboards)
-      .where(eq(schema.storyboards.id, storyboardId)).all()
-    return String(rows[0]?.transitionKind || '')
+    const rows = db.select({
+      transitionKind: schema.storyboards.transitionKind,
+      description: schema.storyboards.description,
+      action: schema.storyboards.action,
+    }).from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+    const sb: any = rows[0]
+    if (!sb) return empty
+    return {
+      transitionKind: String(sb.transitionKind || ''),
+      description: String(sb.description || ''),
+      action: String(sb.action || ''),
+    }
   } catch {
-    return ''
+    return empty
   }
 }
 
