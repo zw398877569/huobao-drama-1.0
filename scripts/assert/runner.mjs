@@ -53,7 +53,7 @@ function parseArgs(argv) {
   return out
 }
 
-/** CI 环境豁免清单：依赖【CI 里不存在的本机资源】的断言用例（详见 ci-env-exemptions.json） */
+/** CI 环境豁免清单（编排层）：提供原因与兜底；★ 真正的『本机专用』事实以脚本自身标记为准 */
 function loadExemptions() {
   if (!existsSync(EXEMPT_FILE)) return []
   try {
@@ -62,6 +62,17 @@ function loadExemptions() {
   } catch {
     return []
   }
+}
+
+/** ★ 读脚本自身的『本机专用断言』标记（源）—— 判定逻辑不变，只是把这条用例的本机依赖写在脚本里 */
+function readLocalOnlyMarkers(scriptPath) {
+  if (!existsSync(scriptPath)) return []
+  const out = []
+  for (const line of readFileSync(scriptPath, 'utf-8').split('\n')) {
+    const m = line.match(/^\s*\/\/\s*★\s*本机专用断言[:：]\s*(.+?)\s*\|\s*(.+?)\s*$/)
+    if (m) out.push({ case: m[1], reason: m[2] })
+  }
+  return out
 }
 
 /** 名字 → 脚本绝对路径（可带/不带 .ts，可给相对仓库根的路径）；找不到返回 null */
@@ -152,7 +163,7 @@ function foldFailures(stdout, stderr, exempt = new Set()) {
   const caseLines = stdout.split('\n').filter((l) => /^\s*✗/.test(l))
   for (const l of caseLines.slice(0, MAX_CASES)) {
     const { name, detail } = splitCase(l.replace(/^\s*✗\s*/, ''))
-    const tag = exempt.has(name) ? '  [CI 环境豁免]' : ''
+    const tag = exempt.has(name) ? '  [本机专用断言·CI 豁免]' : ''
     out.push(`   ✗ ${name}${detail ? `  — ${detail}` : ''}${tag}`)
   }
   if (caseLines.length > MAX_CASES) {
@@ -210,11 +221,21 @@ async function main() {
       .split('\n')
       .filter((l) => /^\s*✗/.test(l))
       .map((l) => splitCase(l.replace(/^\s*✗\s*/, '')).name)
+    // 本机专用断言：脚本自身标记（源）+ 编排层清单（原因/兜底）⇒ 取并集，脚本标记优先
+    const localOnly = readLocalOnlyMarkers(t.path)
+    const localOnlyMap = new Map(localOnly.map((m) => [m.case, m.reason]))
+    const registryCases = exemptions.filter((e) => e.script === t.name)
+    const registryHit = (cn) => registryCases.find((e) => cn === e.case || cn.startsWith(e.case))
     const exemptNames = new Set(
-      caseNames.filter((cn) =>
-        exemptions.some((e) => e.script === t.name && (cn === e.case || cn.startsWith(e.case))),
-      ),
+      caseNames.filter((cn) => localOnlyMap.has(cn) || !!registryHit(cn)),
     )
+    const exemptReasons = new Map(
+      [...exemptNames].map((cn) => [cn, localOnlyMap.get(cn) || registryHit(cn)?.reason || '']),
+    )
+    const drift = [
+      ...localOnly.filter((m) => !registryCases.some((e) => e.case === m.case)).map((m) => `脚本标记但编排层清单没登记: ${m.case}`),
+      ...registryCases.filter((e) => !localOnlyMap.has(e.case)).map((e) => `编排层清单登记但脚本没标记(以脚本为准): ${e.case}`),
+    ]
     const realFailures = Math.max(0, failedCases - exemptNames.size)
     const status = !failed ? 'passed' : realFailures > 0 ? 'failed' : 'env_skipped'
     casePassed += passed
@@ -225,7 +246,8 @@ async function main() {
       passed,
       failed: realFailures,
       env_skipped: exemptNames.size,
-      env_skipped_cases: [...exemptNames],
+      env_skipped_cases: [...exemptNames].map((c) => ({ case: c, reason: exemptReasons.get(c) || '' })),
+      env_exemption_drift: drift,
       total: passed + failedCases,
       exit_code: r.code,
       duration_ms: r.ms,
@@ -258,8 +280,9 @@ async function main() {
     env_skipped: envSkippedScripts.length,
     cases: { passed: casePassed, failed: caseFailed, total: casePassed + caseFailed },
     env_skipped_cases: envSkippedScripts.flatMap((r) =>
-      r.env_skipped_cases.map((c) => ({ script: r.name, case: c })),
+      r.env_skipped_cases.map((c) => ({ script: r.name, case: c.case, reason: c.reason })),
     ),
+    env_exemption_drift: results.flatMap((r) => (r.env_exemption_drift || []).map((d) => `${r.name}: ${d}`)),
     scripts: results.map((r) => ({
       name: r.name,
       status: r.status,
@@ -276,7 +299,11 @@ async function main() {
     writeFileSync(outPath, `${line}\n`)
   }
   if (summary.env_skipped) {
-    console.log(`⚠️ ${summary.env_skipped} 个脚本的失败用例属【CI 环境豁免】（依赖本机资源，见 ci-env-exemptions.json）`)
+    console.log(`⚠️ ${summary.env_skipped} 个脚本的失败用例属【本机专用断言】（CI 豁免，见脚本头部标记 + ci-env-exemptions.json）`)
+  }
+  if (summary.env_exemption_drift.length) {
+    console.log(`⚠️ 豁免清单与脚本标记不一致 ${summary.env_exemption_drift.length} 处：`)
+    for (const d of summary.env_exemption_drift) console.log(`   · ${d}`)
   }
   console.log(line)
   return failedScripts > 0 || missing.length > 0 ? 1 : 0

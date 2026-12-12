@@ -58,6 +58,19 @@ scripts/assert/run-selected.sh --all --out /tmp/assert-summary.json
 CI 判红的条件只有两个：**出现基线里没有的新文件**，或**某文件错误数超过基线**。
 ★ 错误清零后删掉 `tsc-baseline.json` ⇒ 自动变严格闸门（任何错误都判红）。
 
+## 『本机专用断言』：标记写在脚本自己身上
+
+有的断言依赖**本机资源**（个人 Obsidian 知识库 `$HOME/Obsidian/claude-memory/**`）⇒ 本地过、CI 上必然失败。
+这类用例在**脚本头部**自带一行标记（源）：
+
+```
+// ★ 本机专用断言: AC7 口径写进知识库 | 依赖 $HOME/Obsidian/claude-memory/**（…）⇒ CI runner 上不存在 …
+```
+
+CI 编排层（`runner.mjs`）按这个标记豁免（记 `env_skipped`，**不判红但逐条可见 + 带原因**），
+`ci-env-exemptions.json` 只作原因登记与兜底；两边不一致时 runner 会打「豁免清单与脚本标记不一致」告警。
+★ 判定逻辑一字未改 —— 只在脚本里多了这行元信息。
+
 ## 两套「基线」机制（都是为了让 CI 判红＝真回归）
 
 | 机制 | 文件 | 管什么 | 判红条件 |

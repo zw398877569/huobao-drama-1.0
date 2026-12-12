@@ -37,7 +37,10 @@ if (!a) {
   }
   if ((a.env_skipped_cases || []).length) {
     console.log('\n**CI 环境豁免用例**（依赖本机资源、CI 上必失败 ⇒ 不判红，但逐条列出）：')
-    for (const c of a.env_skipped_cases) console.log(`- \`${c.script}\` → ${c.case}`)
+    for (const c of a.env_skipped_cases) {
+      console.log(`- \`${c.script}\` → ${c.case}`)
+      if (c.reason) console.log(`  - 原因: ${c.reason}`)
+    }
   }
 }
 

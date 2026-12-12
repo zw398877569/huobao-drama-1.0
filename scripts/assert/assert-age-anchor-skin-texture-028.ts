@@ -1,6 +1,10 @@
 // ★ msg-20261207-028 离线断言脚本 (可复跑):
 //   cd backend && npx tsx ../scripts/assert/assert-age-anchor-skin-texture-028.ts
 //   ★ 全部是纯函数断言 + 源码静态核对: 不连数据库 / 不发任何 HTTP / 不生图·生视频·配音。零扣费。
+// ★ ★ 本机专用断言（CI 豁免）—— 下面这条用例依赖本机资源，CI runner 上必然失败：
+//   ★ 判定逻辑一字未改；CI 编排层按本标记豁免（scripts/assert/runner.mjs），见 scripts/assert/ci-env-exemptions.json
+// ★ 本机专用断言: AC11 知识库已同步 (image-prompt-elements.md / huobao-drama-prompt-pipeline.md) | 依赖 $HOME/Obsidian/claude-memory/**（个人知识库）⇒ CI runner 上不存在 ⇒ 本用例在 CI 上必然失败；按 PM 2026-12-13 04:20 拍板判为【本机专用断言】（治本＝标记留在脚本自身，不把知识库拷进仓库）
+//
 /**
  * 【覆盖】
  *   AC1  皮肤质感 6 个词全局不再注入 (断言跑全量 age range)
