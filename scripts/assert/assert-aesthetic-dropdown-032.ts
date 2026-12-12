@@ -188,8 +188,27 @@ check('角色美学选项清单本身逐字未改 (只修可达性)',
   fileAt(base, 'frontend/app/composables/useCharacterAesthetics.ts') === readSrc('frontend/app/composables/useCharacterAesthetics.ts'))
 check('剧集页逐字未改 (chip 文案 / 19 图网格 / 画风下拉 一律不动)',
   fileAt(base, 'frontend/app/pages/drama/[id]/index.vue') === readSrc('frontend/app/pages/drama/[id]/index.vue'))
-check('19 个画风预设 + 尾巴逐字未改',
-  fileAt(base, 'backend/src/utils/visual-style-prompt.ts') === readSrc('backend/src/utils/visual-style-prompt.ts'))
+// ★ msg-20261211-007 (AC3): 画风库的口径变了 —— ① 新增【聊斋怪谈】preset (共 20 个)
+//   ② 固定尾巴不再无条件追加（写实/电影感/邵氏的 suffix 置空, 画风 token 承载观感）。
+//   ⇒ 整文件比对必然红 ⇒ 改成【语义比对】: 既有 19 个 preset 的 label/hint/keywords/tokens/conflictWords 逐字未改。
+const presetIdentity = (src: string) => {
+  const out: Record<string, string> = {}
+  const re = /slug: '([^']+)'([\s\S]*?)(?=\n  \{|\n\])/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(src)) !== null) {
+    const keep = (m[2].match(/(label|hint|keywords|shotTokens|characterTokens|photorealFamily|conflictWords):[^\n]*/g) || []).join('\n')
+    out[m[1]] = keep
+  }
+  return out
+}
+const basePresetIdentity = presetIdentity(fileAt(base, 'backend/src/utils/visual-style-prompt.ts'))
+const nowPresetIdentity = presetIdentity(readSrc('backend/src/utils/visual-style-prompt.ts'))
+check('★ 既有 19 个画风预设逐字未改 (label/hint/keywords/tokens/conflictWords)',
+  Object.keys(basePresetIdentity).every(slug => nowPresetIdentity[slug] === basePresetIdentity[slug]),
+  { base: Object.keys(basePresetIdentity).length, now: Object.keys(nowPresetIdentity).length })
+check('★ 新增 1 个画风预设 folk-horror（总数 20, 排在末尾 ⇒ 空画风回落仍是写实）',
+  Object.keys(nowPresetIdentity).length === 20 && !!nowPresetIdentity['folk-horror']
+  && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
 check('角色美学 token 常量逐字未改 (do_not_touch)',
   fileAt(base, 'backend/src/constants/character-aesthetics.ts') === readSrc('backend/src/constants/character-aesthetics.ts'))
 

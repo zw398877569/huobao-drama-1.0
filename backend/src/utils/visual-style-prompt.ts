@@ -101,23 +101,6 @@ const ILLUSTRATED_CONFLICT_WORDS = [
 
 export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
-    // ★ msg-20261211-007 (AC1): 聊斋怪谈 / 民俗惊悚 画风 (2026-12-11 用户拍板新建)。
-    //   ★ 只新增 —— 既有剧集不会被自动切到这个 preset（drama.style 不动 ⇒ 用户显式选择才生效）。
-    //   ★ 样例图由用户生成, 本单不负责出图。
-    slug: 'folk-horror',
-    label: '聊斋怪谈',
-    hint: '聊斋 / 民间怪谈 / 民俗惊悚 (冷青环境 + 油灯暖琥珀双光源)',
-    keywords: ['folk-horror', 'folk_horror', '聊斋', '怪谈', '民俗惊悚', '灵异'],
-    shotTokens: 'folk horror period cinematography, cold jade-green environment tones, warm amber oil-lamp key light, '
-      + 'high contrast chiaroscuro, heavy 35mm film grain, aged archival print texture, subtle supernatural haze',
-    characterTokens: 'folk horror character portrait, cold jade-green complexion under warm amber lamplight, '
-      + 'aged archival texture, high contrast chiaroscuro, restrained folkloric styling',
-    // ★ 不加固定尾巴（AC3）
-    suffix: '',
-    photorealFamily: false,
-    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, ...ILLUSTRATED_CONFLICT_WORDS],
-  },
-  {
     slug: 'realistic',
     label: '写实',
     hint: '都市写实 / 职场情感 / 家庭伦理',
@@ -450,6 +433,23 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
       '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意', '手绘', '插画风', '绘本', '工笔画', '油画',
       '版画', '木刻', '刀刻线条',
     ],
+  },
+  {
+    // ★ msg-20261211-007 (AC1): 聊斋怪谈 / 民俗惊悚 画风 (2026-12-11 用户拍板新建)。
+    //   ★ 只新增 —— 既有剧集不会被自动切到这个 preset（drama.style 不动 ⇒ 用户显式选择才生效）。
+    //   ★ 样例图由用户生成, 本单不负责出图。
+    slug: 'folk-horror',
+    label: '聊斋怪谈',
+    hint: '聊斋 / 民间怪谈 / 民俗惊悚 (冷青环境 + 油灯暖琥珀双光源)',
+    keywords: ['folk-horror', 'folk_horror', '聊斋', '怪谈', '民俗惊悚', '灵异'],
+    shotTokens: 'folk horror period cinematography, cold jade-green environment tones, warm amber oil-lamp key light, '
+      + 'high contrast chiaroscuro, heavy 35mm film grain, aged archival print texture, subtle supernatural haze',
+    characterTokens: 'folk horror character portrait, cold jade-green complexion under warm amber lamplight, '
+      + 'aged archival texture, high contrast chiaroscuro, restrained folkloric styling',
+    // ★ 同风格安全尾（各画风自带, 不是那句旧电影感尾 —— 024/2.0 单的口径）
+    suffix: 'cold jade-green shadow, faint oil-lamp glow, restrained folk-horror grain',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, ...ILLUSTRATED_CONFLICT_WORDS],
   },
 ]
 

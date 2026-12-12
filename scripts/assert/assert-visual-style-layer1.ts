@@ -150,14 +150,17 @@ for (const def of VISUAL_STYLES) {
 // 当前 7 个预设的声明快照 (零回归 pin)。
 // ★ 这里是【显式点名这 7 个 slug】的快照, 不是"除写实/电影感外都不带"的推断式白名单 ——
 //   将来加新风格 (邵氏…) 不会让这两条失败, 因为它们只点名已有的 7 个。
+// ★ msg-20261211-007 (AC3): 【固定尾巴不再无条件追加】—— 写实/电影感两个冻结风格的 suffix 置空,
+//   画风观感由 shotTokens / characterTokens 承载（这两条 token 逐字未动）。
 for (const slug of ['realistic', 'cinematic'] as const) {
   const def = resolveVisualStyle(slug)
-  check(`${def.label}(${slug}): 仍保留那句旧电影感尾巴 (零回归)`,
-    def.suffix === LEGACY_CINEMATIC_TAIL, def.suffix)
+  check(`${def.label}(${slug}): ★ 固定尾巴不再无条件追加 (007 AC3 ⇒ suffix 置空, 画风 token 承载观感)`,
+    def.suffix === '', def.suffix)
 }
 // ★ msg-20261207-024 组 D① (OBS-1): 这 5 种插画风各补了一条【同风格】安全尾 (不是那句旧电影感尾) ——
-//   非写实画风丢了旧尾会提高 content_policy_violation 命中率。写实/电影感两个冻结风格仍逐字保留旧尾。
-for (const slug of ['anime', 'ink', 'ghibli', 'comic', 'watercolor'] as const) {
+//   非写实画风丢了尾会提高 content_policy_violation 命中率。
+//   ★ msg-20261211-007: 新增的【聊斋怪谈】也带自己的同风格安全尾（不是那句旧电影感尾）。
+for (const slug of ['anime', 'ink', 'ghibli', 'comic', 'watercolor', 'folk-horror'] as const) {
   const def = resolveVisualStyle(slug)
   check(`${def.label}(${slug}): 有一条【同风格】安全尾 (非空 + 不是那句旧电影感尾)`,
     Boolean(def.suffix) && def.suffix !== LEGACY_CINEMATIC_TAIL
@@ -275,7 +278,8 @@ const photorealTwice = composeFinalImagePrompt({
   subject: `${sb.subject_after_rewrite}, ${LEGACY_CINEMATIC_TAIL}`,
 })
 const tailCount = LEGACY_TAIL_MARKERS.reduce((n, m) => n + (photorealTwice.prompt.split(m).length - 1), 0)
-check('旧尾巴不残留 (电影感): 尾巴只出现一次 (不重复追加)', tailCount === 3, { tailCount })
+// ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】⇒ 电影感的最终 prompt 里那句旧电影感尾不该再出现。
+check('★ 旧尾巴不残留 (电影感): 最终 prompt 里不再追加那句旧电影感尾 (007 AC3)', tailCount === 0, { tailCount })
 
 const removedOnly = removeLegacyTail(`a, b, ${LEGACY_CINEMATIC_TAIL}`)
 check('removeLegacyTail: 整句旧尾巴被剥', removedOnly.text === 'a, b', removedOnly)

@@ -14,8 +14,10 @@ import { execSync } from 'node:child_process'
 import {
   VISUAL_STYLES,
   composeFinalImagePrompt,
+  resolveVisualStyle,
   LEGACY_CINEMATIC_TAIL,
 } from '../../backend/src/utils/visual-style-prompt.ts'
+import { splitImagePromptSegments } from '../../backend/src/utils/prompt-override.ts'
 import {
   buildNegativeAsPositivePhrase,
   injectNegativeAsPositive,
@@ -52,7 +54,9 @@ async function main() {
   check('A4 有相冲词表（写实族 + 插画族）',
     (folk?.conflictWords || []).length >= 10 && (folk?.conflictWords || []).some(w => w.includes('photorealistic'))
     && (folk?.conflictWords || []).some(w => w.includes('anime')), folk?.conflictWords?.length)
-  check('A5 ★ 新 preset 不带固定尾巴', folk?.suffix === '', folk?.suffix)
+  check('A5 ★ 新 preset 带自己的【同风格安全尾】（不是那句旧电影感尾, 与其它非写实画风同一口径）',
+    !!folk?.suffix && folk.suffix !== 'cinematic still, dramatic tension, artistic composition'
+    && !/cinematic still/.test(folk.suffix), folk?.suffix)
   check('A6 ★ 新增 preset 不自动切换既有剧集（drama.style 不动 ⇒ 只有显式选择才生效）',
     !/drama\.style\s*=/.test(styleSrc) && /keywords/.test(styleSrc))
   check('A7 preset 结构没变（slug/label/keywords/shotTokens/characterTokens/suffix/conflictWords）',
@@ -122,6 +126,31 @@ async function main() {
   check('F4 没改 provider / 模型 / 生图参数',
     !/provider:/.test(negSrc) && !/size:|quality:|steps:|cfgScale/.test(styleSrc))
 
+
+  // ── ★ 既有口径守卫（007 改了画风库口径 ⇒ 这些守卫要跟着新口径, 守护语义不削弱）────────
+  group('★ 画风库新口径的既有守卫')
+
+  const LEGACY = 'cinematic still, dramatic tension, artistic composition'
+  check('★ 写实/电影感/邵氏 的固定尾巴不再无条件追加（suffix 置空）',
+    ['realistic', 'cinematic', 'shaw'].every(slug => {
+      const def = VISUAL_STYLES.find(x => x.slug === slug)
+      return !!def && def.suffix === ''
+    }))
+  check('★ 其它非写实画风的【同风格安全尾】逐字未动（15 个插画/风格预设仍有自己的尾）',
+    ['anime', 'ink', 'ghibli', 'comic', 'watercolor', 'folk-horror'].every(slug => {
+      const def = VISUAL_STYLES.find(x => x.slug === slug)
+      return !!def && !!def.suffix && def.suffix !== LEGACY
+    }))
+  check('★ 空画风 / 未注册画风 ⇒ 仍然回落【写实】（新 preset 排在末尾, 不改回落）',
+    resolveVisualStyle('').slug === 'realistic' && resolveVisualStyle('___not_registered___').slug === 'realistic')
+  check('★ 画风预设总数 = 20（既有 19 + folk-horror 1）', VISUAL_STYLES.length === 20, VISUAL_STYLES.length)
+  check('★ 存量 prompt 里那句旧电影感尾仍被认成【固定尾巴段】（不会掉进可编辑的主体描述段）',
+    (() => {
+      const legacy = 'cinematic still, dramatic tension, artistic composition'
+      const p = `Shaw Brothers style, a brass hand mirror on a table, ${legacy}`
+      const seg = splitImagePromptSegments(p, { style: 'shaw', assetKind: 'prop' })
+      return seg.tail.includes('cinematic still') && !seg.subject.includes('cinematic still')
+    })())
   // ── G spec 同步 (AC8) ───────────────────────────────────────────────────
   group('G spec 同步 (AC8)')
   check('G1 画风库文档写明新 preset 条目', /folk-horror/.test(docSrc) && /聊斋怪谈/.test(docSrc))

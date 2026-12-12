@@ -160,8 +160,8 @@ if (fixCommit) {
 } else {
   console.log('  · (未找到本单 commit —— 「零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
 }
-check('do_not_touch: 024 的 19 个画风预设未动',
-  VISUAL_STYLES.length === 19 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
+check('do_not_touch: 024 的 20 个画风预设（既有 19 个 + 新增 folk-horror 1 个）',
+  VISUAL_STYLES.length === 20 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
 check('do_not_touch: 后端 success() 统一响应形状没改',
   read('backend/src/utils/response.ts').includes("c.json({ code: 200, data, message: 'success' })"))
 

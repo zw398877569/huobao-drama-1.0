@@ -123,7 +123,7 @@ if (fixCommit) {
 } else {
   console.log('  · (未找到本单 commit —— E 组 commit 对比断言待 commit 后复跑才判定)')
 }
-check('do_not_touch: 19 个画风预设未动', VISUAL_STYLES.length === 19 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
+check('do_not_touch: 20 个画风预设（既有 19 个 + 新增 folk-horror 1 个）', VISUAL_STYLES.length === 20 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
 check('do_not_touch: 推荐提示词仍要求只输出 JSON (buildRecommendPrompt 未变)',
   buildRecommendPrompt('第1集\n客服：您好').includes('【输出要求】只输出一个 JSON 对象')
   && buildRecommendPrompt('x').includes('· candidates 数量 3~5 个'))

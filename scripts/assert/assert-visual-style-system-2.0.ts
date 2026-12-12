@@ -82,7 +82,7 @@ const ownTokens = (slug: string): string[] => {
 // ══════════════════════════════════════════════════════════════════════
 group('AC1 组 A: 19 种画风 + 每种自带完整一套')
 
-check('风格预设共 19 种 (现有 7 + 新增 12)', VISUAL_STYLES.length === 19, { count: VISUAL_STYLES.length })
+  check('风格预设共 20 种 (现有 7 + 新增 12 + 聊斋怪谈 1) ★ msg-20261211-007', VISUAL_STYLES.length === 20, { count: VISUAL_STYLES.length })
 check('现有 7 种的 slug 一个不少', OLD7.every((s) => VISUAL_STYLES.some((x) => x.slug === s)))
 check('新增 12 种的 slug 一个不少', NEW12.every((s) => VISUAL_STYLES.some((x) => x.slug === s)), {
   missing: NEW12.filter((s) => !VISUAL_STYLES.some((x) => x.slug === s)),
@@ -157,7 +157,7 @@ check("水彩自己的 token 'hand-painted illustration' 不再出现在 anime/c
 // ══════════════════════════════════════════════════════════════════════
 // [AC3] 组 A · 安全尾 (OBS-1) + 写实/电影感字节级零回归
 // ══════════════════════════════════════════════════════════════════════
-group('AC3 组 A: 每种非写实画风有同风格安全尾; 写实/电影感/邵氏逐字保留旧尾')
+group('AC3 组 A: 每种非写实画风有同风格安全尾; ★ 固定尾巴不再无条件追加 (007 AC3)')
 
 for (const def of VISUAL_STYLES) {
   const isPhotoreal = def.photorealFamily === true
@@ -166,18 +166,20 @@ for (const def of VISUAL_STYLES) {
     Boolean(def.suffix) && def.suffix !== LEGACY_CINEMATIC_TAIL
     && !LEGACY_TAIL_MARKERS.some((m) => def.suffix.includes(m)), def.suffix)
 }
+// ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】⇒ 写实/电影感/邵氏的 suffix 置空;
+//   画风观感由 shotTokens / characterTokens 承载（token 逐字未动）。
 for (const slug of ['realistic', 'cinematic', 'shaw'] as const) {
-  check(`${byslug(slug).label}(${slug}): 尾巴逐字保留旧电影感尾 (零回归)`,
-    byslug(slug).suffix === LEGACY_CINEMATIC_TAIL, byslug(slug).suffix)
+  check(`${byslug(slug).label}(${slug}): ★ 固定尾巴不再无条件追加 (007 AC3 ⇒ suffix 置空)`,
+    byslug(slug).suffix === '', byslug(slug).suffix)
 }
 // ★ 写实/电影感的最终提示词 —— 字节级基线 (内容来自 fixture 的主体描述, 画风 token 与尾巴逐字写死)
 const realisticOut = composeFinalImagePrompt({ style: 'realistic', assetKind: 'shot', subject: SUBJECT })
-const realisticExpected = `photorealistic cinematography, natural lighting, realistic film still, ${SUBJECT}, ${LEGACY_CINEMATIC_TAIL}`
+const realisticExpected = `photorealistic cinematography, natural lighting, realistic film still, ${SUBJECT}`
 check('写实: 最终提示词逐字不变 (字节级基线)', realisticOut.prompt === realisticExpected, {
   head: realisticOut.prompt.slice(0, 120), tail: realisticOut.prompt.slice(-80),
 })
 const cinematicOut = composeFinalImagePrompt({ style: 'cinematic', assetKind: 'shot', subject: SUBJECT })
-const cinematicExpected = `film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade, ${SUBJECT}, ${LEGACY_CINEMATIC_TAIL}`
+const cinematicExpected = `film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade, ${SUBJECT}`
 check('电影感: 最终提示词逐字不变 (字节级基线)', cinematicOut.prompt === cinematicExpected, {
   head: cinematicOut.prompt.slice(0, 120), tail: cinematicOut.prompt.slice(-80),
 })
@@ -336,7 +338,7 @@ check('未注册画风回落写实 (安全方向)', resolveVisualStyle('从没�
 group('AC8 组 C: 推荐画风 (3~5 候选 + 排序 + 理由/题材/长相; ★ 只展示不写入)')
 
 const opts = listStyleOptionsForPrompt()
-check('候选清单来自风格预设表 (19 种, 单一事实源)', opts.length === 19, { len: opts.length })
+  check('候选清单来自风格预设表 (20 种, 单一事实源)', opts.length === 20, { len: opts.length })
 const rp = buildRecommendPrompt('第1集\n客服：您好')
 check('推荐提示词含剧本内容', rp.includes('客服：您好'))
 check('推荐提示词列出全部可选 slug (模型不许自造风格)',

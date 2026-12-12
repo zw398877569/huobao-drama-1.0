@@ -9,7 +9,7 @@
  *   AC4  同一页面 / 前端全量: 没有第二处把非数字拼进 URL
  *   AC5  可离线机械判定 (本脚本)
  *   AC6  回归: 推荐仍只建议不写入; 重刷仍零扣费
- *   do_not_touch: 门禁判定与实现未动 / 024 的 19 个画风预设未动 / 后端两个接口路径与签名未动
+ *   do_not_touch: 门禁判定与实现未动 / 024 的 20 个画风预设（既有 19 个 + 新增 folk-horror 1 个） / 后端两个接口路径与签名未动
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -136,8 +136,8 @@ if (fixCommit) {
   // ★ 本单 commit 还没落地 ⇒ 这一条先 skip (不许拿工作树状态顶替, 否则 commit 后复跑会失真)
   console.log('  · (未找到本单 commit —— 「本单零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
 }
-check('do_not_touch: 024 的 19 个画风预设没动 (个数与内容都在)',
-  VISUAL_STYLES.length === 19 && VISUAL_STYLES.some(s => s.slug === 'shaw') && VISUAL_STYLES.some(s => s.slug === 'watercolor'))
+check('do_not_touch: 024 的 20 个画风预设（既有 19 个逐字未动 + 新增 folk-horror 1 个）',
+  VISUAL_STYLES.length === 20 && VISUAL_STYLES.some(s => s.slug === 'shaw') && VISUAL_STYLES.some(s => s.slug === 'watercolor'))
 check('do_not_touch: 后端两个接口路径未改',
   read('backend/src/routes/episodes.ts').includes('/:id/refresh-image-prompts')
   && read('backend/src/routes/episodes.ts').includes('/:id/recommend-style'))

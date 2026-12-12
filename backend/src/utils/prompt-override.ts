@@ -20,7 +20,7 @@
  * 【零回归保证】
  *   composeImagePromptWithOverride(..., override='') 直接返回原串 ⇒ 覆盖层为空时逐字不变 (AC2)。
  */
-import { resolveVisualStyle, splitStyleTokens } from './visual-style-prompt.js'
+import { resolveVisualStyle, splitStyleTokens, LEGACY_CINEMATIC_TAIL } from './visual-style-prompt.js'
 import { KIND_CONSTRAINTS } from './image-kind-constraints.js'
 
 /** 三类入口 (用户拍板: 角色形象图 / 道具图 / 场景图; 镜头首尾帧不在本单范围) */
@@ -67,6 +67,14 @@ export function splitImagePromptSegments(finalPrompt: string, opts: PromptSegmen
   if (suffix && rest.endsWith(suffix)) {
     tailParts.unshift(suffix)
     rest = rest.slice(0, rest.length - suffix.length).replace(/[,\s]+$/, '')
+  }
+
+  // ①bis ★ msg-20261211-007 (AC3): 固定尾巴不再【无条件追加】⇒ 存量 prompt 里还带着那句旧电影感尾时,
+  //   仍要把它认成【固定尾巴段】—— 不许它掉进【主体描述段】变成用户可编辑的正文。
+  const legacyTail = String(LEGACY_CINEMATIC_TAIL || '').trim()
+  if (legacyTail && rest.endsWith(legacyTail)) {
+    tailParts.unshift(legacyTail)
+    rest = rest.slice(0, rest.length - legacyTail.length).replace(/[,\s]+$/, '')
   }
 
   // ② kind 硬约束 (applyKindConstraint 追加的那一段) —— 从尾部精确剥 (只读, 不许被用户改掉)
