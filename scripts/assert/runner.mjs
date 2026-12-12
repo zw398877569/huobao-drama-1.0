@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/**
+ * ★ 断言台 runner（msg-20261213-001）
+ *   定位: agent 本地只跑【受影响的 1~3 个】断言脚本；全量交给 CI。
+ *   用法:
+ *     scripts/assert/run-selected.sh assert-aspect-ratio assert-canonical-refs-and-labels-20261211-005
+ *     scripts/assert/run-selected.sh --all            # 全量（CI 用）
+ *     scripts/assert/run-selected.sh --all --verbose  # 全量 + 失败脚本全文
+ *     scripts/assert/run-selected.sh --list           # 列出全部断言脚本名
+ *     （任何位置可加 --out <file> 把 JSON 汇总写到文件）
+ *   输出:
+ *     · 失败脚本 → 折叠诊断（只给失败用例名 + 期望 vs 实际 + 第一个堆栈，其余折叠）
+ *     · 最后一行 → 一行 JSON 汇总（每个脚本 passed / failed / total）
+ *   ★ 不带参数 = 只打用法并退出（绝不默认跑全量）
+ *   ★ 只【编排】不改任何断言判定（69 个 .ts 脚本逐字不动）
+ */
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = resolve(HERE, '../..')
+const BACKEND = resolve(ROOT, 'backend')
+const MAX_CASES = 30
+const MAX_STACK_LINES = 10
+
+function usage() {
+  console.error(
+    [
+      '用法:',
+      '  scripts/assert/run-selected.sh <断言脚本名...>   # 只跑指定脚本（可带或不带 .ts）',
+      '  scripts/assert/run-selected.sh --all              # 全量（CI 用）',
+      '  scripts/assert/run-selected.sh --all --verbose    # 全量 + 失败脚本全文',
+      '  scripts/assert/run-selected.sh --list             # 列出全部断言脚本名',
+      '  可选: --out <file>   把 JSON 汇总写到文件（路径相对当前工作目录）',
+    ].join('\n'),
+  )
+}
+
+function parseArgs(argv) {
+  const out = { names: [], all: false, verbose: false, list: false, out: null }
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i]
+    if (t === '--all') out.all = true
+    else if (t === '--verbose' || t === '-v') out.verbose = true
+    else if (t === '--list') out.list = true
+    else if (t === '--out') out.out = argv[++i]
+    else if (t === '--help' || t === '-h') { usage(); process.exit(0) }
+    else out.names.push(t)
+  }
+  return out
+}
+
+/** 名字 → 脚本绝对路径（可带/不带 .ts，可给相对仓库根的路径）；找不到返回 null */
+function resolveScript(name) {
+  const cands = [
+    resolve(HERE, name),
+    resolve(HERE, `${name}.ts`),
+    resolve(ROOT, name),
+    resolve(ROOT, `${name}.ts`),
+  ]
+  for (const c of cands) if (existsSync(c) && c.endsWith('.ts')) return c
+  return null
+}
+
+function listScripts() {
+  return readdirSync(HERE)
+    .filter((f) => f.endsWith('.ts'))
+    .sort()
+}
+
+function runScript(path) {
+  return new Promise((res) => {
+    const tsxBin = resolve(BACKEND, 'node_modules/.bin/tsx')
+    const [cmd, args] = existsSync(tsxBin) ? [tsxBin, [path]] : ['npx', ['tsx', path]]
+    const t0 = Date.now()
+    let stdout = ''
+    let stderr = ''
+    let done = false
+    const finish = (code) => {
+      if (done) return
+      done = true
+      res({ code, stdout, stderr, ms: Date.now() - t0 })
+    }
+    const p = spawn(cmd, args, { cwd: BACKEND, env: process.env })
+    p.stdout?.on('data', (d) => { stdout += d })
+    p.stderr?.on('data', (d) => { stderr += d })
+    p.on('error', (e) => { stderr += `\n[runner] 无法启动 ${cmd}: ${e.message}`; finish(-1) })
+    p.on('close', (code) => finish(code === null ? -1 : code))
+  })
+}
+
+/** 解析断言脚本的汇总行（样式不统一：有"结果: N 通过 / M 失败"、有"通过 / M 失败"）→ 取最后一次匹配 */
+function parseCounts(text) {
+  const re = /(\d+)\s*通过\s*[/／]\s*(\d+)\s*失败/g
+  let m
+  let last = null
+  while ((m = re.exec(text)) !== null) last = m
+  if (last) return { passed: Number(last[1]), failed: Number(last[2]) }
+  const passed = (text.match(/^\s*✓/gm) || []).length
+  const failed = (text.match(/^\s*✗/gm) || []).length
+  if (passed + failed > 0) return { passed, failed }
+  return null
+}
+
+/** 失败用例拆成【用例名】+【期望 vs 实际】：check() 的 extra 是 JSON.stringify(extra)，能解析就拆开显示 */
+function splitCase(rest) {
+  const raw = rest.trim()
+  const m = raw.match(/^(.*?)(\{[\s\S]*\}|\[[\s\S]*\])\s*$/)
+  if (m && m[1].trim()) {
+    try {
+      const o = JSON.parse(m[2])
+      if (o && typeof o === 'object' && ('expected' in o || 'actual' in o)) {
+        return { name: m[1].trim(), detail: `期望 ${JSON.stringify(o.expected)} / 实际 ${JSON.stringify(o.actual)}` }
+      }
+      return { name: m[1].trim(), detail: m[2] }
+    } catch { /* 不是合法 JSON 就原样给 */ }
+  }
+  return { name: raw, detail: '' }
+}
+
+/** 第一个错误堆栈（第一个 "at ..." 帧 + 其上一行错误标题） */
+function findFirstStack(text) {
+  const lines = text.split('\n')
+  const i = lines.findIndex((l) => /^\s*at\s+\S/.test(l))
+  if (i < 0) return []
+  const out = []
+  if (i > 0 && /(Error|错误|异常|失败)/.test(lines[i - 1])) out.push(lines[i - 1].trim())
+  for (let k = i; k < lines.length && out.length < MAX_STACK_LINES; k++) {
+    if (!/^\s*at\s+\S/.test(lines[k])) break
+    out.push(lines[k].trim())
+  }
+  return out
+}
+
+/** 折叠版失败诊断：只给失败用例名 + 期望 vs 实际 + 第一个堆栈 */
+function foldFailures(stdout, stderr) {
+  const out = []
+  const caseLines = stdout.split('\n').filter((l) => /^\s*✗/.test(l))
+  for (const l of caseLines.slice(0, MAX_CASES)) {
+    const { name, detail } = splitCase(l.replace(/^\s*✗\s*/, ''))
+    out.push(`   ✗ ${name}${detail ? `  — ${detail}` : ''}`)
+  }
+  if (caseLines.length > MAX_CASES) {
+    out.push(`   … 另有 ${caseLines.length - MAX_CASES} 条失败用例已折叠（--verbose 看全文）`)
+  }
+  const stack = findFirstStack(`${stderr}\n${stdout}`)
+  if (stack.length) {
+    out.push('   首个堆栈:')
+    for (const l of stack) out.push(`     ${l}`)
+  }
+  return out
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+
+  if (args.list) {
+    for (const f of listScripts()) console.log(f)
+    return 0
+  }
+  if (!args.all && args.names.length === 0) {
+    usage()
+    return 2
+  }
+
+  const targets = []
+  const missing = []
+  if (args.all) {
+    for (const f of listScripts()) targets.push({ name: f, path: resolve(HERE, f) })
+  } else {
+    for (const n of args.names) {
+      const p = resolveScript(n)
+      if (p) targets.push({ name: basename(p), path: p })
+      else missing.push(n)
+    }
+  }
+  if (targets.length === 0) {
+    console.error(`[runner] 没有匹配到任何断言脚本${missing.length ? `: ${missing.join(', ')}` : ''}`)
+    return 2
+  }
+
+  const results = []
+  let casePassed = 0
+  let caseFailed = 0
+
+  for (const t of targets) {
+    const r = await runScript(t.path)
+    const counts = parseCounts(`${r.stdout}\n${r.stderr}`)
+    const failed = r.code !== 0
+    const passed = counts ? counts.passed : 0
+    const failedCases = counts ? counts.failed : failed ? 1 : 0
+    casePassed += passed
+    caseFailed += failedCases
+    results.push({
+      name: t.name,
+      status: failed ? 'failed' : 'passed',
+      passed,
+      failed: failedCases,
+      total: passed + failedCases,
+      exit_code: r.code,
+      duration_ms: r.ms,
+    })
+
+    if (failed) {
+      console.log(`\n✗ ${t.name}  exit=${r.code}  失败用例 ${failedCases}`)
+      for (const l of foldFailures(r.stdout, r.stderr)) console.log(l)
+      if (args.verbose) {
+        console.log('   --- 全文 ---')
+        console.log(r.stdout + r.stderr)
+      }
+    } else if (args.verbose) {
+      console.log(r.stdout)
+    }
+  }
+
+  if (missing.length) {
+    console.log(`\n[runner] 找不到的脚本名: ${missing.join(', ')}`)
+  }
+
+  const failedScripts = results.filter((r) => r.status !== 'passed').length
+  const summary = {
+    kind: 'assert-suite',
+    mode: args.all ? 'all' : 'selected',
+    total: results.length,
+    passed: results.length - failedScripts,
+    failed: failedScripts,
+    cases: { passed: casePassed, failed: caseFailed, total: casePassed + caseFailed },
+    scripts: results.map((r) => ({
+      name: r.name,
+      status: r.status,
+      passed: r.passed,
+      failed: r.failed,
+      total: r.total,
+      duration_ms: r.duration_ms,
+    })),
+  }
+  const line = JSON.stringify(summary)
+  if (args.out) {
+    const outPath = resolve(process.cwd(), args.out)
+    writeFileSync(outPath, `${line}\n`)
+  }
+  console.log(line)
+  return failedScripts > 0 || missing.length > 0 ? 1 : 0
+}
+
+main().then((code) => { process.exit(code) })

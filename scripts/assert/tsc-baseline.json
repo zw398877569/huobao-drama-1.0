@@ -1,0 +1,12 @@
+{
+  "note": "★ backend `tsc --noEmit` 的已知历史遗留错误基线（msg-20261213-001）：CI 不因这些判红；只有【新文件】或【某文件错误数超过基线】才判红。★ 错误清零后删掉本文件 ⇒ 自动变成严格闸门。",
+  "recorded_at": "2026-12-13",
+  "total": 20,
+  "files": {
+    "src/utils/prompt-sanitizer.ts": 14,
+    "src/agents/scene-intention.ts": 3,
+    "src/services/batch-video-scheduler.ts": 1,
+    "src/routes/images.ts": 1,
+    "src/routes/cron.ts": 1
+  }
+}

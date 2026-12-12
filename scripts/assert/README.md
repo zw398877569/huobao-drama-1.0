@@ -1,0 +1,63 @@
+---
+metadata:
+  last_updated: 2026-12-13
+  invalid_if: 断言台目录结构或 .github/workflows/assert-suite.yml 被改写
+status: active
+---
+
+# 断言台怎么跑（msg-20261213-001）
+
+> 一句话：**本地只跑受影响的 1~3 个脚本、只读最后那行 JSON 汇总；全量交给 CI。**
+
+## 为什么这么定
+
+2026-12-12 实测：当天 8 张单的代码改动极小，额度却烧光。主因是【反复跑 69 个断言脚本并读全文输出】——
+单脚本 stdout 1.6~8KB / 20~115 行，全量 ≈ 330KB / 5100 行 ≈ 15K token；而每次「读失败输出 → 分析 → 改 → 重跑」
+都要重发一整份上下文。全量断言台搬进 CI 后，CI 跑全量不烧 agent 额度。
+
+## 本地（agent 日常）
+
+```bash
+# 只跑受影响的脚本（名字可带或不带 .ts 后缀）
+scripts/assert/run-selected.sh assert-aspect-ratio assert-canonical-refs-and-labels-20261211-005
+
+# 看有哪些脚本可选
+scripts/assert/run-selected.sh --list
+```
+
+输出**最后一行是一行 JSON 汇总**，只抽这一行读就行：
+
+```json
+{"kind":"assert-suite","mode":"selected","total":2,"passed":2,"failed":0,"cases":{"passed":118,"failed":0,"total":118},"scripts":[{"name":"assert-aspect-ratio.ts","status":"passed","passed":40,"failed":0,"total":40,"duration_ms":912}]}
+```
+
+★ **不带参数 = 只打用法并退出**（不会默认跑全量）。
+
+## 失败输出是折叠版
+
+断言失败时默认只给：失败用例名 + 期望 vs 实际 + 第一个错误堆栈，其余用例折叠/截断；
+真要细查再加 `--verbose` 看全文：
+
+```bash
+scripts/assert/run-selected.sh --all --verbose
+```
+
+## 全量（CI 用，别在本地跑）
+
+```bash
+scripts/assert/run-selected.sh --all --out /tmp/assert-summary.json
+```
+
+- GitHub Actions：`.github/workflows/assert-suite.yml`，**push 到 master 触发**，跑全量 `scripts/assert/*.ts` + backend `tsc --noEmit`，
+  结果进 job 状态（红即报警）+ `$GITHUB_STEP_SUMMARY` 汇总表 + artifact（JSON 汇总）。
+- ★ 本 workflow **不阻断合并**（是否阻断由 PM 另行拍板），也不改 `deploy.yml` 的镜像构建流程。
+
+## tsc 基线机制
+
+`scripts/assert/tsc-baseline.json` 记着 backend 已知的 20 个历史遗留错误（按文件计数）。
+CI 判红的条件只有两个：**出现基线里没有的新文件**，或**某文件错误数超过基线**。
+★ 错误清零后删掉 `tsc-baseline.json` ⇒ 自动变严格闸门（任何错误都判红）。
+
+## 谁来验
+
+QA 验收时**不在本地跑全量**，走 CI 的 job 结果（`msg-20261213-001` 的验收单 = `QA_to_PM_msg-20261213-001.json`）。
