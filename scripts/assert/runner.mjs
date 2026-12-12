@@ -17,6 +17,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -34,18 +35,20 @@ function usage() {
       '  scripts/assert/run-selected.sh --all              # 全量（CI 用）',
       '  scripts/assert/run-selected.sh --all --verbose    # 全量 + 失败脚本全文',
       '  scripts/assert/run-selected.sh --list             # 列出全部断言脚本名',
+      '  scripts/assert/run-selected.sh --all --strict     # 严格模式：不做任何豁免（缺依赖 ⇒ 判失败）',
       '  可选: --out <file>   把 JSON 汇总写到文件（路径相对当前工作目录）',
     ].join('\n'),
   )
 }
 
 function parseArgs(argv) {
-  const out = { names: [], all: false, verbose: false, list: false, out: null }
+  const out = { names: [], all: false, verbose: false, list: false, strict: false, out: null }
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i]
     if (t === '--all') out.all = true
     else if (t === '--verbose' || t === '-v') out.verbose = true
     else if (t === '--list') out.list = true
+    else if (t === '--strict') out.strict = true
     else if (t === '--out') out.out = argv[++i]
     else if (t === '--help' || t === '-h') { usage(); process.exit(0) }
     else out.names.push(t)
@@ -69,10 +72,28 @@ function readLocalOnlyMarkers(scriptPath) {
   if (!existsSync(scriptPath)) return []
   const out = []
   for (const line of readFileSync(scriptPath, 'utf-8').split('\n')) {
-    const m = line.match(/^\s*\/\/\s*★\s*本机专用断言[:：]\s*(.+?)\s*\|\s*(.+?)\s*$/)
-    if (m) out.push({ case: m[1], reason: m[2] })
+    const m = line.match(/^\s*\/\/\s*★\s*本机专用断言[:：]\s*(.+?)\s*\|\s*依赖路径[:：]\s*(.+?)\s*\|\s*原因[:：]\s*(.+?)\s*$/)
+    if (m) {
+      out.push({
+        case: m[1],
+        paths: m[2].split(',').map((x) => x.trim()).filter(Boolean),
+        reason: m[3],
+      })
+    }
   }
   return out
+}
+
+/** 依赖路径展开（$HOME / ~） */
+function resolveDepPath(p) {
+  const expanded = p.replace(/^\$HOME(?=\/|$)/, homedir()).replace(/^~(?=\/|$)/, homedir())
+  return resolve(expanded)
+}
+
+/** ★ 条件豁免的判据：依赖路径【全部不存在】才可豁免；路径还在 ⇒ 这条用例的失败是真回归，照常判红 */
+function depState(paths) {
+  const list = (paths || []).map(resolveDepPath)
+  return { allMissing: list.length > 0 && list.every((x) => !existsSync(x)), paths: list }
 }
 
 /** 名字 → 脚本绝对路径（可带/不带 .ts，可给相对仓库根的路径）；找不到返回 null */
@@ -221,20 +242,34 @@ async function main() {
       .split('\n')
       .filter((l) => /^\s*✗/.test(l))
       .map((l) => splitCase(l.replace(/^\s*✗\s*/, '')).name)
-    // 本机专用断言：脚本自身标记（源）+ 编排层清单（原因/兜底）⇒ 取并集，脚本标记优先
+    // ★ 条件豁免（msg-20261213-002 AC1/AC2）：豁免只认【脚本自身的标记 + 依赖路径全部不存在】；
+    //   路径还在 ⇒ 这条用例照常判红/判绿（不掩盖真回归）；--strict ⇒ 一律不豁免（缺依赖 ⇒ 直接判失败）
     const localOnly = readLocalOnlyMarkers(t.path)
-    const localOnlyMap = new Map(localOnly.map((m) => [m.case, m.reason]))
+    const markerFor = (cn) => localOnly.find((m) => cn === m.case || cn.startsWith(m.case))
     const registryCases = exemptions.filter((e) => e.script === t.name)
-    const registryHit = (cn) => registryCases.find((e) => cn === e.case || cn.startsWith(e.case))
-    const exemptNames = new Set(
-      caseNames.filter((cn) => localOnlyMap.has(cn) || !!registryHit(cn)),
-    )
-    const exemptReasons = new Map(
-      [...exemptNames].map((cn) => [cn, localOnlyMap.get(cn) || registryHit(cn)?.reason || '']),
-    )
+    const exemptNames = new Set()
+    const exemptInfo = new Map()
+    if (!args.strict) {
+      for (const cn of caseNames) {
+        const mk = markerFor(cn)
+        if (!mk) continue
+        const dep = depState(mk.paths)
+        if (!dep.allMissing) continue
+        exemptNames.add(cn)
+        exemptInfo.set(cn, { path: dep.paths.join(', '), reason: mk.reason })
+      }
+    }
+    const exemptReasons = exemptInfo
     const drift = [
-      ...localOnly.filter((m) => !registryCases.some((e) => e.case === m.case)).map((m) => `脚本标记但编排层清单没登记: ${m.case}`),
-      ...registryCases.filter((e) => !localOnlyMap.has(e.case)).map((e) => `编排层清单登记但脚本没标记(以脚本为准): ${e.case}`),
+      ...localOnly
+        .filter((m) => {
+          const r = registryCases.find((e) => e.case === m.case)
+          if (!r) return true
+          const rp = (r.paths || []).map((x) => x.trim()).sort().join(',')
+          return rp !== m.paths.map((x) => x.trim()).sort().join(',')
+        })
+        .map((m) => `脚本标记与编排层清单不一致: ${m.case}`),
+      ...registryCases.filter((e) => !localOnly.some((m) => m.case === e.case)).map((e) => `编排层清单登记但脚本没标记(以脚本为准): ${e.case}`),
     ]
     const realFailures = Math.max(0, failedCases - exemptNames.size)
     const status = !failed ? 'passed' : realFailures > 0 ? 'failed' : 'env_skipped'
@@ -246,7 +281,11 @@ async function main() {
       passed,
       failed: realFailures,
       env_skipped: exemptNames.size,
-      env_skipped_cases: [...exemptNames].map((c) => ({ case: c, reason: exemptReasons.get(c) || '' })),
+      env_skipped_cases: [...exemptNames].map((c) => ({
+        case: c,
+        path: exemptInfo.get(c)?.path || '',
+        reason: exemptInfo.get(c)?.reason || '',
+      })),
       env_exemption_drift: drift,
       total: passed + failedCases,
       exit_code: r.code,
@@ -279,8 +318,9 @@ async function main() {
     failed: failedScripts,
     env_skipped: envSkippedScripts.length,
     cases: { passed: casePassed, failed: caseFailed, total: casePassed + caseFailed },
+    strict: args.strict,
     env_skipped_cases: envSkippedScripts.flatMap((r) =>
-      r.env_skipped_cases.map((c) => ({ script: r.name, case: c.case, reason: c.reason })),
+      r.env_skipped_cases.map((c) => ({ script: r.name, case: c.case, path: c.path, reason: c.reason })),
     ),
     env_exemption_drift: results.flatMap((r) => (r.env_exemption_drift || []).map((d) => `${r.name}: ${d}`)),
     scripts: results.map((r) => ({
@@ -298,6 +338,7 @@ async function main() {
     const outPath = resolve(process.cwd(), args.out)
     writeFileSync(outPath, `${line}\n`)
   }
+  if (args.strict) console.log('⚠️ --strict 模式：不做任何 CI 环境豁免（依赖路径缺失 ⇒ 直接判失败）')
   if (summary.env_skipped) {
     console.log(`⚠️ ${summary.env_skipped} 个脚本的失败用例属【本机专用断言】（CI 豁免，见脚本头部标记 + ci-env-exemptions.json）`)
   }

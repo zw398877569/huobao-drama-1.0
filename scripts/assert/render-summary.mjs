@@ -20,6 +20,7 @@ console.log('### 断言台（scripts/assert/*.ts）')
 if (!a) {
   console.log('\n> 没拿到断言汇总文件')
 } else {
+  console.log(`\n**豁免模式**：${a.strict ? 'strict（不做任何豁免）' : 'default（条件豁免：依赖路径全部不存在才豁免）'}`)
   console.log('\n| 脚本 | 结果 | 通过 | 失败 | 豁免 | 耗时 |')
   console.log('|---|---|---|---|---|---|')
   for (const s of a.scripts || []) {
@@ -39,6 +40,7 @@ if (!a) {
     console.log('\n**CI 环境豁免用例**（依赖本机资源、CI 上必失败 ⇒ 不判红，但逐条列出）：')
     for (const c of a.env_skipped_cases) {
       console.log(`- \`${c.script}\` → ${c.case}`)
+      if (c.path) console.log(`  - 依赖路径: ${c.path}`)
       if (c.reason) console.log(`  - 原因: ${c.reason}`)
     }
   }

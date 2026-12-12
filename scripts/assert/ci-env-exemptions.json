@@ -1,31 +1,48 @@
 {
-  "note": "★ CI 环境豁免（msg-20261213-001）：这些断言依赖【CI 里不存在的本机资源】（个人 Obsidian 知识库，路径 = $HOME/Obsidian/claude-memory/**）⇒ 本地过、CI 必失败。CI 里把它们归为 env_skipped（不计入失败、不判红），但会在汇总里逐条列出 + 折叠输出里打 [CI 环境豁免] 标记，不静默吞掉。★ 断言脚本本身逐字未改（AC4）—— 分类只发生在 runner 编排层。★ 清单来源：CI 实跑输出（CI 把断言台输出发布到 ci/assert-summary 分支的 assert-run.log），不是靠 grep 猜的（★ 教训：这 4 条断言的路径是 process.env.HOME 拼出来的，grep 字面量会漏）。★ 根因修法（需 PM 拍板，不在本单范围）：把这些断言改成指向仓库内副本，或把它们标成本机专用断言。",
+  "note": "★ 审计镜像（不是判据）：豁免的事实来源 = 各断言脚本头部的 `// ★ 本机专用断言: <用例名> | 依赖路径: ... | 原因: ...` 标记（msg-20261213-002 AC1）。编排层只按【脚本标记 + 依赖路径全部不存在】条件豁免；--strict 模式下一律不豁免（缺依赖 ⇒ 直接判失败）。本文件用于人读索引 + runner 的漂移告警（与脚本不一致时报警）。",
   "recorded_at": "2026-12-13",
   "cases": [
     {
-      "script": "assert-character-aesthetic-nonhuman-029.ts",
-      "case": "AC7 口径写进知识库",
-      "reason": "读 /Users/mac/Obsidian/claude-memory/{reference/image-prompt-elements.md, projects/huobao-drama-prompt-pipeline.md}（个人知识库，CI runner 上不存在 ⇒ existsSync 恒 false ⇒ 必失败）"
-    },
-    {
       "script": "assert-age-anchor-skin-texture-028.ts",
       "case": "AC11 知识库已同步 (image-prompt-elements.md / huobao-drama-prompt-pipeline.md)",
-      "reason": "读 $HOME/Obsidian/claude-memory/{reference/image-prompt-elements.md, projects/huobao-drama-prompt-pipeline.md}（个人知识库，CI runner 上 HOME 下没有 Obsidian ⇒ 必失败）"
+      "paths": [
+        "$HOME/Obsidian/claude-memory/reference/image-prompt-elements.md",
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
+    },
+    {
+      "script": "assert-character-aesthetic-nonhuman-029.ts",
+      "case": "AC7 口径写进知识库",
+      "paths": [
+        "$HOME/Obsidian/claude-memory/reference/image-prompt-elements.md",
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
     },
     {
       "script": "assert-image-moderation-soften-027.ts",
       "case": "AC15 知识库 huobao-drama-visual-style-pipeline.md 已同步",
-      "reason": "读 $HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md（个人知识库，CI runner 上不存在 ⇒ 必失败）"
+      "paths": [
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
     },
     {
       "script": "assert-style-gate-026.ts",
       "case": "AC15 知识库 huobao-drama-prompt-pipeline.md 已同步",
-      "reason": "读 $HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md（个人知识库，CI runner 上不存在 ⇒ 必失败）"
+      "paths": [
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
     },
     {
       "script": "assert-style-gate-026.ts",
       "case": "AC15 知识库 huobao-drama-visual-style-pipeline.md 已交叉引用",
-      "reason": "读 $HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md（个人知识库，CI runner 上不存在 ⇒ 必失败）"
+      "paths": [
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
     }
   ]
 }

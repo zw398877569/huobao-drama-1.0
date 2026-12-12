@@ -3,8 +3,8 @@
 //   ★ 全部是纯函数断言 + 源码静态核对: 不连数据库 / 不发任何 HTTP / 不生图·生视频·配音。零扣费。
 // ★ ★ 本机专用断言（CI 豁免）—— 下面这条用例依赖本机资源，CI runner 上必然失败：
 //   ★ 判定逻辑一字未改；CI 编排层按本标记豁免（scripts/assert/runner.mjs），见 scripts/assert/ci-env-exemptions.json
-// ★ 本机专用断言: AC15 知识库 huobao-drama-prompt-pipeline.md 已同步 | 依赖 $HOME/Obsidian/claude-memory/**（个人知识库）⇒ CI runner 上不存在 ⇒ 本用例在 CI 上必然失败；按 PM 2026-12-13 04:20 拍板判为【本机专用断言】（治本＝标记留在脚本自身，不把知识库拷进仓库）
-// ★ 本机专用断言: AC15 知识库 huobao-drama-visual-style-pipeline.md 已交叉引用 | 依赖 $HOME/Obsidian/claude-memory/**（个人知识库）⇒ CI runner 上不存在 ⇒ 本用例在 CI 上必然失败；按 PM 2026-12-13 04:20 拍板判为【本机专用断言】（治本＝标记留在脚本自身，不把知识库拷进仓库）
+// ★ 本机专用断言: AC15 知识库 huobao-drama-prompt-pipeline.md 已同步 | 依赖路径: $HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md | 原因: 个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）
+// ★ 本机专用断言: AC15 知识库 huobao-drama-visual-style-pipeline.md 已交叉引用 | 依赖路径: $HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md | 原因: 个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）
 //
 /**
  * 【覆盖】

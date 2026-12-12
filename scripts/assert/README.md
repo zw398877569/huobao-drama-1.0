@@ -71,6 +71,24 @@ CI 编排层（`runner.mjs`）按这个标记豁免（记 `env_skipped`，**不�
 `ci-env-exemptions.json` 只作原因登记与兜底；两边不一致时 runner 会打「豁免清单与脚本标记不一致」告警。
 ★ 判定逻辑一字未改 —— 只在脚本里多了这行元信息。
 
+## 条件豁免规则（什么时候会 skip）
+
+1. 断言脚本**头部**自带一行标记（这是唯一的**事实来源**）：
+   ```
+   // ★ 本机专用断言: <用例名> | 依赖路径: $HOME/Obsidian/claude-memory/... | 原因: ...
+   ```
+2. 编排层（`runner.mjs`）判定：
+   - **依赖路径全部不存在** ⇒ 这条用例的失败记 `env_skipped`（不判红，但逐条列出：脚本名 + 依赖路径 + 原因）；
+   - **依赖路径还有一条存在** ⇒ 照常判红/判绿（★ 不掩盖真回归）；
+   - 脚本没标记 ⇒ 一律判红（编排层清单 `ci-env-exemptions.json` 只是审计镜像，不能单独豁免）。
+3. **`--strict`**：不做任何豁免 —— 依赖路径缺失直接判失败。
+   ```bash
+   scripts/assert/run-selected.sh --all --strict          # 严格模式
+   scripts/assert/run-selected.sh assert-xxx --strict       # 单脚本严格模式
+   ```
+   产物（`assert-summary.json`）里 `strict: true/false` 会写明本次用的哪种模式。
+4. `ci-env-exemptions.json` 是**审计镜像**（从脚本标记生成），只用于人读索引 + 漂移告警。
+
 ## 两套「基线」机制（都是为了让 CI 判红＝真回归）
 
 | 机制 | 文件 | 管什么 | 判红条件 |
