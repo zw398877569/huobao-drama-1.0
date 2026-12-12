@@ -83,6 +83,23 @@ export function restoreScreenText(prompt: string, items: string[]): string {
 }
 
 /** 去掉 <screen_text> 标签, 只留中文原文 (发给图片 API 前) */
+/**
+ * ★ msg-20261211-008: 画面内文字之外的【非英文】判定 —— 翻译闸门用。
+ * <screen_text>…</screen_text> 里是画面里要显示的中文（订单备注 / 门牌号），
+ *   那是【允许留在 prompt 里的中文】 ⇒ 判定时先把它挖掉。
+ */
+export function hasNonEnglishOutsideScreenText(prompt: string): boolean {
+  return /[^\x00-\x7F]/.test(maskScreenText(prompt).text)
+}
+
+/**
+ * ★ msg-20261211-008: 画面内文字之外还有没有中文 —— 落库口径用
+ *   （落库的 prompt 全文不含中文：数字/标点/允许的中文引号除外）。
+ */
+export function hasChineseOutsideScreenText(prompt: string): boolean {
+  return /[\u4e00-\u9fff]/.test(maskScreenText(prompt).text)
+}
+
 export function stripScreenTextTags(prompt: string): string {
   return String(prompt || '').replace(BLOCK_RE, '$1')
 }

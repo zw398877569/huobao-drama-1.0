@@ -202,9 +202,16 @@ async function main() {
   check('AC5 组装只作用【送给模型的最终 prompt】(不改写库里的原文)',
     /const promptForProvider = negativeListStrip \? negativeListStrip\.text : finalPrompt/.test(imgGenSrc)
     && !/prompt:\s*stripNegativeListPhrases/.test(imgGenSrc))
-  check('AC5 落库时只把措辞并进 negative_prompt (不改写 prompt 列)',
+  // ★ msg-20261211-008: prompt 列现在落的是【落库前翻成英文的那一份】(ensureEnglishPrompt)
+  //   ⇒ 本条的守护对象仍是【负词通道】: 负词只并进 negative_prompt, 不许借机改写 prompt 列。
+  check('AC5 落库时只把措辞并进 negative_prompt (负词通道不改写 prompt 列)',
     /const effectiveNegativePrompt = mergeNegativePrompts\(negativeBase, negativeListProbe\.stripped\)/.test(imgGenSrc)
-    && /prompt: params\.prompt/.test(imgGenSrc))
+    // 负词通道的产物没有进 prompt 列
+    && !/prompt: negativeListProbe/.test(imgGenSrc)
+    && !/prompt: effectiveNegativePrompt/.test(imgGenSrc)
+    && !/prompt: negativeBase/.test(imgGenSrc)
+    // prompt 列落的是【入参原文】或【落库前翻成英文的那一份】
+    && /prompt: (params\.prompt|promptForDb)/.test(imgGenSrc))
   check('AC5 道具档案原文不被改写 (只在组装时剥离, 不写回 props)',
     !/update\(schema\.props\)/.test(propsRouteSrc) && !/description:\s*usageStrip/.test(propsRouteSrc))
 

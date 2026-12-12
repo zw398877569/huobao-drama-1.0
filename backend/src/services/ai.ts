@@ -16,6 +16,8 @@ export interface AIConfig {
   baseUrl: string
   apiKey: string
   model: string
+  /** ★ msg-20261211-008: 这份配置在 ai_service_configs 里的 id（模型解析单一事实源要按 id 记录来源） */
+  configId?: number
   /** ★ 单 msg-20261128-001: ai_service_configs.settings 的解析结果 (如 bailian 的 { voice }) */
   settings?: Record<string, any> | null
 }
@@ -159,6 +161,7 @@ export function getActiveConfig(serviceType: ServiceType, opts?: { silent?: bool
     baseUrl: active.baseUrl,
     apiKey: active.apiKey,
     model: models[0] || '',
+    configId: active.id,
   }
 }
 
@@ -212,6 +215,7 @@ export function getConfigById(id: number): AIConfig | null {
     baseUrl: row.baseUrl,
     apiKey: row.apiKey,
     model: models[0] || '',
+    configId: row.id,
     // ★ 单 001: 带上 settings (bailian 的默认音色等); 其它 provider 不读它 → 零影响
     settings,
   }

@@ -60,7 +60,9 @@ export const MODERATION_ARCHIVE_SECTION_HEADER = '【本次使用的角色档案
 import { buildNegativePrompt } from './negative-prompt-presets.js'
 import { providerSupportsNegativePrompt } from './adapters/negative-prompt-support.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护 (mask / restore / 去标签)
-import { maskScreenText, restoreScreenText, stripScreenTextTags } from '../utils/screen-text.js'
+import { hasChineseOutsideScreenText, hasNonEnglishOutsideScreenText, maskScreenText, restoreScreenText, stripScreenTextTags } from '../utils/screen-text.js'
+// ★ msg-20261211-008: 生图模型解析的【单一事实源】(纯函数, 可离线断言)
+import { resolveImageModel, type ImageModelFacts } from '../utils/image-model-policy.js'
 // ★ msg-20261207-023: 画风层 —— 固定尾巴按剧集画风走 (单一事实源在 utils/visual-style-prompt.ts)
 import { LEGACY_CINEMATIC_TAIL } from '../utils/visual-style-prompt.js'
 
@@ -90,6 +92,55 @@ interface GenerateImageParams {
   configId?: number
 }
 
+/**
+ * ★ msg-20261211-008: 本集锁定的生图配置 —— 按 storyboard 反查 episode.image_config_id。
+ * 改前只有 route 层会回落（镜头图/角色/道具/场景 route 都传了），任何一个入口漏传
+ *   就直接落到 getActiveConfig ⇒ 同一集里出现两套模型代次。
+ */
+function resolveEpisodeLockedImageConfigId(storyboardId?: number): number | null {
+  if (!storyboardId) return null
+  const [sb] = db.select().from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+  if (!sb) return null
+  const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, sb.episodeId)).all()
+  if (ep?.imageConfigId == null) return null
+  return ep.imageConfigId
+}
+
+/**
+ * ★ msg-20261211-008: prompt 语言出口统一英文 —— 【落库前】翻译。
+ *
+ * 【为什么】改前库里存的是【中文 rewrite 原文】（英文只活在 worker 的内存里）：
+ *   生产 ep40 实测 75 条生图记录里有 5 条落库 prompt 正文是中文
+ *   （image_generations 912/914/921/964/970）⇒ 同一集里有的帧正文是中文、有的帧是英文，
+ *   038 的 prompt 查看/编辑框显示的就是落库这一份。
+ * ★ 口径: 中文只在【内部/诊断】用途（flow-log 里留原文），落库的与送模型的都必须是英文。
+ * ★ 翻译不成 ⇒ 抛错中止（绝不把中文 prompt 落库或送给模型）。
+ */
+async function ensureEnglishPrompt(prompt: string): Promise<string> {
+  const text = String(prompt || '')
+  if (!text || !hasNonEnglishOutsideScreenText(text)) return text
+  // ★ 画面内文字 (<screen_text>…</screen_text>) 是画面里要显示的中文 ⇒ 翻译时挖掉, 译完还原
+  const masked = maskScreenText(text)
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const out = restoreScreenText(await translateImagePromptToEnglish(masked.text), masked.items)
+      if (!hasChineseOutsideScreenText(out)) {
+        // ★ 诊断留痕: 原文(中文)只进 flow-log, 不进库（库里存的是英文那一份）
+        logTaskProgress('ImageTask', 'prompt-translated', {
+          attempt,
+          original: truncateForLog(text),
+          translated: truncateForLog(out),
+        })
+        return out
+      }
+      logTaskWarn('ImageTask', 'translation-not-english', { attempt })
+    } catch (err: any) {
+      logTaskWarn('ImageTask', 'translation-failed', { attempt, error: err.message })
+    }
+  }
+  throw new Error('提示词翻译成英文失败（已重试 1 次）—— 本次生图已中止（不把中文 prompt 落库或送给模型）')
+}
+
 export async function generateImage(params: GenerateImageParams): Promise<number> {
   const ts = now()
   // ★ Sprint 58 (PM msg-20261124-226): 生效顺序 (Q1=A 拍板)
@@ -101,17 +152,40 @@ export async function generateImage(params: GenerateImageParams): Promise<number
   //   ★ 放 service 层 → 角色/场景/道具/镜头/宫格/批量 七个入口一次覆盖。
   const explicitModel = (params.model || '').trim()
   const globalDefault = explicitModel ? null : getGlobalDefaultModel('image')
-  const effectiveConfigId = globalDefault ? globalDefault.configId : (params.configId ?? undefined)
-  const config = effectiveConfigId
-    ? getConfigById(effectiveConfigId)
-    : getActiveConfig('image')
+  // ★ msg-20261211-008: 【本集锁定的配置】—— route 层没传时, service 层自己按 storyboard 反查
+  //   (改前: 没传就直接落到 getActiveConfig ⇒ 同一集里传了/没传 configId 的入口落到两套配置 = 两代模型混排)
+  const episodeLockedConfigId = params.configId ?? resolveEpisodeLockedImageConfigId(params.storyboardId)
+  const episodeLockedCfg = episodeLockedConfigId != null ? getConfigById(episodeLockedConfigId) : null
+  // 现有回落: 只有真的要用它时才去查（getActiveConfig 会写 flow-log）
+  const activeCfg = (episodeLockedConfigId == null || params.configId == null) ? getActiveConfig('image') : null
+  // ★ msg-20261211-008: 模型/配置解析收敛到【单一事实源】(utils/image-model-policy.ts)
+  //   生效顺序 = 页面显式选择 > 全局默认 > 本集锁定 > 现有回落 (PM 2026-12-12 拍板)
+  const modelFacts: ImageModelFacts = {
+    explicitModel: explicitModel || null,
+    explicitConfigId: params.configId ?? null,
+    globalDefault: globalDefault ? { configId: globalDefault.configId, model: globalDefault.model } : null,
+    episodeLockedConfigId: episodeLockedCfg?.configId ?? null,
+    activeConfigId: activeCfg?.configId ?? null,
+    configModels: {
+      ...(episodeLockedCfg ? { [episodeLockedCfg.configId as number]: episodeLockedCfg.model } : {}),
+      ...(activeCfg ? { [activeCfg.configId as number]: activeCfg.model } : {}),
+    },
+  }
+  const resolution = resolveImageModel(modelFacts)
+  const config = resolution.configId != null ? getConfigById(resolution.configId) : activeCfg
   if (!config) {
     throw new Error(globalDefault
       ? `全局图片默认指向的配置 (id=${globalDefault.configId}) 不可用 (可能已停用) —— 请到设置页改默认模型配置`
       : 'No active image AI config')
   }
   // ★ 落库的 model 必须反映【实际生效】的那一套 (不是清单第一个)
-  const effectiveModel = explicitModel || globalDefault?.model || config.model
+  const effectiveModel = resolution.model
+  logTaskProgress('ImageTask', 'model-resolved', {
+    source: resolution.source,
+    configId: resolution.configId,
+    model: effectiveModel,
+    provider: config.provider,
+  })
 
   // ★ 单 002 T3: 没传 size → 按【剧集画幅】映射尺寸 (9:16 → 1080x1920; 16:9 → 1920x1080 = 改动前默认)
   //   dramaId 缺失时按 storyboardId 反查 (各入口本来就传了 dramaId, 这里只兜底)
@@ -128,13 +202,16 @@ export async function generateImage(params: GenerateImageParams): Promise<number
   const negativeListProbe = stripNegativeListPhrases(params.prompt)
   const effectiveNegativePrompt = mergeNegativePrompts(negativeBase, negativeListProbe.stripped)
 
+  // ★ msg-20261211-008: 【落库前】把 prompt 翻成英文 —— 落库的那份与送模型的那份都是英文
+  const promptForDb = await ensureEnglishPrompt(params.prompt)
+
   const res = db.insert(schema.imageGenerations).values({
     storyboardId: params.storyboardId,
     dramaId: params.dramaId,
     sceneId: params.sceneId,
     characterId: params.characterId,
     propId: params.propId,
-    prompt: params.prompt,
+    prompt: promptForDb,
     negativePrompt: effectiveNegativePrompt,
     model: effectiveModel,
     provider: config.provider,
@@ -307,7 +384,8 @@ async function resolveBasePrompt(
   // 中文/日文等非英文 prompt 在大多数 diffusion 模型上效果差,翻译成英文提升出图质量。
   // 跟 video-generation.ts:113 同模式;失败 non-fatal,fallback 到原文。
   let finalPrompt = genRecord?.prompt || ''
-  if (finalPrompt && hasNonEnglishChars(finalPrompt)) {
+  // ★ msg-20261211-008: 翻译闸门只看【画面内文字之外】的非英文（<screen_text> 里的中文是允许的, 不重复翻译）
+  if (finalPrompt && hasNonEnglishOutsideScreenText(finalPrompt)) {
     if (promptCache.english) {
       // ★ msg-20261207-027: 软化重试复用第一次的翻译结果 ⇒ 不重复调文本模型 (不多烧一次额度)
       finalPrompt = promptCache.english
@@ -315,16 +393,32 @@ async function resolveBasePrompt(
       // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字 (<screen_text> 块) 先换成 ASCII 占位符,
       //   翻译完再还原 —— 否则手机屏上的「501，王阿姨…」会被翻成英文, 剧情线索读不出来。
       const maskedScreen = maskScreenText(finalPrompt)
-      try {
-        logTaskProgress('ImageTask', 'translating-prompt', { id, original: truncateForLog(finalPrompt) })
-        finalPrompt = await translateImagePromptToEnglish(maskedScreen.text)
-        finalPrompt = restoreScreenText(finalPrompt, maskedScreen.items)
-        promptCache.english = finalPrompt
-        logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
-      } catch (err: any) {
-        logTaskWarn('ImageTask', 'translation-failed', { id, error: err.message })
-        // translation failure is non-fatal, fall through with original prompt
+      let translated = ''
+      // ★ msg-20261211-008: 翻译最多试 2 次（1 次重试）—— 翻译不成就不算成功
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          logTaskProgress('ImageTask', 'translating-prompt', { id, attempt, original: truncateForLog(finalPrompt) })
+          const out = restoreScreenText(await translateImagePromptToEnglish(maskedScreen.text), maskedScreen.items)
+          if (hasChineseOutsideScreenText(out)) {
+            // ★ 翻译结果里画面内文字之外还有中文 ⇒ 不算翻译成功（重试一次）
+            logTaskWarn('ImageTask', 'translation-not-english', { id, attempt })
+            continue
+          }
+          translated = out
+          break
+        } catch (err: any) {
+          logTaskWarn('ImageTask', 'translation-failed', { id, attempt, error: err.message })
+        }
       }
+      if (!translated) {
+        // ★ msg-20261211-008: 翻译不成 ⇒ 绝不把中文 prompt 送给模型（改前是 non-fatal, 直接送中文原文）
+        throw new Error('提示词翻译成英文失败（已重试 1 次）—— 本次生图已中止（不把中文 prompt 送给模型）')
+      }
+      finalPrompt = translated
+      promptCache.english = finalPrompt
+      logTaskProgress('ImageTask', 'translated-prompt', { id, translated: truncateForLog(finalPrompt) })
+      // ★ msg-20261211-008: 这里【不写回库里】—— 027/004 的守护: 库里的原文不许被改写。
+      //   落库那一份在【insert 之前】就已经翻成英文了（见 ensureEnglishPrompt）；这一段只是老数据/其它入口的安全网。
     }
   }
   // ★ Sprint 31: 去掉 <screen_text> 标签, 只留中文原文发给图片模型 (模型看到的是干净的文字, 不是标签)

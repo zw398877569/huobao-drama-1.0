@@ -957,6 +957,32 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 接线：后端 `image-generation.ts`（镜头图最终 prompt）与 `video-generation.ts`（视频 prompt）。
 断言：`cd backend && npx tsx ../scripts/assert/assert-text-tokens-and-continuity-20261211-006.ts`
 
+### ★ 生图模型解析 + prompt 语言出口（msg-20261211-008）
+
+> 2026-12-12 PM 拍板：生效顺序 = **页面显式选择 > 全局默认 > 本集锁定的配置 > 现有回落**
+> （与 `~/.codex/AGENTS.md`【全局默认模型的生效顺序】逐字一致）；
+> AC3③ 改述为『**无全局默认时, 本集锁定的配置仍然生效**』。
+
+**① 模型解析收敛到单一事实源**（`backend/src/utils/image-model-policy.ts` 的 `resolveImageModel()`，纯函数）：
+| 档位 | 来源 | 说明 |
+|---|---|---|
+| ① | 页面显式选择 | 用户选的模型原样生效（配置没给就用现有回落） |
+| ② | 全局默认 | 连配置一起换（换模型常常要换 provider） |
+| ③ | 本集锁定的配置 | `episodes.image_config_id`；**route 层没传时 service 层自己按 storyboard 反查**（七个入口一次覆盖） |
+| ④ | 现有回落 | 激活配置的清单第一个模型 |
+
+★ 改前：入口没传 `configId` 就直接落到 `getActiveConfig` ⇒ 同一集里两套代次混排
+（生产 ep40 实测 75 条生成记录：`gpt-image-2.5` × 67 / `gpt-image-2.6` × 7 / 另一 provider × 1）。
+★ 落库的 `model` 恒等于解析结果；解析来源（哪一档生效）进 flow-log（`ImageTask/model-resolved`）。
+
+**② prompt 语言出口统一英文**：
+- 翻译闸门只看**画面内文字之外**的非英文（`<screen_text>` 里的中文是画面里要显示的文字 ⇒ 允许存在）；
+- 翻译**最多试 2 次**；翻译结果里仍有中文 ⇒ 不算成功（重试）；
+- ★ 翻译不成 ⇒ **中止本次生图**，绝不把中文 prompt 送给模型（改前是 non-fatal 直接送中文原文）；
+- ★ **落库的 prompt 也更新成英文**（改前库里存的是中文 rewrite 原文：生产 ep40 有 5 条
+  `image_generations` 912/914/921/964/970 ⇒ 038 的 prompt 查看/编辑框显示的就是它，
+  同一集里有的帧正文是中文、有的帧是英文）。
+
 ### ★ 参考图 canonical 化 + 语义标签（msg-20261211-005）
 
 > 2026-12-11 用户拍板 D5：**每个场景/道具定唯一 canonical 参考图，全片统一引用，禁两版并存；参考图清单补语义标签**。
