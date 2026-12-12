@@ -16,6 +16,7 @@ import { execSync } from 'node:child_process'
 import {
   canonicalizeReferencePaths,
   canonicalLabel,
+  buildCanonicalReferenceCatalogFromRows,
   type CanonicalCatalogEntry,
 } from '../../backend/src/services/canonical-references.ts'
 import {
@@ -101,8 +102,9 @@ async function main() {
   check('B3 组装那一刻才做 canonical 解析（重新生成即生效）',
     /canonicalizeReferencePaths\(resolvedReferenceImages, catalog\)/.test(imgGenSrc))
   check('B4 canonical 目录覆盖 场景/道具/角色立绘/面部三视图 四类',
-    /kind: 'scene'/.test(imgGenSrc) && /kind: 'prop'/.test(imgGenSrc)
-    && /kind: 'character'/.test(imgGenSrc) && /kind: 'face_sheet'/.test(imgGenSrc))
+    /kind: 'scene'/.test(canonSrc) && /kind: 'prop'/.test(canonSrc)
+    && /kind: 'character'/.test(canonSrc) && /kind: 'face_sheet'/.test(canonSrc)
+    && /buildCanonicalReferenceCatalogFromRows\(/.test(imgGenSrc))
 
   // ── C 语义标签 (AC3) ───────────────────────────────────────────────────
   group('C 语义标签 (AC3)')
@@ -150,6 +152,60 @@ async function main() {
     !/^\s*import\s/m.test(canonSrc) && !/^\s*import\s/m.test(labelSrc))
   check('E2 没有新增端点',
     !/app\.(get|post|put|patch|delete)\('\/?videos/.test(imgGenSrc))
+
+
+  // ── ★ QA 追加验收项: 面部三视图引用不许被【角色立绘】条目认领 ──────────────
+  group('★ QA 追加项: 脸图引用不被 canonical 吃掉')
+
+  /* ★ 生产真实路径 (ep40, 2026-12-11 实际送模型的参考图清单) */
+  const FACE_URL = 'static/images/55abc35e-de48-4615-97d1-d2dc852ff855.png'      // characters 91 的 face_image_url
+  const FULL_SHEET_URL = 'static/images/bb4dcef9-9dd1-4ae2-b921-b7f635e6bf99.png' // characters 91 的 image_url (全身三视图)
+  const PROP_OLD = 'static/images/4a6e979e-d414-4f8d-b149-8c2dde830dfd.png'       // 羊毫彩笔 旧版本
+  const PROP_NOW = 'static/images/7383aaff-8f68-488c-b84e-b15a7e806eb2.png'        // 羊毫彩笔 当前版本
+  const FACE_URL_2 = 'static/images/09ce3116-3b64-4638-a71f-adc60ec8b6d1.png'      // 另一条镜的脸图引用
+
+  /* ★ 生产形态的素材目录: 脸图产出行【也带 character_id】(真实情况) */
+  const PROD_CATALOG = buildCanonicalReferenceCatalogFromRows({
+    scenes: [{ id: 96, location: '城南·旧屋', imageUrl: 'static/images/a07a748e-3b59-4125-8ee0-def74b40139f.png' }],
+    props: [{ id: 108, name: '羊毫彩笔', imageUrl: PROP_NOW }],
+    characters: [{ id: 91, name: '画皮女', imageUrl: FULL_SHEET_URL, faceImageUrl: FACE_URL }],
+    history: [
+      { characterId: 91, imageType: 'face_sheet', localPath: FACE_URL },
+      { propId: 108, localPath: PROP_OLD },
+    ],
+  })
+
+  check('★ 角色条目的历史路径不认领面部三视图的产出行（根因修复）',
+    !PROD_CATALOG.some(e => e.kind === 'character' && (e.paths || []).includes(FACE_URL)))
+  check('★ 面部三视图条目自己认领脸图路径',
+    PROD_CATALOG.some(e => e.kind === 'face_sheet' && e.canonicalPath === FACE_URL))
+
+  {
+    const r = canonicalizeReferencePaths([FACE_URL], PROD_CATALOG)
+    check('★ ① 生产 characters id=91 的 face_image_url ⇒ canonical 化后仍是脸图、replaced 为空',
+      r.paths.length === 1 && r.paths[0] === FACE_URL && r.replaced.length === 0, { paths: r.paths, replaced: r.replaced })
+  }
+
+  {
+    // ★ 生产真实参考图清单 (gen 963/965/966: 6 张, 含脸图 + 彩笔旧版本)
+    const PROD_LIST = [
+      'static/images/bba3a693-f094-499f-bed1-822c1badbf8a.png',
+      FULL_SHEET_URL,
+      'static/images/a07a748e-3b59-4125-8ee0-def74b40139f.png',
+      PROP_OLD,
+      'static/images/f55dfd1d-342e-49c4-ba04-e633b931a7f7.png',
+      FACE_URL_2,
+    ]
+    const r = canonicalizeReferencePaths(PROD_LIST, PROD_CATALOG)
+    check('★ ② 脸图引用仍在（不被换成全身立绘）',
+      r.paths.includes(FACE_URL_2) && !r.replaced.some(x => x.from === FACE_URL_2), { replaced: r.replaced })
+    check('★ ② 脸图不与全身立绘去重（不静默少一张）',
+      r.paths.filter(p => p === FULL_SHEET_URL).length === 1 && r.paths.filter(p => p === FACE_URL_2).length === 1, { paths: r.paths })
+    check('★ ② 道具旧版本 → 当前版本 的替换仍然生效（4a6e979e → 7383aaff）',
+      r.replaced.some(x => x.from === PROP_OLD && x.to === PROP_NOW && x.kind === 'prop'), { replaced: r.replaced })
+    check('★ ③ 这三条镜的参考图张数回到 6（不静默少 1 张）',
+      r.paths.length === PROD_LIST.length, { before: PROD_LIST.length, after: r.paths.length })
+  }
 
   // ── F spec 同步 (AC6) ───────────────────────────────────────────────────
   group('F spec 同步 (AC6)')

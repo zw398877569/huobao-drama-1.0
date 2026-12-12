@@ -13,6 +13,7 @@ import {
 import {
   canonicalizeReferencePaths,
   canonicalLabel,
+  buildCanonicalReferenceCatalogFromRows,
   type CanonicalCatalogEntry,
 } from './canonical-references.js'
 // ★ 单 msg-20261127-002 T3: 图片尺寸跟随剧集画幅 (9:16 → 竖屏尺寸)
@@ -692,7 +693,6 @@ function getDramaStyle(dramaId?: number | null): string | null {
  */
 async function buildCanonicalReferenceCatalog(dramaId: number | null | undefined): Promise<CanonicalCatalogEntry[]> {
   if (!dramaId) return []
-  const entries: CanonicalCatalogEntry[] = []
   try {
     const scenes = db.select({
       id: schema.scenes.id,
@@ -710,70 +710,21 @@ async function buildCanonicalReferenceCatalog(dramaId: number | null | undefined
       imageUrl: schema.characters.imageUrl,
       faceImageUrl: schema.characters.faceImageUrl,
     }).from(schema.characters).where(eq(schema.characters.dramaId, dramaId)).all() as any[]
-
-    // ★ 历史版本 = image_generations 里该素材的产出记录 (local_path / image_url)
+    // ★ 历史产出记录（同一素材更早的图）
     const history = db.select({
       sceneId: schema.imageGenerations.sceneId,
       propId: schema.imageGenerations.propId,
       characterId: schema.imageGenerations.characterId,
+      imageType: schema.imageGenerations.imageType,
       localPath: schema.imageGenerations.localPath,
       imageUrl: schema.imageGenerations.imageUrl,
     }).from(schema.imageGenerations).all() as any[]
-    const pathsOf = (kind: 'scene' | 'prop' | 'character', id: number): string[] => {
-      const out: string[] = []
-      for (const h of history) {
-        const hit = kind === 'scene' ? h.sceneId === id : kind === 'prop' ? h.propId === id : h.characterId === id
-        if (!hit) continue
-        const p = String(h.localPath || h.imageUrl || '').trim()
-        if (p) out.push(p)
-      }
-      return out
-    }
-
-    for (const s of scenes) {
-      const canonical = String(s.imageUrl || '').trim()
-      if (!canonical) continue
-      entries.push({
-        canonicalPath: canonical,
-        paths: [canonical, ...pathsOf('scene', s.id)],
-        kind: 'scene',
-        label: canonicalLabel('scene', s.location || ''),
-      })
-    }
-    for (const p of props) {
-      const canonical = String(p.imageUrl || '').trim()
-      if (!canonical) continue
-      entries.push({
-        canonicalPath: canonical,
-        paths: [canonical, ...pathsOf('prop', p.id)],
-        kind: 'prop',
-        label: canonicalLabel('prop', p.name || ''),
-      })
-    }
-    for (const c of chars) {
-      const canonical = String(c.imageUrl || '').trim()
-      if (canonical) {
-        entries.push({
-          canonicalPath: canonical,
-          paths: [canonical, ...pathsOf('character', c.id)],
-          kind: 'character',
-          label: canonicalLabel('character', c.name || ''),
-        })
-      }
-      const face = String(c.faceImageUrl || '').trim()
-      if (face) {
-        entries.push({
-          canonicalPath: face,
-          paths: [face],
-          kind: 'face_sheet',
-          label: canonicalLabel('face_sheet', c.name || ''),
-        })
-      }
-    }
+    // ★ 组装逻辑在纯函数里（可离线断言; ★ 脸图产出行不许被角色立绘条目认领）
+    return buildCanonicalReferenceCatalogFromRows({ scenes, props, characters: chars, history })
   } catch (err: any) {
     logTaskWarn('ImageTask', 'canonical-catalog-fail', { dramaId, error: err?.message || String(err) })
+    return []
   }
-  return entries
 }
 
 async function normalizeReferenceImages(raw: string | null | undefined): Promise<string[]> {

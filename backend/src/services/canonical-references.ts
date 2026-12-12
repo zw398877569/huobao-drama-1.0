@@ -63,12 +63,19 @@ export function canonicalizeReferencePaths(
   const input = (paths || []).map(p => String(p || '').trim()).filter(Boolean)
   const entries = (catalog || []).filter(e => e && normalizePath(e.canonicalPath))
   // path → 该素材（一个路径只归一个素材; 素材之间不重叠）
+  // ★ msg-20261211-005 (QA 追加项): 同一条路径被多个素材认领时, 取【更具体】的那个
+  //   (面部三视图 > 角色立绘 > 道具 > 场景) ⇒ 脸图引用不会被角色立绘条目抢走。
+  const KIND_SPECIFICITY: Record<string, number> = { face_sheet: 4, character: 3, prop: 2, scene: 1 }
   const byPath = new Map<string, CanonicalCatalogEntry>()
   for (const e of entries) {
     for (const p of [e.canonicalPath, ...(e.paths || [])]) {
       const key = normalizePath(p)
-      if (!key || byPath.has(key)) continue
-      byPath.set(key, e)
+      if (!key) continue
+      const prev = byPath.get(key)
+      if (!prev) { byPath.set(key, e); continue }
+      const prevRank = KIND_SPECIFICITY[prev.kind] ?? 0
+      const curRank = KIND_SPECIFICITY[e.kind] ?? 0
+      if (curRank > prevRank) byPath.set(key, e)
     }
   }
   const out: string[] = []
@@ -110,4 +117,102 @@ export function canonicalLabel(kind: CanonicalAssetKind, name: string): string {
     case 'face_sheet': return `面部三视图·${n}`
     default: return n
   }
+}
+
+/* ─────────────── catalog 组装（纯函数 · 可离线断言） ─────────────── */
+
+export interface CanonicalSceneRow { id: number; location?: string | null; imageUrl?: string | null }
+export interface CanonicalPropRow { id: number; name?: string | null; imageUrl?: string | null }
+export interface CanonicalCharacterRow {
+  id: number
+  name?: string | null
+  imageUrl?: string | null
+  faceImageUrl?: string | null
+}
+export interface CanonicalHistoryRow {
+  sceneId?: number | null
+  propId?: number | null
+  characterId?: number | null
+  imageType?: string | null
+  localPath?: string | null
+  imageUrl?: string | null
+}
+
+/**
+ * 由【素材当前图 + 历史产出记录】组装 canonical 目录。
+ *
+ * ★ msg-20261211-005 (QA 追加项): 角色条目的历史路径【不许认领面部三视图的产出行】
+ *   —— 脸图生成行也带 character_id, 不排除的话脸图路径会被角色立绘条目认领 ⇒
+ *   canonical 化时脸图引用被换成全身立绘、再被去重丢掉 ⇒ 那条镜的参考图少一张、脸图挂载消失。
+ *   ⇒ 全身立绘与面部三视图是两种不同素材, 各认各的。
+ */
+export function buildCanonicalReferenceCatalogFromRows(input: {
+  scenes: CanonicalSceneRow[]
+  props: CanonicalPropRow[]
+  characters: CanonicalCharacterRow[]
+  history: CanonicalHistoryRow[]
+}): CanonicalCatalogEntry[] {
+  const entries: CanonicalCatalogEntry[] = []
+  const history = input.history || []
+
+  const pathsOf = (
+    kind: 'scene' | 'prop' | 'character' | 'face_sheet',
+    id: number,
+  ): string[] => {
+    const out: string[] = []
+    for (const h of history) {
+      const hit = kind === 'scene' ? h.sceneId === id
+        : kind === 'prop' ? h.propId === id
+        : kind === 'face_sheet' ? (h.characterId === id && String(h.imageType || '') === 'face_sheet')
+        : h.characterId === id
+      if (!hit) continue
+      // ★ 角色条目的历史不许认领脸图产出行
+      if (kind === 'character' && String(h.imageType || '') === 'face_sheet') continue
+      const p = String(h.localPath || h.imageUrl || '').trim()
+      if (p) out.push(p)
+    }
+    return out
+  }
+
+  for (const s of input.scenes || []) {
+    const canonical = String(s.imageUrl || '').trim()
+    if (!canonical) continue
+    entries.push({
+      canonicalPath: canonical,
+      paths: [canonical, ...pathsOf('scene', s.id)],
+      kind: 'scene',
+      label: canonicalLabel('scene', s.location || ''),
+    })
+  }
+  for (const pr of input.props || []) {
+    const canonical = String(pr.imageUrl || '').trim()
+    if (!canonical) continue
+    entries.push({
+      canonicalPath: canonical,
+      paths: [canonical, ...pathsOf('prop', pr.id)],
+      kind: 'prop',
+      label: canonicalLabel('prop', pr.name || ''),
+    })
+  }
+  for (const c of input.characters || []) {
+    const canonical = String(c.imageUrl || '').trim()
+    if (canonical) {
+      entries.push({
+        canonicalPath: canonical,
+        paths: [canonical, ...pathsOf('character', c.id)],
+        kind: 'character',
+        label: canonicalLabel('character', c.name || ''),
+      })
+    }
+    const face = String(c.faceImageUrl || '').trim()
+    if (face) {
+      entries.push({
+        canonicalPath: face,
+        paths: [face, ...pathsOf('face_sheet', c.id)],
+        kind: 'face_sheet',
+        label: canonicalLabel('face_sheet', c.name || ''),
+      })
+    }
+  }
+  return entries
 }
