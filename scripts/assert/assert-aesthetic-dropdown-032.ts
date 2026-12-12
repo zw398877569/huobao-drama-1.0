@@ -191,21 +191,92 @@ check('剧集页逐字未改 (chip 文案 / 19 图网格 / 画风下拉 一律�
 // ★ msg-20261211-007 (AC3): 画风库的口径变了 —— ① 新增【聊斋怪谈】preset (共 20 个)
 //   ② 固定尾巴不再无条件追加（写实/电影感/邵氏的 suffix 置空, 画风 token 承载观感）。
 //   ⇒ 整文件比对必然红 ⇒ 改成【语义比对】: 既有 19 个 preset 的 label/hint/keywords/tokens/conflictWords 逐字未改。
-const presetIdentity = (src: string) => {
+// ★ qa-20261212-001: 语义比对要覆盖【多行字段的完整值】——
+//   旧实现只取每个字段的【首行】(正则 [^\n]*)⇒ shotTokens / characterTokens /
+//   keywords / conflictWords 的续行（多行数组的后续项）不再被钉住 ⇒ 守护洞。
+//   现在取值走「从字段行一直到下一个字段行」，并剔掉整行注释（注释不属于字段值）。
+const PRESET_FIELDS = ['label', 'hint', 'keywords', 'shotTokens', 'characterTokens', 'photorealFamily', 'conflictWords']
+const presetIdentity = (src: string): Record<string, Record<string, string>> => {
+  const out: Record<string, Record<string, string>> = {}
+  const re = /slug: '([^']+)'([\s\S]*?)(?=\n  \{|\n\])/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(src)) !== null) {
+    const fields: Record<string, string[]> = {}
+    let cur: string | null = null
+    for (const line of m[2].split('\n')) {
+      const fm = line.match(/^\s*([A-Za-z_]\w*):(.*)$/)
+      if (fm) { cur = fm[1]; fields[cur] = [fm[2]] }
+      else if (cur) fields[cur].push(line)
+    }
+    const kept: Record<string, string> = {}
+    for (const f of PRESET_FIELDS) {
+      if (!fields[f]) continue
+      kept[f] = fields[f].filter(l => !/^\s*\/\//.test(l)).join('\n').trim()
+    }
+    out[m[1]] = kept
+  }
+  return out
+}
+/** 旧实现（只取首行）—— 留作【自证对照】: 它发现不了续行漂移 */
+const legacyPresetIdentity = (src: string): Record<string, string> => {
   const out: Record<string, string> = {}
   const re = /slug: '([^']+)'([\s\S]*?)(?=\n  \{|\n\])/g
   let m: RegExpExecArray | null
   while ((m = re.exec(src)) !== null) {
-    const keep = (m[2].match(/(label|hint|keywords|shotTokens|characterTokens|photorealFamily|conflictWords):[^\n]*/g) || []).join('\n')
-    out[m[1]] = keep
+    out[m[1]] = (m[2].match(/(label|hint|keywords|shotTokens|characterTokens|photorealFamily|conflictWords):[^\n]*/g) || []).join('\n')
   }
   return out
 }
 const basePresetIdentity = presetIdentity(fileAt(base, 'backend/src/utils/visual-style-prompt.ts'))
 const nowPresetIdentity = presetIdentity(readSrc('backend/src/utils/visual-style-prompt.ts'))
-check('★ 既有 19 个画风预设逐字未改 (label/hint/keywords/tokens/conflictWords)',
-  Object.keys(basePresetIdentity).every(slug => nowPresetIdentity[slug] === basePresetIdentity[slug]),
-  { base: Object.keys(basePresetIdentity).length, now: Object.keys(nowPresetIdentity).length })
+const presetDrift = (a: Record<string, Record<string, string>>, b: Record<string, Record<string, string>>) => {
+  const out: Array<{ slug: string; field: string; base: string; now: string }> = []
+  for (const slug of Object.keys(a)) {
+    for (const f of PRESET_FIELDS) {
+      const x = a[slug][f] ?? ''
+      const y = b[slug][f] ?? ''
+      if (x !== y) out.push({ slug, field: f, base: x.slice(0, 120), now: y.slice(0, 120) })
+    }
+  }
+  return out
+}
+const basePresetDrift = presetDrift(basePresetIdentity, nowPresetIdentity)
+check('★ 既有 19 个画风预设逐字未改 (label/hint/keywords/tokens/conflictWords, 含多行字段续行)',
+  basePresetDrift.length === 0,
+  { base: Object.keys(basePresetIdentity).length, now: Object.keys(nowPresetIdentity).length, drift: basePresetDrift.slice(0, 3) })
+// ── ★ qa-20261212-001 自证: 多行字段续行漂移必须被断言发现 ─────────────────────────
+group('★ qa-20261212-001 自证: 注入漂移 ⇒ 断言必须变红')
+{
+  const nowSrc = readSrc('backend/src/utils/visual-style-prompt.ts')
+  /* 注入 A: realistic 的 shotTokens 续行（不动首行） */
+  const injectShotTokens = (src: string) => src.replace(
+    "shotTokens: 'photorealistic cinematography, natural lighting, realistic film still',",
+    "shotTokens: 'photorealistic cinematography, natural lighting, realistic film still',\n      '35mm grain',")
+  /* 注入 B: 多行 conflictWords 数组的续行加一项 */
+  const injectConflict = (src: string) => src.replace(
+    "      '邵氏', '老港片',",
+    "      '邵氏', '老港片', 'injected-drift-term',")
+  const driftOn = (slug: string, a: Record<string, Record<string, string>>, b: Record<string, Record<string, string>>) =>
+    PRESET_FIELDS.some(f => (a[slug][f] ?? '') !== (b[slug][f] ?? ''))
+  const injShot = injectShotTokens(nowSrc)
+  const injConflict = injectConflict(nowSrc)
+  check('★ 自证: 注入 realistic 的 shotTokens 续行 ⇒ 断言能发现',
+    injShot !== nowSrc && driftOn('realistic', presetIdentity(injShot), presetIdentity(nowSrc)),
+    { injected: injShot !== nowSrc })
+  check('★ 自证: 向多行 conflictWords 数组续行加一项 ⇒ 断言能发现',
+    injConflict !== nowSrc && driftOn('shaw', presetIdentity(injConflict), presetIdentity(nowSrc)),
+    { injected: injConflict !== nowSrc })
+  check('★ 自证: 旧实现（只取首行）对同样注入发现不了 ⇒ 洞确实在续行（本次修的就是它）',
+    legacyPresetIdentity(injShot)['realistic'] === legacyPresetIdentity(nowSrc)['realistic']
+    && legacyPresetIdentity(injConflict)['shaw'] === legacyPresetIdentity(nowSrc)['shaw'])
+  check('★ 自证: 注入确实改动了源码（不是空改）',
+    injShot.length > nowSrc.length && injConflict.length > nowSrc.length,
+    { shot: injShot.length - nowSrc.length, conflict: injConflict.length - nowSrc.length })
+  check('★ 自证: 多行字段的续行确实被取到（非头行字段也有内容）',
+    (presetIdentity(injConflict)['shaw']['conflictWords'] ?? '').includes('injected-drift-term')
+    && (presetIdentity(injShot)['realistic']['shotTokens'] ?? '').includes('35mm grain'))
+}
+
 check('★ 新增 1 个画风预设 folk-horror（总数 20, 排在末尾 ⇒ 空画风回落仍是写实）',
   Object.keys(nowPresetIdentity).length === 20 && !!nowPresetIdentity['folk-horror']
   && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
