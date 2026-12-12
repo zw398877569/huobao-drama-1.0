@@ -921,6 +921,13 @@ ep40 镜 13 =「纸窗上的女子轮廓始终不动。王生蹲到窗下…」�
 **① 地名只有一个 token**：城南巷子 = `Chengnan lane`，旧屋 = `old house`。
 （改前同一地点 5 种写法并存：south city 23 次 / city south 3 / Chengdu south 2 / Chengnan lane 2 / southern town 1。）
 
+**①-2 地名 token 按【语义】判定**（2026-12-12 QA 追加项⑥）：
+词表（`south city` / `city south` / `Chengdu south` / `southern town` / `south of the city`）之外，
+生产里还有 `southern city` 这类同义写法 ⇒ 同一集里 `Chengnan lane` 与 `southern city` 并存。
+⇒ 城南/南城改为**语义级判定**（`southern/south + city|town|district|…`、`city south` / `city's south`、
+`Chengdu south`、`southern part of the city`），**旧城市写法零残留**；
+★ `old house` 是另一个 token，**逐字保留**（不许被一起改写）。
+
 **② 青色只译 `emerald`**：中文『青/翠』的语境一律产出 emerald，不产生 cyan
 （改前镜28 同时出现 cyan 与 jade/emerald/teal）。★ 中文源里没有『青/翠』时一个词都不改
 （与青无关的英文语境不受影响）。

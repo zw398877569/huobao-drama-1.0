@@ -27,6 +27,7 @@ import {
   CONTINUITY_CLASS_B_MARKERS,
   CONTINUITY_B_STRONG_ANCHORS,
   CONTINUITY_B_WEAK_ANCHORS,
+  PLACE_SEMANTIC_RULES,
 } from '../../backend/src/utils/text-token-consistency.ts'
 
 let pass = 0
@@ -314,6 +315,64 @@ async function main() {
       && /B_NEGATION_CUE_RE/.test(modSrc) && /B_CONTENT_SCOPE_RE/.test(modSrc))
     check('⑤ 登记词表仍在（兼容旧口径）',
       CONTINUITY_CLASS_B_MARKERS.some(m => /without copying/.test(m)), CONTINUITY_CLASS_B_MARKERS)
+  }
+
+
+  // ── ★ QA 追加项⑥: 地名 token 语义级判定（southern city 等同义写法）────────
+  group('★ QA 追加项⑥: 地名 token 语义命中（southern city → Chengnan lane）')
+  {
+    /* 语义级扫描口径（旧城市写法）—— 与追加项⑤ 同一套思路：不只看登记词表 */
+    const OLD_CITY_SCAN = /\b(?:southern|south)\s+(?:city|town|district|quarter|section|area|zone|outskirts|side|part)\b|\b(?:city|town)(?:'s|s')?\s+southern?\b|\bsouth\s+(?:of|side\s+of)\s+(?:the\s+)?(?:city|town)\b|\b(?:Chengdu|Chengdong)\s+southern?\b/i
+    const fixture = JSON.parse(read('scripts/assert/fixtures/ep40-image-prompts-20261211-006.json')) as Array<{ id: number; sb: number; prompt: string }>
+    const byId = new Map(fixture.map(r => [r.id, r]))
+    /* ★ QA 点名 5 条（889/894/907/946/950）；生产实测还有第 6 条 915 —— 一并覆盖 */
+    for (const id of [889, 894, 907, 915, 946, 950]) {
+      const row = byId.get(id)
+      const out = row ? normalizePlaceTokens(row.prompt) : { text: '', applied: [] }
+      check(`⑥ 生产 id=${id}${row ? `（sb ${row.sb}）` : ''} ⇒ 'southern city' 归一为 '${PLACE_TOKEN_ALLEY}'`,
+        !!row && !/southern city/i.test(out.text) && out.text.includes(PLACE_TOKEN_ALLEY),
+        { applied: out.applied })
+    }
+    {
+      /* ★ 生产 75 条 prompt 跑完整链（地名 → 青色 → 连续性 → 景别去重 → 长度上限） */
+      const SPACE = new Set([1354, 1358, 1361, 1365, 1367])
+      const CHAR_ENTRY = new Set([1372, 1376])
+      const residual: Array<{ id: number; hit: string }> = []
+      let oldHouseBefore = 0
+      let oldHouseAfterPlace = 0
+      let oldHouseAfterChain = 0
+      for (const row of fixture) {
+        const kind = SPACE.has(row.sb) ? 'space' : CHAR_ENTRY.has(row.sb) ? 'character_entry' : ''
+        const placed = normalizePlaceTokens(row.prompt).text
+        let t = placed
+        t = normalizeJadeColorToken(t, { chineseSource: '' }).text
+        t = applyContinuitySingleSource(t, { transitionKind: kind }).text
+        t = dedupeFramingPhrases(t).text
+        t = enforcePromptLength(t, { limit: 2200 }).text
+        const m = t.match(OLD_CITY_SCAN)
+        if (m) residual.push({ id: row.id, hit: m[0] })
+        oldHouseBefore += (row.prompt.match(/old house/gi) || []).length
+        oldHouseAfterPlace += (placed.match(/old house/gi) || []).length
+        oldHouseAfterChain += (t.match(/old house/gi) || []).length
+      }
+      check('⑥ ★ 生产 75 条 prompt 跑完整链 ⇒ 旧城市写法语义级扫描零残留',
+        residual.length === 0, { residual: residual.slice(0, 5), scanned: fixture.length })
+      check('⑥ 扫描不是空跑（生产 fixture 里确实存在旧城市写法）',
+        fixture.some(r => OLD_CITY_SCAN.test(r.prompt)), { scanned: fixture.length })
+      check(`⑥ ★ '${PLACE_TOKEN_OLD_HOUSE}' token 逐字保住（地名归一步前后出现次数一致）`,
+        oldHouseAfterPlace === oldHouseBefore && oldHouseBefore > 0,
+        { before: oldHouseBefore, afterPlace: oldHouseAfterPlace, afterChain: oldHouseAfterChain })
+      check('⑥ fixture 覆盖生产 ep40 全部 75 条 prompt',
+        fixture.length === 75, { len: fixture.length })
+    }
+    check('⑥ 源码级: 地名归一真的调用了语义规则表',
+      /PLACE_SEMANTIC_RULES/.test(modSrc) && /replaceByPatternCI\(out, rule\.pattern/.test(modSrc))
+    check('⑥ 语义规则表覆盖 4 类写法（south of the city / city south / Chengdu south / southern city）',
+      PLACE_SEMANTIC_RULES.length >= 4
+      && PLACE_SEMANTIC_RULES.every(r => r.replacement === PLACE_TOKEN_ALLEY),
+      PLACE_SEMANTIC_RULES.map(r => r.id))
+    check('⑥ 没有地名写法的文本逐字不变（不误伤）',
+      normalizePlaceTokens('a quiet room with a wooden bed').text === 'a quiet room with a wooden bed')
   }
 
   // ── I 自检 ────────────────────────────────────────────────────────────

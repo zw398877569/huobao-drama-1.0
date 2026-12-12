@@ -38,6 +38,59 @@ export const PLACE_TOKEN_RULES: PlaceTokenRule[] = [
   { term: 'south of the city', replacement: PLACE_TOKEN_ALLEY, note: '城南 → Chengnan lane' },
 ]
 
+/* ★ msg-20261211-006 (QA 追加项⑥): 城南/南城 的【语义级】判定 ——
+   词表只覆盖了 5 种写法, 生产里还有 'southern city' 等同义写法 ⇒ 同一集里
+   'Chengnan lane' 与 'southern city' 并存 ⇒ 同一地点出现第 6 种 token。 */
+export interface PlaceTokenSemanticRule {
+  id: string
+  pattern: RegExp
+  replacement: string
+  note?: string
+}
+
+export const PLACE_SEMANTIC_RULES: PlaceTokenSemanticRule[] = [
+  {
+    id: 'south-of-city-phrase',
+    pattern: /\b(?:southern|south)\s+(?:of|side\s+of|part\s+of|quarter\s+of|district\s+of|section\s+of)\s+(?:the\s+)?(?:city|town)\b/gi,
+    replacement: PLACE_TOKEN_ALLEY,
+    note: '城南（southern part of the city / south side of the city）→ Chengnan lane',
+  },
+  {
+    id: 'city-with-south',
+    pattern: /\b(?:city|town)(?:'s|s')?\s+southern?\b/gi,
+    replacement: PLACE_TOKEN_ALLEY,
+    note: "城南（city south / city's south）→ Chengnan lane",
+  },
+  {
+    id: 'proper-noun-south',
+    pattern: /\b(?:Chengdu|Chengdong|Cheng'n?an)\s+southern?\b/gi,
+    replacement: PLACE_TOKEN_ALLEY,
+    note: '城南（Chengdu south）→ Chengnan lane',
+  },
+  {
+    id: 'southern-city-noun',
+    pattern: /\b(?:southern|south)\s+(?:city|town|district|quarter|section|area|zone|outskirts|side|part)\b/gi,
+    replacement: PLACE_TOKEN_ALLEY,
+    note: '城南（southern city / southern town / south district …）→ Chengnan lane',
+  },
+]
+
+/** 按正则替换（保留首字母大写习惯 + 命中计数） */
+function replaceByPatternCI(
+  text: string,
+  pattern: RegExp,
+  replacement: string,
+): { text: string; count: number } {
+  const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g'
+  const re = new RegExp(pattern.source, flags)
+  let count = 0
+  const out = text.replace(re, (m) => {
+    count++
+    return /^[A-Z]/.test(m) ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement
+  })
+  return { text: out, count }
+}
+
 /** ② 青色：中文『青/翠』对应的英文必须只有一个 */
 export const JADE_COLOR_TOKEN = 'emerald'
 export const JADE_COLOR_SOURCE_PATTERN = /[青翠]/
@@ -69,6 +122,15 @@ export function normalizePlaceTokens(text: string): { text: string; applied: Arr
     const r = replaceAllCI(out, rule.term, rule.replacement)
     if (r.count) {
       applied.push({ term: rule.term, replacement: rule.replacement, count: r.count })
+      out = r.text
+    }
+  }
+  // ★ msg-20261211-006 (QA 追加项⑥): 词表之外的同义写法按【语义】命中
+  //   （'southern city' 这类写法不补词表也能归一 ⇒ 同一地点只留一个 token）
+  for (const rule of PLACE_SEMANTIC_RULES) {
+    const r = replaceByPatternCI(out, rule.pattern, rule.replacement)
+    if (r.count) {
+      applied.push({ term: rule.id, replacement: rule.replacement, count: r.count })
       out = r.text
     }
   }
