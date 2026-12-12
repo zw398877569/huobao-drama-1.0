@@ -45,6 +45,8 @@ export const SCARE_WORD_RULES: ScareWordRule[] = [
     note: '绿皮 → 翡翠色皮肤' },
   { id: 'scare-green-shadowed-figure', term: 'green shadowed figure', replacement: 'emerald-tinted shadowed figure',
     note: '绿影人形 → 翡翠色影子人形（ep40 镜13: "green shadowed figure"）' },
+  { id: 'scare-green-shadows', term: 'green shadows', replacement: 'emerald-tinted shadows',
+    note: 'ep40 镜27: "a translucent human-skin-like shell with green shadows visible"' },
   { id: 'scare-green-shadow', term: 'green shadow', replacement: 'emerald-tinted shadow',
     note: '绿影 → 翡翠色影子（保留"皮下那点异样"的观感）' },
   { id: 'scare-deep-red-at-the-tips', term: 'a touch of deep red at the tips', replacement: 'a rust-red accent',
@@ -105,6 +107,52 @@ export const SCARE_WORD_RULES: ScareWordRule[] = [
     note: '深绿 → 深翡翠色' },
   { id: 'scare-green-spectral', term: 'green spectral', replacement: 'emerald spectral',
     note: '绿色的幽灵般的面庞 → 翡翠色的幽灵般的面庞' },
+  { id: 'scare-wet-blue-cloth', term: 'wet blue cloth', replacement: 'water-darkened indigo cloth',
+    note: '★ QA 追加项: ep40 镜27 尾帧 id=969（被内容审核真拦下的那条）的两个触发措辞之一 —— skin resembling wet blue cloth' },
+  { id: 'scare-wet-blue-green-skin', term: 'wet blue-green skin', replacement: 'water-darkened indigo skin',
+    note: 'ep40 镜29: mask-like true face and wet blue-green skin' },
+  { id: 'scare-blue-green-skin', term: 'blue-green skin', replacement: 'indigo skin',
+    note: 'ep40 镜29/镜31: water-soaked blue-green skin' },
+  { id: 'scare-green-mask-like-visage', term: 'green mask-like visage', replacement: 'emerald mask-like visage',
+    note: '★ QA 追加项: ep40 镜30 gen 947（表与软化两边都没接住）' },
+  { id: 'scare-green-cloth', term: 'green cloth', replacement: 'emerald cloth',
+    note: '★ QA 追加项: ep40 镜30 gen 947' },
+  { id: 'scare-green-coloration', term: 'green coloration', replacement: 'emerald coloration',
+    note: '★ QA 追加项: ep40 镜30 gen 947' },
+  { id: 'scare-flesh-colored', term: 'flesh-colored', replacement: 'warm-toned',
+    note: '★ QA 追加项: ep40 镜27 —— flesh-colored outer shell' },
+  { id: 'scare-flesh-toned', term: 'flesh-toned', replacement: 'warm-toned',
+    note: 'ep40 镜27: flesh-toned skin beneath before application' },
+  { id: 'scare-flesh-tone', term: 'flesh tone', replacement: 'warm skin tone',
+    note: 'ep40 镜27: the green color beneath gradually fading to flesh tone' },
+  { id: 'scare-crimson-tips', term: 'crimson tips', replacement: 'rust-red accents',
+    note: '★ QA 追加项: ep40 镜29 —— fine pointed teeth with crimson tips' },
+  { id: 'scare-red-tips', term: 'red tips', replacement: 'rust-red accents',
+    note: 'ep40 镜3/镜4: serrated pointed teeth with red tips' },
+  { id: 'scare-deep-red', term: 'deep red', replacement: 'rust-red',
+    note: 'ep40 镜17/镜23: numerous pointed teeth with deep red at their tips' },
+  { id: 'scare-red-points', term: 'red points', replacement: 'rust-red flecks',
+    note: 'ep40 镜17: red points visible between the pointed teeth' },
+  { id: 'scare-red-spot', term: 'red spot', replacement: 'rust-red fleck',
+    note: 'ep40 镜22/镜23: pointed teeth with a small red spot at the tips' },
+  { id: 'scare-touch-of-red-at-the-tips', term: 'touch of red at the tips', replacement: 'rust-red accent',
+    note: 'ep40 镜9: rows of pointed teeth with a touch of red at the tips' },
+  { id: 'scare-saw-toothed-teeth', term: 'saw-toothed teeth', replacement: 'narrow uneven teeth',
+    note: 'ep40 镜27: saw-toothed teeth with a small red tip' },
+  { id: 'scare-pointed-serrated-teeth', term: 'pointed serrated teeth', replacement: 'narrow uneven teeth',
+    note: 'ep40 镜22/镜26: pointed serrated teeth with a touch of deep red at the tips' },
+  { id: 'scare-jagged-mouth', term: 'jagged mouth', replacement: 'uneven mouth',
+    note: 'ep40 镜31: her green face and jagged mouth reflected on the window paper' },
+  { id: 'scare-green-appearance', term: 'green appearance', replacement: 'emerald appearance',
+    note: 'ep40 镜31: green appearance and colored brush used as shown in the references' },
+  { id: 'scare-tinted-green', term: 'tinted green', replacement: 'tinted emerald',
+    note: 'ep40 镜31: true face tinted green' },
+  { id: 'scare-jade-green', term: 'jade-green', replacement: 'emerald-hued',
+    note: 'ep40 镜7: jade-green face resembling water-soaked blue cloth' },
+  { id: 'scare-green-jade', term: 'green jade', replacement: 'pale jade',
+    note: 'ep40 镜29: a green jade hue faintly visible' },
+  { id: 'scare-faint-green', term: 'faint green', replacement: 'faint emerald',
+    note: 'ep40 镜4/镜22/镜26/镜31: faint green coloration / shadows / cast' },
   { id: 'scare-greenish', term: 'greenish', replacement: 'emerald-tinted',
     note: '发绿的 → 翡翠色调（保留色相）' },
   { id: 'scare-ghostlike', term: 'ghostlike', replacement: 'spectral',
@@ -144,18 +192,33 @@ const SCARE_WORD_RULES_BY_LENGTH: ScareWordRule[] = [...SCARE_WORD_RULES].sort((
 export function replaceScareWords(prompt: string): ScareWordResult {
   let text = String(prompt || '')
   const applied: ScareWordApplied[] = []
-  for (const rule of SCARE_WORD_RULES_BY_LENGTH) {
-    const re = new RegExp(`\\b${escapeRe(rule.term)}\\b`, 'gi')
-    if (!re.test(text)) continue
-    let count = 0
-    text = text.replace(re, (matched) => {
-      count++
-      // ★ 保留首字母大小写（句首的 Green → Emerald）
-      const rep = rule.replacement
-      return /^[A-Z]/.test(matched) ? rep.charAt(0).toUpperCase() + rep.slice(1) : rep
-    })
-    applied.push({ ruleId: rule.id, term: rule.term, replacement: rule.replacement, count })
+  const byRule = new Map<string, ScareWordApplied>()
+  // ★ 最多跑 3 轮: 替换本身可能【造出】新的可命中措辞
+  //   (例: "green ghostly face" → ghostly→spectral ⇒ 变成 "green spectral face" ⇒ 下一轮才接得住)
+  for (let pass = 0; pass < 3; pass++) {
+    let changedThisPass = false
+    for (const rule of SCARE_WORD_RULES_BY_LENGTH) {
+      const re = new RegExp(`\\b${escapeRe(rule.term)}\\b`, 'gi')
+      if (!re.test(text)) continue
+      let count = 0
+      text = text.replace(re, (matched) => {
+        count++
+        // ★ 保留首字母大小写（句首的 Green → Emerald）
+        const rep = rule.replacement
+        return /^[A-Z]/.test(matched) ? rep.charAt(0).toUpperCase() + rep.slice(1) : rep
+      })
+      changedThisPass = true
+      const prev = byRule.get(rule.id)
+      byRule.set(rule.id, {
+        ruleId: rule.id,
+        term: rule.term,
+        replacement: rule.replacement,
+        count: (prev?.count || 0) + count,
+      })
+    }
+    if (!changedThisPass) break
   }
+  for (const entry of byRule.values()) applied.push(entry)
   return { text, applied }
 }
 

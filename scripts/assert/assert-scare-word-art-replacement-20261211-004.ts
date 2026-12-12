@@ -22,6 +22,10 @@ import {
 } from '../../backend/src/utils/image-scare-words.ts'
 import { MAX_MODERATION_RETRIES, softenImagePrompt } from '../../backend/src/utils/image-moderation-soften.ts'
 import { buildFaceSheetPrompt } from '../../backend/src/constants/character-portrait-prompt.ts'
+import REAL_PROMPTS_RAW from './fixtures/scare-words-ep40-prompts.json' with { type: 'json' }
+
+/** ★ 生产真实镜头 prompt 样本（16 条, 逐字; 出自 2026-12-11 的实际送模型文本） */
+const REAL_PROMPTS = REAL_PROMPTS_RAW as Array<{ n: number; kind: string; gid: string; text: string }>
 
 let pass = 0
 let fail = 0
@@ -104,6 +108,35 @@ async function main() {
     })())
   check('B 完全不含惊吓词的 prompt 逐字不变',
     replaceScareWords('a quiet old room with a wooden bed and an oil lamp').text === 'a quiet old room with a wooden bed and an oil lamp')
+
+  // ── ★ QA 追加验收项: 生产真实 prompt 覆盖回归 ─────────────────────────
+  group('★ 生产真实 prompt 覆盖回归 (QA 追加项)')
+
+  /** 改写后【不许残留】的触发型措辞（QA 点名的 + ep40 真实措辞里的同族） */
+  const RESIDUAL_TRIGGERS = [
+    'greenish', 'ghost', 'ghostlike', 'jagged', 'serrated', 'saw-toothed', 'sharp teeth', 'pointed teeth',
+    'blood', 'flesh', 'wet blue cloth', 'green cloth', 'green coloration', 'green mask-like', 'crimson tips',
+    'red tips', 'deep red', 'green skin', 'green face', 'green hands', 'green spectral', 'green ghostly',
+    'green appearance', 'tinted green', 'green jade', 'jade-green', 'green-blue', 'green-toned',
+    'green-tinted', 'green shadow', 'deep green', 'green wet skin', 'green-faced', 'green painted',
+  ]
+  const residualOf = (text: string) => RESIDUAL_TRIGGERS.filter(w => text.toLowerCase().includes(w.toLowerCase()))
+
+  for (const s of REAL_PROMPTS) {
+    const r = replaceScareWords(s.text)
+    const left = residualOf(r.text)
+    check(`★ 镜${s.n} ${s.kind} (id=${s.gid}) ⇒ 改写后零触发词残留`, left.length === 0, { left, text: r.text.slice(0, 240) })
+  }
+  check('★ id=969（ep40 镜27 尾帧, 被内容审核真拦下的那条）逐字断言不含 wet blue cloth',
+    (() => {
+      const s = REAL_PROMPTS.find(x => x.gid === '969')
+      if (!s) return false
+      return !replaceScareWords(s.text).text.toLowerCase().includes('wet blue cloth')
+    })())
+  check('★ 表未覆盖的生产措辞清单为空（QA 当时列的 6 条现已全部进表）',
+    ['green mask-like visage', 'green cloth', 'green coloration', 'wet blue cloth', 'flesh-colored', 'crimson tips']
+      .every(term => SCARE_WORD_RULES.some(r => r.term.toLowerCase() === term.toLowerCase())),
+    { count: SCARE_WORD_RULES.length })
 
   // ── C 命中可查 (AC3) ───────────────────────────────────────────────────
   group('C 命中可查 (AC3)')
@@ -196,6 +229,7 @@ async function main() {
           'backend/src/services/image-generation.ts',
           'docs/image-prompt-moderation.md',
           'scripts/assert/assert-scare-word-art-replacement-20261211-004.ts',
+          'scripts/assert/fixtures/scare-words-ep40-prompts.json',
         ]
         return changed.every((f: string) => allowed.includes(f))
       })())
