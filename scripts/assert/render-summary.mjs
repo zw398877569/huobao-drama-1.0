@@ -20,18 +20,24 @@ console.log('### 断言台（scripts/assert/*.ts）')
 if (!a) {
   console.log('\n> 没拿到断言汇总文件')
 } else {
-  console.log('\n| 脚本 | 结果 | 通过 | 失败 | 耗时 |')
-  console.log('|---|---|---|---|---|')
+  console.log('\n| 脚本 | 结果 | 通过 | 失败 | 豁免 | 耗时 |')
+  console.log('|---|---|---|---|---|---|')
   for (const s of a.scripts || []) {
-    const mark = s.status === 'passed' ? '✅' : '❌'
-    console.log(`| ${s.name} | ${mark} ${s.status} | ${s.passed} | ${s.failed} | ${(s.duration_ms / 1000).toFixed(1)}s |`)
+    const mark = s.status === 'passed' ? '✅' : s.status === 'env_skipped' ? '⚠️' : '❌'
+    console.log(
+      `| ${s.name} | ${mark} ${s.status} | ${s.passed} | ${s.failed} | ${s.env_skipped || 0} | ${(s.duration_ms / 1000).toFixed(1)}s |`,
+    )
   }
   console.log(
-    `\n**合计**：${a.total} 个脚本 / ${a.passed} 通过 / ${a.failed} 失败；用例 ${a.cases?.passed ?? 0} 通过 / ${a.cases?.failed ?? 0} 失败`,
+    `\n**合计**：${a.total} 个脚本 / ${a.passed} 通过 / ${a.failed} 失败 / ${a.env_skipped || 0} 环境豁免；用例 ${a.cases?.passed ?? 0} 通过 / ${a.cases?.failed ?? 0} 失败`,
   )
   const failed = (a.scripts || []).filter((s) => s.status !== 'passed')
   if (failed.length) {
     console.log('\n**失败脚本**：' + failed.map((s) => `\`${s.name}\``).join('、'))
+  }
+  if ((a.env_skipped_cases || []).length) {
+    console.log('\n**CI 环境豁免用例**（依赖本机资源、CI 上必失败 ⇒ 不判红，但逐条列出）：')
+    for (const c of a.env_skipped_cases) console.log(`- \`${c.script}\` → ${c.case}`)
   }
 }
 

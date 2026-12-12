@@ -15,13 +15,14 @@
  *   ★ 只【编排】不改任何断言判定（69 个 .ts 脚本逐字不动）
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
 const BACKEND = resolve(ROOT, 'backend')
+const EXEMPT_FILE = resolve(HERE, 'ci-env-exemptions.json')
 const MAX_CASES = 30
 const MAX_STACK_LINES = 10
 
@@ -50,6 +51,17 @@ function parseArgs(argv) {
     else out.names.push(t)
   }
   return out
+}
+
+/** CI 环境豁免清单：依赖【CI 里不存在的本机资源】的断言用例（详见 ci-env-exemptions.json） */
+function loadExemptions() {
+  if (!existsSync(EXEMPT_FILE)) return []
+  try {
+    const d = JSON.parse(readFileSync(EXEMPT_FILE, 'utf-8'))
+    return Array.isArray(d.cases) ? d.cases : []
+  } catch {
+    return []
+  }
 }
 
 /** 名字 → 脚本绝对路径（可带/不带 .ts，可给相对仓库根的路径）；找不到返回 null */
@@ -135,12 +147,13 @@ function findFirstStack(text) {
 }
 
 /** 折叠版失败诊断：只给失败用例名 + 期望 vs 实际 + 第一个堆栈 */
-function foldFailures(stdout, stderr) {
+function foldFailures(stdout, stderr, exempt = new Set()) {
   const out = []
   const caseLines = stdout.split('\n').filter((l) => /^\s*✗/.test(l))
   for (const l of caseLines.slice(0, MAX_CASES)) {
     const { name, detail } = splitCase(l.replace(/^\s*✗\s*/, ''))
-    out.push(`   ✗ ${name}${detail ? `  — ${detail}` : ''}`)
+    const tag = exempt.has(name) ? '  [CI 环境豁免]' : ''
+    out.push(`   ✗ ${name}${detail ? `  — ${detail}` : ''}${tag}`)
   }
   if (caseLines.length > MAX_CASES) {
     out.push(`   … 另有 ${caseLines.length - MAX_CASES} 条失败用例已折叠（--verbose 看全文）`)
@@ -155,6 +168,7 @@ function foldFailures(stdout, stderr) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
+  const exemptions = loadExemptions()
 
   if (args.list) {
     for (const f of listScripts()) console.log(f)
@@ -191,21 +205,35 @@ async function main() {
     const failed = r.code !== 0
     const passed = counts ? counts.passed : 0
     const failedCases = counts ? counts.failed : failed ? 1 : 0
+    // 失败用例名 → 命中【CI 环境豁免】的（依赖本机资源、CI 上必然失败）
+    const caseNames = r.stdout
+      .split('\n')
+      .filter((l) => /^\s*✗/.test(l))
+      .map((l) => splitCase(l.replace(/^\s*✗\s*/, '')).name)
+    const exemptNames = new Set(
+      caseNames.filter((cn) =>
+        exemptions.some((e) => e.script === t.name && (cn === e.case || cn.startsWith(e.case))),
+      ),
+    )
+    const realFailures = Math.max(0, failedCases - exemptNames.size)
+    const status = !failed ? 'passed' : realFailures > 0 ? 'failed' : 'env_skipped'
     casePassed += passed
-    caseFailed += failedCases
+    caseFailed += realFailures
     results.push({
       name: t.name,
-      status: failed ? 'failed' : 'passed',
+      status,
       passed,
-      failed: failedCases,
+      failed: realFailures,
+      env_skipped: exemptNames.size,
+      env_skipped_cases: [...exemptNames],
       total: passed + failedCases,
       exit_code: r.code,
       duration_ms: r.ms,
     })
 
     if (failed) {
-      console.log(`\n✗ ${t.name}  exit=${r.code}  失败用例 ${failedCases}`)
-      for (const l of foldFailures(r.stdout, r.stderr)) console.log(l)
+      console.log(`\n✗ ${t.name}  exit=${r.code}  失败用例 ${failedCases}${exemptNames.size ? `（其中 ${exemptNames.size} 条 CI 环境豁免）` : ''}`)
+      for (const l of foldFailures(r.stdout, r.stderr, exemptNames)) console.log(l)
       if (args.verbose) {
         console.log('   --- 全文 ---')
         console.log(r.stdout + r.stderr)
@@ -219,19 +247,25 @@ async function main() {
     console.log(`\n[runner] 找不到的脚本名: ${missing.join(', ')}`)
   }
 
-  const failedScripts = results.filter((r) => r.status !== 'passed').length
+  const envSkippedScripts = results.filter((r) => r.status === 'env_skipped')
+  const failedScripts = results.filter((r) => r.status === 'failed').length
   const summary = {
     kind: 'assert-suite',
     mode: args.all ? 'all' : 'selected',
     total: results.length,
-    passed: results.length - failedScripts,
+    passed: results.length - failedScripts - envSkippedScripts.length,
     failed: failedScripts,
+    env_skipped: envSkippedScripts.length,
     cases: { passed: casePassed, failed: caseFailed, total: casePassed + caseFailed },
+    env_skipped_cases: envSkippedScripts.flatMap((r) =>
+      r.env_skipped_cases.map((c) => ({ script: r.name, case: c })),
+    ),
     scripts: results.map((r) => ({
       name: r.name,
       status: r.status,
       passed: r.passed,
       failed: r.failed,
+      env_skipped: r.env_skipped,
       total: r.total,
       duration_ms: r.duration_ms,
     })),
@@ -240,6 +274,9 @@ async function main() {
   if (args.out) {
     const outPath = resolve(process.cwd(), args.out)
     writeFileSync(outPath, `${line}\n`)
+  }
+  if (summary.env_skipped) {
+    console.log(`⚠️ ${summary.env_skipped} 个脚本的失败用例属【CI 环境豁免】（依赖本机资源，见 ci-env-exemptions.json）`)
   }
   console.log(line)
   return failedScripts > 0 || missing.length > 0 ? 1 : 0

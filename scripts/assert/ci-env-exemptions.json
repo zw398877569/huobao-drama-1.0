@@ -1,0 +1,11 @@
+{
+  "note": "★ CI 环境豁免（msg-20261213-001）：这些断言依赖【CI 里不存在的本机资源】（个人 Obsidian 知识库 / 本机绝对路径）⇒ 本地过、CI 必失败。CI 里把它们归为 env_skipped（不计入失败、不判红），但会在汇总里逐条列出 + 折叠输出里打 [CI 环境豁免] 标记，不静默吞掉。★ 断言脚本本身逐字未改（AC4）—— 分类只发生在 runner 编排层。★ 根因修法（需 PM 拍板，不在本单范围）：把这些断言改成指向仓库内副本，或把它们标成本机专用断言。",
+  "recorded_at": "2026-12-13",
+  "cases": [
+    {
+      "script": "assert-character-aesthetic-nonhuman-029.ts",
+      "case": "AC7 口径写进知识库",
+      "reason": "断言读 /Users/mac/Obsidian/claude-memory/{reference/image-prompt-elements.md, projects/huobao-drama-prompt-pipeline.md}（个人知识库，CI runner 上不存在 ⇒ existsSync 恒 false ⇒ 必失败）"
+    }
+  ]
+}
