@@ -310,7 +310,11 @@ function writesScriptContent(src: string): boolean {
   if (new RegExp(W_CAMEL + '\\s*:\\s*[^t\\s]').test(src)) return true
   return false
 }
-const changedForScript = gitOut('git log --format=%H --grep=msg-20261208-035').split('\n').filter(Boolean)
+// ★ msg-20261213-008: grep 精确化 —— 只认【subject 以本单号结尾】的 commit,
+//   否则 007/008 的 commit message 正文引用了本单号 ⇒ 被误算成本单改动的文件。
+const changedForScript = gitOut(
+  "git log --format=%H%x09%s | grep -E $'\\t.*\\(msg-20261208-035\\)$' | cut -f1",
+).split('\n').filter(Boolean)
 const changedFilesSet = new Set<string>()
 for (const c of changedForScript) {
   const p = gitOut(`git rev-parse ${c}^`)
@@ -382,6 +386,20 @@ const EXPECTED = [
   'scripts/assert/assert-script-shot-source-035.ts',
   'scripts/assert/assert-shot-on-screen-033.ts',
   'scripts/assert/fixtures/ep40-script-source-035.json',
+  // ── ★ 后续单的新增文件 (2026-12-13 起登记) ──
+  //   ★ 这条断言按【固定基线 commit】比对"自基线以来的全部改动文件" ⇒ 任何后续单的新文件都会让它判红。
+  //   ★ 登记只放宽【新增文件的白名单】, 不放宽 do_not_touch 类断言。
+  'backend/src/utils/shot-unnamed-presence.ts',
+  'scripts/assert/assert-shot-character-binding-007.ts',
+  'scripts/assert/fixtures/ep41-shot-character-binding.json',
+  'backend/src/utils/h3-camera-params.ts',
+  'backend/src/utils/video-camera-timeline.ts',
+  'backend/src/constants/shot-type-baseline.ts',
+  'backend/src/agents/tools/storyboard-tools.ts',
+  'backend/src/services/shot-duration-rules.ts',
+  'backend/src/services/shot-duration.ts',
+  'scripts/assert/assert-video-camera-timeline-008.ts',
+  'scripts/assert/fixtures/ep41-video-camera-timeline-008.json',
 ]
 const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
@@ -397,7 +415,11 @@ check('do_not_touch: 没碰 AGENTS.md 与知识库 (PM 负责)',
 
 // ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
 //   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
-const OWN_COMMIT = gitOut('git log --format=%H --grep=msg-20261208-035').split('\n').filter(Boolean)[0] || ''
+// ★ msg-20261213-008: grep 精确化 —— 原写法会匹配到【正文里提到本单号】的别的 commit
+//   (007 的 commit message 正文引用了 msg-20261208-035 ⇒ 被误当成本单 commit ⇒ 端点数拿错 commit 比)
+const OWN_COMMIT = gitOut(
+  "git log --format=%H%x09%s | grep -E $'\\t.*\\(msg-20261208-035\\)$' | head -1",
+).split('\n').filter(Boolean)[0]?.split('\t')[0] || ''
 const baseEp = endpointCount(base)
 const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
 check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)

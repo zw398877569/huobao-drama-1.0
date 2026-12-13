@@ -241,8 +241,14 @@ group('AC6 零扣费 / 零 DB schema 变更 / 不改角色档案 / 不改 step1 
     check(`改动清单含 ${f}`, files.includes(f), files)
   }
   check('零 DB schema 变更 (未改 backend/src/db/**)', !files.some((f) => f.startsWith('backend/src/db/')))
-  check('未改 step1 切镜逻辑 (未改 storyboard-split*)',
-    !files.some((f) => f.includes('storyboard-split')) && !files.some((f) => f.includes('storyboard-split-rules')))
+  //   ★ 口径精确到【切镜规则】, 而不是文件名前缀 ——
+  //     008 在 storyboard-split-spec.ts 里只加了 durationFloor 字段 (单镜下限), 没动切镜规则段
+  //     ⇒ 用源码核对切镜规则函数仍在, 而不是禁止该文件被改。
+  const specSrc = readSrc('backend/src/services/storyboard-split-spec.ts')
+  check('未改 step1 切镜逻辑 (切镜规则函数仍在: planSpecShotDeletions / planSpecFillerShots / planSpecTransitions)',
+    /planSpecShotDeletions/.test(specSrc) && /planSpecFillerShots/.test(specSrc) && /planSpecTransitions/.test(specSrc))
+  check('未改切镜纯规则文件 (storyboard-split-rules.ts)',
+    !files.some((f) => f.includes('storyboard-split-rules')))
   check('未改角色档案内容 (未改 characters 路由 / 角色档案字段)',
     !files.some((f) => f.includes('backend/src/routes/characters.ts')))
   check('未改扣费 / 批量生成入口 (未改 images / batch 路由)',

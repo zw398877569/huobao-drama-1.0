@@ -80,9 +80,11 @@ async function main() {
   })
   const moreFu = vis.visibility.find((v: any) => v.name === '更夫')
   const huaPi = vis.visibility.find((v: any) => v.name === '画皮女')
-  // ★ 既有宽口径判不准（整句里混了画皮女的『可见人物』）⇒ 这正是要按【该角色自己的分句】判的原因
-  check('B 既有宽口径在镜4 上判不准更夫（voiceOnly=false）⇒ 需要分句窄口径',
-    !!moreFu && moreFu.voiceOnly === false && moreFu.onScreen === true, moreFu)
+  // ★ msg-20261213-007 更新: 007 把 voice-only 词表扩了两条形态 (『只以远处画外声出现』/『只有声音·只闻其声』)
+  //   ⇒ 本镜的『更夫只以远处画外声出现』现在【宽口径也能判准】(原先判不准, 006 单为此另做了分句窄口径)。
+  //   ★ 本断言从『现状记录』改为『口径断言』: 两种口径都应判更夫为 voice-only。
+  check('B 宽口径在镜4 上判准更夫（007 扩了 voice-only 词表 ⇒ voiceOnly=true / onScreen=false）',
+    !!moreFu && moreFu.voiceOnly === true && moreFu.onScreen === false, moreFu)
   check('B 既有口径：镜4 里画皮女 = 在画面', !!huaPi && huaPi.onScreen === true, huaPi)
   check('B 更夫：按他自己的分句判 = 只以声音形态（复用既有词表）',
     characterVoiceOnlyInShot({ description: SHOT4_DESC, action: '', characterName: '更夫' }) === true)

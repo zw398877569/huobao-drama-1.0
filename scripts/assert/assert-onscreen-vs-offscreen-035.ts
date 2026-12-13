@@ -430,6 +430,8 @@ const EXPECTED = [
   'backend/src/utils/video-camera-timeline.ts',
   'backend/src/constants/shot-type-baseline.ts',
   'backend/src/agents/tools/storyboard-tools.ts',
+  'backend/src/services/shot-duration-rules.ts',
+  'backend/src/services/shot-duration.ts',
   'scripts/assert/assert-video-camera-timeline-008.ts',
   'scripts/assert/fixtures/ep41-video-camera-timeline-008.json',
 ]
