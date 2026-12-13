@@ -75,6 +75,18 @@ const shots = fx.shots.map((s: any) => ({
 }))
 const shotByNo = new Map(shots.map((s) => [s.shotNumber, s]))
 
+/**
+ * ★ msg-20261213-008 (PM 拍板②): 动态算五因子【区间】—— 不写死任何秒数。
+ *   下沿 = baseline.min × 密度 × 运镜速度, 上沿 = baseline.max × 密度 × 运镜速度
+ *   (PM 单里『镜13 全景+固定+low 约 8.4-10.8s』就是这个区间的描述 —— 区间, 不是单点值)
+ */
+function fiveFactorBand(shotType: string, movement: string, densityScale: number) {
+  const b = getBaselineFor(shotType)
+  const m = getMoveScale(movement)
+  return { lower: b.min * densityScale * m, upper: b.max * densityScale * m, baseline: b }
+}
+
+
 // ══════════════════════════════════════════════════════════════════════
 group('AC1 分段式运镜 (时间轴分段 + 每段运镜状态 + 运镜终点)')
 
@@ -179,21 +191,25 @@ group('AC4 时长口径统一 (两条路径同一把尺子)')
   //       实现只取区间下界 ⇒ 8.4, 取整后 8s ⇒ 与 PM 区间下界差 0.4s (纯取整差, 不是模型差)。
   //     · ★ 断言按【模型口径】写 (自洽), 不硬写一个与区间不自洽的数。
   //     ★ 『要不要改成 ceil / 用区间中值』属【全站时长口径】变更 ⇒ 已列入回执, 待 PM 拍板 (本单不改)。
-  const expect13 = Math.round(getBaselineFor(s13.shotType).min * d13.densityScale * getMoveScale(s13.movement))
-  check('镜13 (全景/固定/low) 五因子 = round(baseline.min × 密度 × 运镜) = 8s (模型口径自洽)',
-    d13.seconds === expect13 && d13.seconds === 8, { got: d13, expect13 })
-  check('镜13 取整后与 PM 单区间下界 (8.4) 的差 ≤1s (纯取整差, 非模型差)',
-    Math.abs(d13.seconds - 8.4) <= 1, { seconds: d13.seconds, pmLowerBound: 8.4 })
+  //   ★ msg-20261213-008 (PM 拍板②: 『改断言口径, 不改实现』):
+  //     PM 单 AC4 原文是『偏差 >30% 时以代码值为准』⇒ 8s vs 区间下沿 8.4s 的偏差 4.8% ⇒ 合规。
+  //     ⇒ 断言改成【动态算五因子区间 + 容差判】, 不把任何具体秒数硬钉死:
+  //       区间 = [baseline.min × 密度 × 运镜, baseline.max × 密度 × 运镜]
+  //       通过条件 = 代码值落在 [下沿 × 0.7, 上沿 × 1.3] 内 (容差口径与 AC4 的 30% 偏差门一致)
+  const band13 = fiveFactorBand(s13.shotType, s13.movement, d13.densityScale)
+  check('镜13 (全景/固定/low) 五因子落在动态算出的区间 + 容差内 (不硬钉具体秒数)',
+    d13.seconds >= band13.lower * 0.7 && d13.seconds <= band13.upper * 1.3,
+    { seconds: d13.seconds, band13, tolerance: [band13.lower * 0.7, band13.upper * 1.3] })
   check('镜13 的 baseline 取的是 WS_全景 的区间下界 7 (不是 MS fallback 的 4)',
     getBaselineFor('全景').min === 7, getBaselineFor('全景'))
   const s2 = shotByNo.get(2)!
   const d2 = resolveShotDurationSec({
     shot_type: s2.shotType, movement: s2.movement, dialogue: '', intent_function: '铺垫',
   })
-  const expect2 = Math.round(getBaselineFor(s2.shotType).min * d2.densityScale * getMoveScale(s2.movement))
-  check('镜2 (特写/缓慢推镜/low) 五因子 = round(baseline.min × 密度 × 运镜) = 5s (模型口径自洽)',
-    d2.seconds === expect2 && d2.seconds === 5, { got: d2, expect2 })
-  check('镜2 落在 PM 单给的区间 4.7-6.2 内', d2.seconds >= 4.7 && d2.seconds <= 6.2, d2.seconds)
+  const band2 = fiveFactorBand(s2.shotType, s2.movement, d2.densityScale)
+  check('镜2 (特写/缓慢推镜/low) 五因子落在动态算出的区间 + 容差内 (不硬钉具体秒数)',
+    d2.seconds >= band2.lower * 0.7 && d2.seconds <= band2.upper * 1.3,
+    { seconds: d2.seconds, band2, tolerance: [band2.lower * 0.7, band2.upper * 1.3] })
   check('两条路径密度同源 (densitySource 来自 intent_function 的 durationCoefficient)',
     d13.densitySource === '铺垫.durationCoefficient' && d13.densityScale === getDensityScale('low'),
     [d13.densitySource, d13.densityScale])

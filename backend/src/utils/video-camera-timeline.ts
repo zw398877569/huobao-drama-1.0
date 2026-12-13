@@ -18,8 +18,13 @@
  *
  * 【口径 (DEV 复核后定, 与现行 skill 对齐 —— backend/src/agents/index.ts「七、image_prompt / video_prompt 写作规范」)]
  *   · 分段: 每段 3 秒, 连续不间断, 总时长对齐本镜 duration;
- *   · 标签: `<n>起-止秒s</n>` 【闭合】(skill 要求标签必须闭合; ★ 与 general 的台词时间轴
- *     `<n>起-止秒：内容` 不闭合形式【不是一回事】—— 那条是 dialogue-timeline.ts 的项目规范);
+ *   · 标签: `<n>起-止秒s</n>` 【闭合】。
+ *     ★ 出处 (PM 2026-12-13 拍板⑥ 确认, 不是新定义):
+ *       - backend/src/agents/index.ts:596 storyboard_breaker instructions 原文:
+ *         『时间戳分段:每段用 <n>起秒-止秒s</n> 闭合,例如 <n>0-3s</n><n>3-6s</n>』;
+ *       - backend/src/prompt-templates/minimax-h3.ts (AC5 标记齐全: 闭合形式的时间轴分段 <n>0-3s</n> + <location>)。
+ *     ★ 与 general 的台词时间轴 `<n>起-止秒：内容` (不闭合) 【不是一回事】—— 那条是
+ *       dialogue-timeline.ts 的项目规范, 只用于后端注入的台词时间轴, 不用于动作分段;
  *   · 每段自带: 该段的运镜状态 (类型 + 幅度 + 速度) + 该段的画面变化 + 运镜终点;
  *   · 运镜以本镜 movement 字段为准 (不许文本里写与字段不符的运镜);
  *   · 五维: 景别 / 焦距 / 运镜 / 景深 / 视角 —— 景别/焦距/景深/视角来自字段映射, 运镜来自 movement;

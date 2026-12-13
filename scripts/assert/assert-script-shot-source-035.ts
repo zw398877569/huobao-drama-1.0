@@ -415,9 +415,13 @@ check('do_not_touch: 没碰 AGENTS.md 与知识库 (PM 负责)',
 // ★ msg-20261213-008: grep 精确化 —— 原写法会匹配到【正文里提到本单号】的别的 commit
 //   (007 的 commit message 正文引用了 msg-20261208-035 ⇒ 被误当成本单 commit ⇒ 端点数拿错 commit 比)
 const OWN_COMMIT = ownCommits()[0] || ''
-const baseEp = endpointCount(base)
+// ★ msg-20261213-008 (PM 拍板①): 端点数断言改成【本单自己的父 commit vs 本单 commit 的端点数相同】
+//   ⇒ 等价于『本单新增/删除端点数 = 0』, 且【不写死任何具体数字】(写死 125 或 130 都会被下一张加端点的单打挂)。
+const OWN_PARENT = OWN_COMMIT ? gitOut(`git rev-parse ${OWN_COMMIT}^`) : ''
+const baseEp = OWN_PARENT ? endpointCount(OWN_PARENT) : 0
 const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
-check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
+check('★ 本单新增/删除端点数 = 0 (本单父 commit vs 本单 commit 的端点数相同; 不写死具体数字)',
+  baseEp > 0 && ownEp > 0 && baseEp === ownEp, { parent: baseEp, own: ownEp })
 
 // @self-check-ignore-start
 const selfSrc = stripSelfCheckRegion(readFileSync(new URL(import.meta.url).pathname, 'utf8'))
@@ -432,6 +436,8 @@ check('自检: 本脚本只读 fixture (不写剧本原文)', !/writeFileSync|ap
 
 // ══════════════════════════════════════════════════════════════════════
 console.log(`\n${'='.repeat(60)}`)
+// ★ 汇总行格式与断言台其它脚本一致 (runner 的 parseCounts 能解析 ⇒ 计入 CI 的 cases 总数)
+console.log(`结果: ${pass} 通过 / ${fail} 失败 / ${skip} 跳过`)
 console.log(`通过 ${pass} / 失败 ${fail} / 跳过 ${skip}`)
 if (fail > 0) {
   console.log(`\n❌ 断言未通过 (${fail} 条)`)
