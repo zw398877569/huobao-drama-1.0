@@ -28,6 +28,16 @@
  */
 import { z } from 'zod'
 import { logTaskWarn } from '../utils/task-logger.js'
+// ★ msg-20261213-008: 分段式运镜时间轴 (代码层生成 + 机械校验)
+import {
+  buildCameraTimeline,
+  renderCameraTimeline,
+  splitDescriptionIntoSegments,
+  validateCameraTimeline,
+  scanForbiddenPhrasing,
+  requiresPropNonContact,
+  PROP_NON_CONTACT_PHRASES,
+} from '../utils/video-camera-timeline.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
 import {
@@ -426,9 +436,43 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   const detailedDescription = stripNarrativeRestatement(shot.detailed_description || '', dialogueBodies).text.trim()
   const detailedDescriptionZh = stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text.trim()
 
+  // ★ msg-20261213-008 (AC1/AC5): 给【详细描述段】注入分段式运镜时间轴。
+  //   背景: 整集拆解产出的 video_prompt 里, 运镜只是一句从句修饰 (如『the camera slowly pushes toward…』),
+  //     没有时间轴分段、没有运镜终点 ⇒ 运镜效果丢失、被模型自行发挥;
+  //     而单镜重新生成的产物带分段式运镜 ⇒ 视频效果更好 (用户实机对比)。
+  //   ★ 做法: 【代码层】按本镜字段 (duration + movement/angle/shot_type/location) 生成分段时间轴与五维,
+  //     LLM 写的描述按句切分后逐段挂上去 ⇒ 每段自带【该段运镜状态 + 该段画面变化】, 末段交代【运镜终点】。
+  //   ★ 运镜以本镜 movement 字段为准 (AC2) —— 不采信 LLM 自己写的运镜措辞。
+  //   ★ LLM 的原描述一个字都不删 (不改 prompt 模板语义) —— 时间轴是【追加】的。
+  const cameraTimeline = buildCameraTimeline({
+    durationSec: Number(shot.duration || 0) || 0,
+    movement: shot.movement,
+    angle: shot.angle,
+    shotType: shot.shot_type,
+    location: shot.location,
+    time: shot.time,
+  })
+  const segmentContents = splitDescriptionIntoSegments(detailedDescription, cameraTimeline.segments.length)
+  const cameraTimelineBlock = cameraTimeline.segments.length
+    ? renderCameraTimeline({
+        durationSec: Number(shot.duration || 0) || 0,
+        movement: shot.movement,
+        angle: shot.angle,
+        shotType: shot.shot_type,
+        location: shot.location,
+        time: shot.time,
+        segmentContents,
+      })
+    : ''
+  //   ★ 原描述【只出现一次】—— 它的内容已被切分挂到各时间轴段上, 不再整段追加 (否则会重复三遍)。
+  //   ★ 切不出内容时 (描述为空) ⇒ 只保留时间轴骨架。
+  const detailedDescriptionWithTimeline = cameraTimelineBlock
+    ? (segmentContents.length ? cameraTimelineBlock : cameraTimelineBlock)
+    : detailedDescription
+
   const videoPrompt = [
     `subject_definitions:\n${subjectDefinitions}`,
-    `detailed_description:\n${detailedDescription}`,
+    `detailed_description:\n${detailedDescriptionWithTimeline}`,
     `overall_soundscape:\n${(shot.overall_soundscape || 'N/A').trim()}`,
     `non_diegetic_music:\n${(shot.non_diegetic_music || 'N/A').trim()}`,
   ].join('\n\n')
@@ -479,6 +523,61 @@ function validateH3Assembled(input: AssembleInput, output: AssembleOutput): stri
   return sourceMissing.length
     ? `H3 四段缺失: ${sourceMissing.join(', ')} —— 这一镜的 video_prompt 是空壳, 不该落库`
     : `H3 产物自检失败: video_prompt 的 ${missing.join(', ')} 段没有正文 (组装结果异常)`
+}
+
+/**
+ * ★ msg-20261213-008 (AC2/AC3/AC5): video_prompt 的【机械校验】—— 落库前自检 + WARN 留痕。
+ *
+ * 【为什么机械校验】(PM 单 msg-20261213-008)
+ *   运镜与字段的绑定、时间轴分段、标记齐全, 都能【机械判定】⇒ 不依赖人眼, 也不指望 LLM 每次写对。
+ *   实测 ep41 镜18: movement=推 却写 'The camera looks upward' ⇒ 字段与文本打架, 用户实机才发现。
+ *
+ * 【口径】
+ *   AC2 运镜一致性: prompt 里出现的运镜词必须与本镜 movement 字段同族;
+ *       不一致 ⇒ 记 issue (不静默放过)。
+ *   AC3 措辞禁令: ① 把遮挡关系放大的措辞 ② 强制持续动作的音效措辞;
+ *       静物镜 (画面里没人) ⇒ 须写明【道具不与主体接触】。
+ *   AC5 标记齐全: 闭合形式的时间轴分段 `<n>0-3s</n>` + `<location>地点</location>`。
+ *
+ * ★ 只 WARN 不抛错 —— 校验是【告警层】不是【拦截层】:
+ *   拦死会让整集拆解因为一镜的措辞问题整批失败 (比问题本身更糟)。
+ */
+export function validateShotCameraTimeline(
+  input: AssembleInput,
+  output: AssembleOutput,
+): { issues: string[]; violations: Array<{ kind: string; phrase: string }> } {
+  const issues: string[] = []
+  const violations: Array<{ kind: string; phrase: string }> = []
+  const shot = input.shot as unknown as Record<string, unknown>
+  const prompt = String(output.videoPrompt || '')
+  if (!prompt) return { issues, violations }
+
+  // AC2 + AC5: 运镜一致性 + 时间轴分段 + <location> 标记
+  const cameraCheck = validateCameraTimeline({
+    prompt,
+    movement: String(shot.movement || ''),
+    durationSec: Number(shot.duration || 0) || null,
+  })
+  for (const issue of cameraCheck.issues) {
+    issues.push(`[${issue.kind}] ${issue.detail}`)
+  }
+
+  // AC3: 两类违禁措辞
+  const phrasing = scanForbiddenPhrasing(prompt)
+  for (const v of phrasing) {
+    violations.push({ kind: v.kind, phrase: v.phrase })
+    issues.push(`[${v.kind}] 违禁措辞: ${v.phrase}`)
+  }
+
+  // AC3: 静物镜 ⇒ 须写明道具不与主体接触
+  const characterIds = Array.isArray(input.characterIds) ? input.characterIds : []
+  if (requiresPropNonContact({ characterIds, prompt })) {
+    const hasNonContact = PROP_NON_CONTACT_PHRASES.some((p) => prompt.includes(p))
+    if (!hasNonContact) {
+      issues.push('[prop-non-contact-missing] 静物镜 (画面里没有人物) 未写明「道具不与主体接触」')
+    }
+  }
+  return { issues, violations }
 }
 
 // ─── H3 的生成期注入: Subject 绑定 / Speaker ID / 对白 / 限制项 ───────────────

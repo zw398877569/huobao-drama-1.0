@@ -198,3 +198,93 @@ export function scaleShotDurations(
   })
 }
 
+
+// ─── ★ msg-20261213-008 (AC4): 两条路径的【统一时长入口】 ────────────────────
+
+/**
+ * 【为什么需要一个统一入口】(PM 单 msg-20261213-008)
+ *   现状两条产出路径的时长口径【不一致】:
+ *     · agent 路径 (单镜重新生成 storyboard-tools.ts) = 五因子估算 → clamp[4,15];
+ *     · planner 路径 (整集拆解) = 五因子估算 (applyDurationPolicy 阶段1) 【之后又被 spec §5 覆盖】
+ *       ⇒ spec §5 的单镜时长是【纯台词驱动】clamp(台词floor, 4, 12), 完全不看景别/密度/运镜
+ *       ⇒ 同一镜两条路径算出不同秒数 (ep41 镜13: 全景+固定+low, 五因子应 ~8s, 实际落成 2s)。
+ *   ★ 另外取值域有两处缺口 (已修, 见 constants/shot-type-baseline.ts):
+ *     景别查表键是 'WS_全景' 而生产值是 '全景' ⇒ 长期走 MS fallback;
+ *     运镜速度键是 '缓慢' 而生产值是 '缓慢推镜' ⇒ 长期走 fallback 1.0。
+ *
+ * 【口径】(AC4 原文)
+ *   景别 baseline × 密度 × 运镜速度, floor = ceil(对白字数/4.5)+1, clamp ≤ 15s。
+ *   ★ 密度取值【必须来自同一处】—— 统一用 intent_function → INTENTION_TEMPLATES[fn].durationCoefficient
+ *     (agent 路径与 planner 路径原本就是这一处; 本函数把它固定下来, 禁止各写一份)。
+ */
+export interface UnifiedShotDurationInput {
+  shot_type?: string | null
+  movement?: string | null
+  dialogue?: string | null
+  /** 戏剧功能 (密度来源) */
+  intent_function?: string | null
+  /** 场景标签 (climax 加成) */
+  sceneTag?: SceneTag
+}
+
+/** 统一时长入口的返回值 */
+export interface UnifiedShotDuration {
+  /** 最终秒数 (代码为准) */
+  seconds: number
+  /** 五因子估算值 (未叠 hook/bonus/clamp) */
+  estimated: number
+  /** 台词 floor */
+  dialogueFloor: number
+  /** 用的密度系数 (可查) */
+  densityScale: number
+  /** 用的密度来源 (可查: 哪个 intent_function 取到的) */
+  densitySource: string
+}
+
+/**
+ * ★ msg-20261213-008 (AC4): 两条路径共用的时长计算入口 (纯函数)。
+ */
+export function resolveShotDurationSec(input: UnifiedShotDurationInput): UnifiedShotDuration {
+  const fn = input.intent_function as DramaticFunctionKey | null | undefined
+  const intentTemplate = fn ? INTENTION_TEMPLATES[fn] : undefined
+  const estimated = computeShotDuration(
+    {
+      shot_type: input.shot_type || '',
+      dialogue: input.dialogue || '',
+      movement: input.movement || '',
+    },
+    intentTemplate,
+    input.sceneTag || 'normal',
+  )
+  const dialogueFloor = computeDialogueFloor(countDialogueChars(input.dialogue || ''))
+  return {
+    seconds: Math.max(VIDEO_MIN_DURATION, Math.min(VIDEO_MAX_DURATION, estimated)),
+    estimated,
+    dialogueFloor,
+    densityScale: intentTemplate?.durationCoefficient ?? FALLBACK_DENSITY_SCALE,
+    densitySource: fn ? `${fn}.durationCoefficient` : `fallback(${FALLBACK_DENSITY_SCALE})`,
+  }
+}
+
+/**
+ * ★ msg-20261213-008 (AC4): 模型给的时长与代码值偏差 > 30% 时的判定 (可查的告警记录用)。
+ * ★ 口径: 【以代码值为准】(AC4 原文) —— 返回 shouldOverride + 偏差比例。
+ */
+export function evaluateDurationDeviation(opts: {
+  modelSeconds: number | null | undefined
+  codeSeconds: number
+  /** 阈值 (默认 0.3 = 30%) */
+  threshold?: number
+}): { shouldOverride: boolean; deviationRatio: number; modelSeconds: number; codeSeconds: number } {
+  const threshold = opts.threshold ?? 0.3
+  const code = Number(opts.codeSeconds || 0)
+  const model = Number(opts.modelSeconds || 0)
+  if (!code || !model) return { shouldOverride: false, deviationRatio: 0, modelSeconds: model, codeSeconds: code }
+  const deviationRatio = Math.abs(model - code) / code
+  return {
+    shouldOverride: deviationRatio > threshold,
+    deviationRatio,
+    modelSeconds: model,
+    codeSeconds: code,
+  }
+}

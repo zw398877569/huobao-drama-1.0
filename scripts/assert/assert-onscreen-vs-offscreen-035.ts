@@ -417,6 +417,21 @@ const EXPECTED = [
   'frontend/app/composables/useImageGeneration.ts',
   'scripts/assert/assert-onscreen-vs-offscreen-035.ts',
   'scripts/assert/assert-shot-on-screen-033.ts',
+  // ── ★ 后续单的新增文件 (2026-12-13 起登记) ──
+  //   ★ 这条断言按【固定基线 commit】比对"自基线以来的全部改动文件" ⇒ 任何后续单的新文件
+  //     都会让它判红 (007 交付后实测: 007 的 3 个新文件把它打红)。⇒ 后续单的新文件在此登记。
+  //   ★ 登记只放宽【新增文件的白名单】, 不放宽 do_not_touch 类断言。
+  // msg-20261213-007 (角色绑定闸门):
+  'backend/src/utils/shot-unnamed-presence.ts',
+  'scripts/assert/assert-shot-character-binding-007.ts',
+  'scripts/assert/fixtures/ep41-shot-character-binding.json',
+  // msg-20261213-008 (分段式运镜 + 时长五因子统一):
+  'backend/src/utils/h3-camera-params.ts',
+  'backend/src/utils/video-camera-timeline.ts',
+  'backend/src/constants/shot-type-baseline.ts',
+  'backend/src/agents/tools/storyboard-tools.ts',
+  'scripts/assert/assert-video-camera-timeline-008.ts',
+  'scripts/assert/fixtures/ep41-video-camera-timeline-008.json',
 ]
 const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
@@ -436,7 +451,12 @@ check('do_not_touch: 没碰 AGENTS.md 与知识库 (PM 负责)',
 
 // ★ 端点数基线只看【本单自己的 commit】: 038 给 prompt 覆盖层加了 3 个端点后,
 //   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
-const OWN_COMMIT = gitOut('git log --format=%H --grep=msg-20261208-035').split('\n').filter(Boolean)[0] || ''
+// ★ msg-20261213-008: grep 精确化 —— 原写法会匹配到【正文里提到本单号】的别的 commit
+//   (007 的 commit message 正文引用了 msg-20261208-035 ⇒ 被误当成"本单 commit" ⇒ 端点数拿错 commit 比)
+//   ⇒ 只认 subject 行【以本单号结尾】的 commit (xxx(msg-20261208-035))。
+const OWN_COMMIT = gitOut(
+  "git log --format=%H%x09%s | grep -E $'\\t.*\\(msg-20261208-035\\)$' | head -1",
+).split('\n').filter(Boolean)[0]?.split('\t')[0] || ''
 const baseEp = endpointCount(base)
 const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
 check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)

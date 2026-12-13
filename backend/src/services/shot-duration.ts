@@ -62,6 +62,11 @@ export {
   convergeShotDurations,
   scaleShotDurations,
   SCENE_DENSITY_RULES,
+  // ★ msg-20261213-008 (AC4): 两条路径的【统一时长入口】+ 偏差判定
+  resolveShotDurationSec,
+  evaluateDurationDeviation,
+  type UnifiedShotDuration,
+  type UnifiedShotDurationInput,
 } from './shot-duration-rules.js'
 import {
   computeShotDuration,

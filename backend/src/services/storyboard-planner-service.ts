@@ -94,13 +94,15 @@ import { stripTransitionPersonAppearanceTraits } from '../utils/transition-perma
 import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
 import {
   applyDurationPolicy,
+  resolveShotDurationSec,
+  evaluateDurationDeviation,
   getEpisodeTargetSeconds,
   alignEpisodeTargetDuration,
   isCliffhangerScene,
 } from './shot-duration.js'
 import { salvageImagePromptPermanent, salvageShotPlanArray } from './llm-schema-validator.js'
 // ★ 单 qa-20261127-004: H3 non_diegetic_music 按镜头兜底
-import { defaultMissingNonDiegeticMusic } from '../prompt-templates/minimax-h3.js'
+import { defaultMissingNonDiegeticMusic, validateShotCameraTimeline } from '../prompt-templates/minimax-h3.js'
 // ★ Sprint 33 T2 (PM msg-20261103-140): 过渡镜的校验层后处理 (纯函数)
 import { normalizeTransitionPlan, buildTransitionMap, applyTransitionDurationOverride } from '../utils/transition-shot.js'
 // ★ msg-20261204-011 (spec §0~§9): 分镜拆解规则的纯函数层
@@ -1302,6 +1304,11 @@ export async function runStep3(opts: {
   //   修前: LLM 乱序返回 shot_details 时, 承接上一镜会承接错镜头, 道具时序的 earlierTexts 也不对;
   //         applyDurationPolicy 的"场景首镜"判定同样按数组位置算, 会一起错。
   const validatedDetails = revalidated.data.sort((a, b) => a.shot_number - b.shot_number)
+  // ★ msg-20261213-008 (AC4): 记下【模型自报的 duration】—— 后面要拿它跟代码五因子值比偏差 (>30% ⇒ 以代码值为准 + 告警)。
+  //   ★ 必须在 applyDurationPolicy 之前记 (那一步会把 duration 覆盖成代码值)。
+  for (const det of validatedDetails as any[]) {
+    det.__specModelDuration = Number(det.duration || 0)
+  }
 
   // Sprint 17 (PM msg-20261021-076) Task A/B/C/F: 注入 + 校验需要 ctx
   //   ctx.characters → 角色外貌 (Task A) + character_ids 反查 (Task F③)
@@ -1397,6 +1404,15 @@ export async function runStep3(opts: {
     dialogue: specNormalizedByDetail.get(det)?.text || '',
     chars: countSpecChars(specNormalizedByDetail.get(det)?.text),
     duration: det.duration,
+    // ★ msg-20261213-008 (AC4): 五因子估算下限 —— 与 agent 路径 (单镜重新生成) 同一把尺子。
+    //   ★ 统一入口 resolveShotDurationSec(): 景别 baseline × 密度 × 运镜速度, floor=台词floor+1, clamp≤15。
+    //   ★ 密度来源固定为 intent_function → INTENTION_TEMPLATES[fn].durationCoefficient (两条路径同源)。
+    durationFloor: resolveShotDurationSec({
+      shot_type: det.shot_type,
+      movement: det.movement,
+      dialogue: specNormalizedByDetail.get(det)?.text || '',
+      intent_function: det.intent_function,
+    }).seconds,
     isTransition: transitionMap.get(det.shot_number)?.isTransition === true,
     isEmotionalTurn: SPEC_S5_INTENT_FUNCTIONS.includes((det.intent_function || '') as any),
   }))
@@ -1496,6 +1512,36 @@ export async function runStep3(opts: {
   specFinalDetails.forEach((det, i) => { det.shot_number = i + 1 })
   validatedDetails.length = 0
   validatedDetails.push(...(specFinalDetails as any[]))
+
+  // ★ msg-20261213-008 (AC4): 【模型值 vs 代码值】偏差 > 30% ⇒ 以代码值为准 + 留可查的告警记录。
+  //   ★ 模型值 = step2 LLM 自报的 duration (det.__specModelDuration); 代码值 = 五因子统一入口算出来的。
+  //   ★ 告警记录落在 logTaskWarn('StoryboardPlanner', 'duration-model-deviation') ⇒ 可查、可回溯。
+  for (const det of validatedDetails as any[]) {
+    const modelSeconds = Number(det.__specModelDuration || 0)
+    if (!modelSeconds) continue
+    const codeSeconds = resolveShotDurationSec({
+      shot_type: det.shot_type,
+      movement: det.movement,
+      dialogue: det.dialogue,
+      intent_function: det.intent_function,
+    }).seconds
+    const dev = evaluateDurationDeviation({ modelSeconds, codeSeconds })
+    if (!dev.shouldOverride) continue
+    // ★ 以代码值为准 (AC4) —— 但只在本镜时长【低于】代码值时覆盖 (代码值更长 ⇒ 画面更从容, 不截断台词)
+    if (det.duration < dev.codeSeconds) {
+      det.duration = dev.codeSeconds
+      logTaskWarn('StoryboardPlanner', 'duration-model-deviation', {
+        episodeId,
+        shotNumber: det.shot_number,
+        modelSeconds: dev.modelSeconds,
+        codeSeconds: dev.codeSeconds,
+        deviationRatio: Number(dev.deviationRatio.toFixed(3)),
+        shotType: det.shot_type,
+        movement: det.movement,
+        hint: '★ 模型自报时长与代码五因子值偏差 >30% ⇒ 以代码值为准 (AC4)',
+      })
+    }
+  }
 
   logTaskProgress('StoryboardPlanner', 'spec-duration-settled', {
     episodeId,
@@ -1833,6 +1879,20 @@ export async function runStep3(opts: {
     // ★ Sprint 23 fix_4 (PM msg-20261026-100): 模板级产物自检 —— 产物有问题就 fail fast,
     //   别静默落库一份空 prompt (上次 H3 四段全空, 全程零告警, 要到出片阶段才暴露)。
     //   general 没实现这个钩子 → 不校验 → 行为不变。
+    // ★ msg-20261213-008 (AC2/AC3/AC5): 视频提示词的【机械校验】—— 只告警不拦死。
+    //   ★ 落库前跑一遍: 运镜是否与 movement 字段一致、有没有违禁措辞、时间轴分段与 <location> 标记齐不齐。
+    //   ★ 告警留痕 (logTaskWarn) ⇒ 可查、可回溯; 不抛错 —— 拦死会让整集拆解因一镜措辞整批失败。
+    const cameraCheck = validateShotCameraTimeline(assembleInput, assembled)
+    if (cameraCheck.issues.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'video-prompt-camera-timeline-issues', {
+        episodeId,
+        shotNumber: det.shot_number,
+        templateId: tpl.id,
+        issues: cameraCheck.issues.slice(0, 8),
+        hint: '★ 视频提示词的运镜一致性/措辞禁令/标记齐全自检有告警 (AC2/AC3/AC5) —— 只留痕不拦落库',
+      })
+    }
+
     const assembleError = tpl.validateAssembled?.(assembleInput, assembled)
     if (assembleError) {
       logTaskWarn('StoryboardPlanner', 'step3-assemble-validation-failed', {

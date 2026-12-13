@@ -27,8 +27,45 @@ export const SHOT_TYPE_BASELINE: Record<string, { min: number; max: number }> = 
 // fallback: shotType 不在表里 (例如 "鸟瞰"/"主观"/"空镜") → 用 MS 4-5s
 export const FALLBACK_BASELINE = SHOT_TYPE_BASELINE.MS_近景
 
+/**
+ * ★ msg-20261213-008 (AC4): 景别 → baseline 键的【归一】。
+ *
+ * 【为什么必须有】(实测)
+ *   SHOT_TYPE_BASELINE 的键是 'WS_全景' / 'CU_特写' 这种【英文码_中文】复合键,
+ *   但生产库里 storyboards.shot_type 存的是【纯中文】('全景' / '特写' / '中景' …) ——
+ *   planner 的 step1/step2 枚举也是纯中文 ⇒ getBaselineFor('全景') 一直【查不到】,
+ *   全部落到 FALLBACK_BASELINE (MS_近景 4-5s) ⇒
+ *   ★ 五因子算出来的时长【与设计值系统性偏离】: '全景+固定+low' 本该 7×1.2=8.4s,
+ *     实际按 4×1.2=4.8s 算 —— 整集镜长集体偏短。
+ *
+ * 【口径】
+ *   ① 先按原键精确查 (键是复合键时照旧);
+ *   ② 再按【中文部分】查 ('全景' → 'WS_全景');
+ *   ③ 再按【英文码】查 ('WS' → 'WS_全景' / 'WS_远景', 取 min 较小者);
+ *   ④ 都查不到 ⇒ FALLBACK_BASELINE (与改动前一致: 归不到就不猜)。
+ */
+export function normalizeShotTypeBaselineKey(shotType: string): string | null {
+  const raw = String(shotType || '').trim()
+  if (!raw) return null
+  if (SHOT_TYPE_BASELINE[raw]) return raw
+  // ② 中文部分: 'WS_全景' 的中文部分 = '全景'
+  const zh = raw.includes('_') ? raw.split('_').slice(1).join('_') : raw
+  for (const key of Object.keys(SHOT_TYPE_BASELINE)) {
+    if (key.endsWith('_' + zh)) return key
+  }
+  // ③ 英文码: 'WS' → 'WS_全景' (取 min 较小者 ⇒ 更保守)
+  const en = raw.toUpperCase()
+  const candidates = Object.keys(SHOT_TYPE_BASELINE).filter((k) => k.split('_')[0] === en)
+  if (candidates.length) {
+    candidates.sort((a, b) => SHOT_TYPE_BASELINE[a].min - SHOT_TYPE_BASELINE[b].min)
+    return candidates[0]
+  }
+  return null
+}
+
 export function getBaselineFor(shotType: string): { min: number; max: number } {
-  return SHOT_TYPE_BASELINE[shotType] || FALLBACK_BASELINE
+  const key = normalizeShotTypeBaselineKey(shotType)
+  return (key ? SHOT_TYPE_BASELINE[key] : null) || FALLBACK_BASELINE
 }
 
 // ── 密度系数 (scale, 不是 range) ─────────────────────────────
@@ -59,8 +96,33 @@ export const MOVE_SCALE: Record<string, number> = {
 
 export const FALLBACK_MOVE_SCALE = MOVE_SCALE.固定
 
+/**
+ * ★ msg-20261213-008 (AC4): 运镜 → 速度系数的【归一】。
+ *
+ * 【为什么必须有】(实测)
+ *   MOVE_SCALE 的键是 '快速' / '固定' / '缓慢' 三个【纯速度词】,
+ *   但生产库 storyboards.movement 存的是【运镜+速度的复合值】('缓慢推镜' / '快速推进' …) ——
+ *   getMoveScale('缓慢推镜') 查不到 ⇒ 落 fallback(1.0) ⇒
+ *   ★ 慢运镜镜头的时长【系统性偏短】(缓慢本该 ×1.3)。
+ *
+ * 【口径】
+ *   ① 先按原值精确查 ('固定' / '缓慢' / '快速');
+ *   ② 再按【速度前缀】查 ('缓慢推镜' → '缓慢' ×1.3);
+ *   ③ 查不到 ⇒ FALLBACK_MOVE_SCALE (与改动前一致: 归不到就不猜)。
+ */
+export function normalizeMoveScaleKey(movement: string | undefined): string | null {
+  const raw = String(movement || '').trim()
+  if (!raw) return null
+  if (MOVE_SCALE[raw]) return raw
+  for (const key of Object.keys(MOVE_SCALE)) {
+    if (raw.startsWith(key)) return key
+  }
+  return null
+}
+
 export function getMoveScale(movement: string | undefined): number {
-  return MOVE_SCALE[movement || ''] ?? FALLBACK_MOVE_SCALE
+  const key = normalizeMoveScaleKey(movement)
+  return (key ? MOVE_SCALE[key] : null) ?? FALLBACK_MOVE_SCALE
 }
 
 // ── 对白下限 (中文 4.5 字/秒 常识) ──────────────────────────

@@ -30,6 +30,8 @@ import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../director-inten
 import { ensureH3ThreePartPrompt } from '../../utils/h3-prompt.js'
 import {
   computeShotDuration,
+  // ★ msg-20261213-008 (AC4): 统一时长入口 (与 planner 路径同源)
+  resolveShotDurationSec,
   getHookMin,
   applySceneTransitionBonus,
   buildFirstInSceneIndices,
@@ -72,40 +74,16 @@ import {
 
 // H3 三段式 video_prompt 的 5D 字段映射(对齐 backend/src/agents/index.ts storyboard_breaker DEFAULT_PROMPTS P4)
 // planner 输出中文 / 自由文本,这里统一映射到 H3 英文 enum
-const H3_SHOT_TYPE_MAP: Record<string, string> = {
-  远景: 'WS', 全景: 'WS', WS: 'WS',
-  中全景: 'MLS', MLS: 'MLS',
-  中景: 'MS', MS: 'MS',
-  近景: 'CU', CU: 'CU',
-  特写: 'ECU', ECU: 'ECU', 大特写: 'ECU',
-}
-const H3_MOVEMENT_MAP: Record<string, string> = {
-  固定: 'static', static: 'static', 静止: 'static',
-  推镜: 'slow dolly in', 推: 'slow dolly in', 'dolly in': 'slow dolly in', 推进: 'slow dolly in',
-  拉镜: 'dolly out', 拉: 'dolly out', 'dolly out': 'dolly out', 后拉: 'dolly out',
-  左移: 'pan left', 'pan left': 'pan left', 左摇: 'pan left',
-  右移: 'pan right', 'pan right': 'pan right', 右摇: 'pan right',
-  手持: 'handheld', handheld: 'handheld',
-  仰拍: 'tilt up', 'tilt up': 'tilt up', 上摇: 'tilt up',
-  俯拍: 'tilt down', 'tilt down': 'tilt down', 下摇: 'tilt down',
-}
-const H3_ANGLE_MAP: Record<string, string> = {
-  平视: 'eye-level', 'eye-level': 'eye-level', 水平: 'eye-level',
-  仰视: 'low angle', 'low angle': 'low angle',
-  俯视: 'high angle', 'high angle': 'high angle',
-  荷兰角: 'dutch tilt', 'dutch tilt': 'dutch tilt',
-  过肩: 'over-shoulder', 'over-shoulder': 'over-shoulder',
-  主观: 'POV', POV: 'POV',
-}
-// 焦距 / 景深 planner 未输出,按景别给常用默认值(H3 P4)
-const H3_FOCAL_BY_SHOT: Record<string, string> = {
-  WS: '24mm(广角)', MLS: '35mm(标准)',
-  MS: '50mm(中焦)', CU: '85mm(肖像)', ECU: '85mm(肖像)',
-}
-const H3_DEPTH_BY_SHOT: Record<string, string> = {
-  WS: 'deep f/8', MLS: 'standard f/4', MS: 'standard f/4',
-  CU: 'shallow f/1.8', ECU: 'shallow f/1.8',
-}
+// ★ msg-20261213-008: 五维映射表移到 backend/src/utils/h3-camera-params.ts (统一取值域)
+//   —— planner/H3 路径也要用同一份, 才能机械校验『prompt 里的运镜 ↔ movement 字段』是否一致。
+//   ★ 表内容逐字未改 (只补了『跟/tracking』与『带速度前缀』的归一, 见该文件), 本文件的行为不变。
+import {
+  H3_ANGLE_MAP,
+  H3_DEPTH_BY_SHOT,
+  H3_FOCAL_BY_SHOT,
+  H3_SHOT_TYPE_MAP,
+  resolveMovementEn,
+} from '../../utils/h3-camera-params.js'
 
 
 function syncStoryboardCharacters(storyboardId: number, characterIds: number[]) {
@@ -951,10 +929,19 @@ export async function runGenerateShotPrompts(params: {
     // 五因子粒度模型 (Phase 2 msg-20260920-003): 景别 baseline × 密度系数 × 运镜系数
     //   → dialogueFloor clamp → [VIDEO_MIN, VIDEO_MAX] 安全网
     //   旧逻辑 (密度 clamp 到区间) 已废弃, 密度现在是 scale 系数不是 range
-    const intentTemplate = INTENTION_TEMPLATES[sp.intent_function as DramaticFunctionKey]
     // Step 3.G: 取 scene-classifier 标签 (fallback 'normal' 表示 scene_id 不在 episode 场景表)
     const sceneTag = sceneTagMap.get(sp.scene_id) ?? 'normal'
-    let candidate = computeShotDuration(sp, intentTemplate, sceneTag)
+    // ★ msg-20261213-008 (AC4): 走【统一时长入口】—— 与整集拆解 (planner) 同一把尺子。
+    //   ★ 密度来源 = intent_function → INTENTION_TEMPLATES[fn].durationCoefficient (两条路径同源, 不各写一份)。
+    //   ★ 旧口径 computeShotDuration(sp, intentTemplate, sceneTag) 的算法一字未改, 只是入口统一了。
+    const unifiedDuration = resolveShotDurationSec({
+      shot_type: sp.shot_type,
+      movement: sp.movement,
+      dialogue: sp.dialogue,
+      intent_function: sp.intent_function,
+      sceneTag,
+    })
+    let candidate = unifiedDuration.seconds
     // 场景过渡 bonus (O2)
     candidate = applySceneTransitionBonus(candidate, firstInSceneIndices.has(i))
     // [VIDEO_MIN_DURATION, VIDEO_MAX_DURATION] 终极安全网 (video API 硬约束)
@@ -1009,7 +996,7 @@ export async function runGenerateShotPrompts(params: {
       s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
     const shotTypeEn = H3_SHOT_TYPE_MAP[sp.shot_type] || 'MS'
-    const movementEn = H3_MOVEMENT_MAP[sp.movement] || 'static'
+    const movementEn = resolveMovementEn(sp.movement)
     const angleEn = H3_ANGLE_MAP[sp.angle] || 'eye-level'
     const focal = H3_FOCAL_BY_SHOT[shotTypeEn] || '50mm(中焦)'
     const depth = H3_DEPTH_BY_SHOT[shotTypeEn] || 'standard f/4'
