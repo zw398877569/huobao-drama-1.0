@@ -512,6 +512,16 @@ export const VOICE_ONLY_MENTION_AFTER_PATTERN = /^[（(]\s*画外(?:音)?\s*[)�
 /** 声音形态 · 后缀形 (无括号): 「王生画外说」/「王生画外的声音」 */
 export const VOICE_ONLY_MENTION_AFTER_BARE_PATTERN = /^画外(?:音)?(?:的)?\s*(?:声音|说|问|答|道|开口|低语|喊|呼|念|讲)/
 
+/**
+ * ★ msg-20261213-007 (AC3): 声音形态 · 后缀形 (【只以声音出现】):
+ *   「更夫只以远处画外声出现」/「女子仅用画外音开口」
+ *   —— 旧口径只认『画外X / X（画外）/ X画外说』三种形态, 上面的写法一个都不匹配
+ *      ⇒ ep41 镜4 的更夫 (只有远处画外声) 被判成在画面里 ⇒ 绑进了角色表 (AC3 要纠正)。
+ */
+export const VOICE_ONLY_MENTION_AFTER_VOICE_SOUND_PATTERN = /^(?:只|仅|只是|仅是)?(?:以|用|靠)?[^，。；;、]{0,8}?(?:画外声|画外音|画外的声音)/
+/** 声音形态 · 后缀形 (【只有声音 / 只闻其声】): 「更夫只有声音」/「更夫只闻其声」 */
+export const VOICE_ONLY_MENTION_AFTER_VOICE_ONLY_PATTERN = /^(?:只|仅)(?:有|闻|出)(?:其)?(?:声|音|人声)/
+
 export interface CharacterVisibility {
   id: number
   name: string
@@ -555,6 +565,9 @@ function classifyNameMentions(text: string, name: string): { mentioned: boolean;
     const voiceOnly = VOICE_ONLY_MENTION_BEFORE_PATTERN.test(before)
       || VOICE_ONLY_MENTION_AFTER_PATTERN.test(after)
       || VOICE_ONLY_MENTION_AFTER_BARE_PATTERN.test(after)
+      // ★ msg-20261213-007 (AC3): 『只以远处画外声出现』这类写法也算【只有声音】
+      || VOICE_ONLY_MENTION_AFTER_VOICE_SOUND_PATTERN.test(after)
+      || VOICE_ONLY_MENTION_AFTER_VOICE_ONLY_PATTERN.test(after)
     if (!voiceOnly) allVoiceOnly = false
   }
   return { mentioned, allVoiceOnly }

@@ -87,6 +87,8 @@ import {
   resolveShotVisibility,
   resolveOnScreenLinkPlan,
 } from '../utils/shot-visibility.js'
+// ★ msg-20261213-007: 【不写角色名的可见身影指代】机械判定 (纯函数) —— 漏绑兜底
+import { detectUnnamedVisiblePresence } from '../utils/shot-unnamed-presence.js'
 // ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
 import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
 import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
@@ -1625,7 +1627,48 @@ export async function runStep3(opts: {
       appearances: ctx.characters.map(c => ({ id: c.id, name: c.name, appearance: c.appearancePermanent })),
       skip: isSpecTransition && transitionKind === 'character_entry',
     })
-    const characterIds = linkPlan.ids
+    let characterIds = linkPlan.ids
+
+    // ── ★ msg-20261213-007 (AC1/AC2): 【无名可见身影指代】兜底 ──
+    //   背景: 画面里明明有个身影, 但描述【不写角色名】(『盯住前方背影』/『跟在女子身后』/『窗上女子剪影』) 时,
+    //     模型既没声明 id、permanent 里也没有【他本人的】外貌项 ⇒ 035 的 link plan 两种证据都不占 ⇒ 漏绑
+    //     ⇒ 该角色的形象图/面部三视图挂不上、视频 subject_definitions 里也没有他 (用户实机: 她对着镜头走)。
+    //   口径 (DEV 复核后定, 与 035 同原则: 宁可不补, 不可凭空加人):
+    //     · 只在【性别化证据 (女子/男子…) + 候选唯一】时自动补绑; 无性别证据 (背影/剪影/轮廓/身影) 与代词一律只报不绑;
+    //     · 载体投影 (剪影映在/贴在纸|窗上) 与空镜标记 (本镜无人物) 排除 —— 否则会凭空加人;
+    //     · 否定语境 (没有人影 / 不出现女子) 不判。
+    //   ★ 判定文本 = description + action + image_prompt_plot_state (step2 直出字段, 组装前即可得)。
+    const presenceBound = characterIds
+      .map((cid) => ctx.characters.find((c) => c.id === cid))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .map((c) => ({ id: c.id, name: c.name, archiveText: c.appearancePermanent }))
+    const presenceCandidates = ctx.characters.map((c) => ({ id: c.id, name: c.name, archiveText: c.appearancePermanent }))
+    const presence = detectUnnamedVisiblePresence({
+      description: det.description,
+      action: det.action,
+      imagePrompt: det.image_prompt_plot_state,
+      boundCharacters: presenceBound,
+      candidates: presenceCandidates,
+    })
+    if (presence.bindableId && !characterIds.includes(presence.bindableId)) {
+      const addedChar = ctx.characters.find((c) => c.id === presence.bindableId)
+      characterIds = [...characterIds, presence.bindableId]
+      logTaskWarn('StoryboardPlanner', 'unnamed-visible-presence-auto-linked', {
+        episodeId,
+        shotNumber: det.shot_number,
+        added: { id: presence.bindableId, name: addedChar?.name },
+        evidence: presence.hits.filter((h) => h.strong).map((h) => `${h.kind}:${h.phrase}`),
+        hint: '★ 本镜画面描述里出现【不写角色名的可见身影指代】且该角色候选唯一 ⇒ 已自动补进 character_ids (形象图/面部三视图/视频主体定义会带上他)',
+      })
+    }
+    if (presence.needReview.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'unnamed-visible-presence-need-review', {
+        episodeId,
+        shotNumber: det.shot_number,
+        kinds: presence.needReview.map((h) => `${h.kind}:${h.phrase}`),
+        hint: '★ 本镜画面描述里有可见身影指代, 但指不出是哪个角色 / 候选不唯一 ⇒ 未自动补关联 (宁可不补, 不可凭空加人), 需人工确认',
+      })
+    }
 
     // ── ★ msg-20261208-033: permanent 外貌项按【本镜出镜角色】与【本镜拍得到什么】裁 (AC4/AC6) ──
     //   ① 画外音角色那部分剔掉 (同一条 value 里只剔他那一段, 不整条清空);
