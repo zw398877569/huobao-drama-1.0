@@ -1,6 +1,8 @@
 import { toast } from 'vue-sonner'
 // ★ Sprint 33 T5 (PM msg-20261103-140): 过渡镜工具 (接力跳过 / 首帧参考图规则)
 import { isTransitionShot, isCharacterEntryTransition } from '~/utils/transition'
+// ★ msg-20261213-009 (AC3/AC4): 尾帧提示的组装 (结果状态 + 运镜终点 + 与首帧的差异句; 缺失可查告警)
+import { buildTailFrameComposition } from '~/utils/static-shot-policy'
 // ★ msg-20261207-027: 生图失败终态判定 (含『内容审核拦下』的明确提示)
 import { isImageGenerationFailedStatus, isModerationBlockedStatus, imageGenerationErrorMessage } from '~/utils/image-generation-status'
 // ★ msg-20261203-003: 『上一镜尾帧』的指代口径 —— 同场景上一镜 (已跳过过渡镜), 镜号可能不是数字相邻那镜
@@ -686,9 +688,17 @@ export function useImageGeneration(deps: Deps) {
     const charactersText = visibleCharacterNames.join('、')
     const action = sb.action || ''
     const atmosphere = sb.atmosphere || ''
+    // ★ msg-20261213-009 (AC3/AC4): 尾帧提示必须交代【本镜 result】+【运镜终点】+
+    //   【与首帧的可见差异句】—— 否则尾帧还是首帧的复制品, 模型只能自己编动作。
+    //   ★ 差异句永远存在 (兜底); result/movement 缺了会记进 missing (调用方告警, 不静默)。
     const frameHint = frameType === 'first_frame'
       ? '生成这个镜头的起始关键帧，突出建立关系和动作开始瞬间'
-      : '生成这个镜头的结束关键帧，突出动作结束、情绪落点或结果状态'
+      : buildTailFrameComposition({
+          movement: sb.movement,
+          result: sb.result,
+          action: sb.action,
+          description: sb.description,
+        }).hint
 
     // ★ Sprint 28 Task A: 与 genShotFrame 用【同一份】assets (excludeFirstFrame 口径一致)
     //   —— 原来两边口径不同 (prompt 的 legend 带 excludeFirstFrame=false 的列表, 实际发的是 true 的列表)
@@ -1271,6 +1281,22 @@ export function useImageGeneration(deps: Deps) {
         return { ok: false, reason: 'dependency' }
       }
       const prompt = buildShotImagePrompt(sb, frameType)
+      // ★ msg-20261213-009 (AC4): 尾帧提示缺东西时必须【可查】—— 不许静默发出去。
+      //   (差异句本身永远在, 缺的是 result/movement 这两项补充信息)
+      if (frameType === 'last_frame') {
+        const tailComposition = buildTailFrameComposition({
+          movement: sb.movement,
+          result: sb.result,
+          action: sb.action,
+          description: sb.description,
+        })
+        if (tailComposition.missing.length) {
+          console.warn(
+            `[009] 镜#${sb.id} 的尾帧提示缺少 ${tailComposition.missing.join('、')} —— 已用兜底文案, `
+            + '但尾帧与首帧的差异可能不够明显 (查: buildTailFrameComposition.missing)',
+          )
+        }
+      }
       // 重新生成 first_frame 时不引用旧 first_frame (避免 LLM 复制旧图错误)
       // ★ Sprint 28 fix_2: 顺手收集【被上限挤掉的参考图】, 后面交给后端记 flow-log + 给用户 toast
       const droppedBox: { dropped?: any[] } = {}

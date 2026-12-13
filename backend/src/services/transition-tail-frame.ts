@@ -13,6 +13,8 @@
  * 判定口径与 utils/transition-shot.ts 一致 (is_transition / isTransition 两种字段名都兼容)。
  */
 
+import { decideStaticShot, type StaticShotDecision } from '../utils/static-shot-policy.js'
+
 /** 参与桥接计算的一镜 (只用到这几个字段) */
 export interface TransitionTailShot {
   id: number
@@ -23,6 +25,15 @@ export interface TransitionTailShot {
   firstFrameImage?: string | null
   lastFrameImage?: string | null
   duration?: number | null
+  /** ★ msg-20261213-009 (AC2): 静镜判据要用的字段 —— 【全部现成, 不新增字段】。
+   *   ★ 缺了 (undefined) ⇒ 判不了 ⇒ 一律按【非静镜】处理 (保持改动前的行为, 零回归)。
+   */
+  movement?: string | null
+  dialogue?: string | null
+  characterIds?: number[] | null
+  result?: string | null
+  action?: string | null
+  description?: string | null
 }
 
 /** 未桥接的原因 (AC7: 日志/结果里要能看出『未桥接 + 缺哪一镜』) */
@@ -133,6 +144,10 @@ export interface ShotVideoFrameDecision {
   bridged: boolean
   /** 没桥接上时的说明 (缺哪一镜) —— 与前端那条未桥接提示同口径 */
   bridgeNote?: string
+  /** ★ msg-20261213-009 (AC1): 本镜被判成了【静镜】⇒ 走单图模式 (只给首帧), 不走首尾帧驱动 */
+  staticShot?: boolean
+  /** ★ msg-20261213-009 (AC2): 静镜判定的可查依据 (三条判据 + 命中的动作线索) */
+  staticDecision?: StaticShotDecision
 }
 
 /** 未桥接时的说明文案 (与前端 useVideoGeneration 的那条同口径) */
@@ -183,11 +198,39 @@ export function decideShotVideoFrames(
       bridgeNote: transitionTailBridgeNote(r),
     }
   }
+  // ★ msg-20261213-009 (AC1/AC2): 非过渡镜 —— 先判【静镜】。
+  //   静镜 (三条判据同时满足: 无可见运动 ∧ 无对白 ∧ (无出镜角色 ∨ 运镜固定类))
+  //   ⇒ 它的首尾帧必然几乎一样 ⇒ 再走首尾帧驱动 = 给模型两张一样的图让它编动作
+  //   ⇒ 改成【只给首帧】(single)。
+  //   ★ 判据判不出来 (movement/dialogue 没给) ⇒ isStatic=false ⇒ 行为与改动前逐字一致 (零回归)。
+  const staticDecision = decideStaticShot({
+    movement: shot?.movement,
+    dialogue: shot?.dialogue,
+    characterIds: shot?.characterIds,
+    result: shot?.result,
+    action: shot?.action,
+    description: shot?.description,
+  })
   if (first && last) {
-    return { referenceMode: 'first_last', firstFrameUrl: first, lastFrameUrl: last, bridged: false }
+    if (staticDecision.isStatic) {
+      return {
+        referenceMode: 'single',
+        imageUrl: first,
+        bridged: false,
+        staticShot: true,
+        staticDecision,
+      }
+    }
+    return {
+      referenceMode: 'first_last',
+      firstFrameUrl: first,
+      lastFrameUrl: last,
+      bridged: false,
+      staticDecision,
+    }
   }
   if (first) {
-    return { referenceMode: 'single', imageUrl: first, bridged: false }
+    return { referenceMode: 'single', imageUrl: first, bridged: false, staticDecision }
   }
-  return { referenceMode: 'none', bridged: false }
+  return { referenceMode: 'none', bridged: false, staticDecision }
 }

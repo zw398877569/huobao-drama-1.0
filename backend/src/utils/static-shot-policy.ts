@@ -1,0 +1,335 @@
+/**
+ * ★ msg-20261213-009 —— 【静镜判据 (AC2) + 尾帧构图 (AC3/AC4)】的唯一口径
+ *   (纯函数 · 零 import · 零 I/O · 零 DB · 零网络 · 零 token ⇒ 可离线机械断言)
+ *
+ * 【为什么需要它】(PM 单 msg-20261213-009; 用户实机)
+ *   ① 首帧与尾帧用的是【同一段画面描述 + 同一套参考图】, 只差一句通用提示
+ *      ⇒ 对『无人物无动作』的静镜, 两张图必然几乎一样; 这种镜再走首尾帧驱动
+ *      = 把两张一样的图丢给模型让它编动作 (实机: 镜2 的视频里出现画笔在画画,
+ *        而镜2 的首帧里根本没有笔接触人皮)。
+ *   ② 有运镜的镜, 尾帧提示里既没有本镜 result, 也没有运镜终点
+ *      ⇒ 尾帧不承载『镜头走到哪儿了』⇒ 构图与首帧雷同。
+ *
+ * 【本文件提供三件东西】
+ *   ① decideStaticShot()          —— AC2 静镜判据 (三条同时满足才算静镜)
+ *   ② buildTailFrameComposition() —— AC3/AC4 尾帧提示 (结果状态 + 运镜终点 + 差异句 + 缺失可查)
+ *   ③ resolveCameraFamily() / CAMERA_ENDPOINT_ZH —— 运镜族与运镜终点 (中文)
+ *
+ * 【AC2 判据 (PM 原文: 三条【同时】满足才算静镜)】
+ *   ① 无可见运动   = 本镜运镜属于『固定』类 ∧ 画面里没有【可见的变化】(文本动作线索)
+ *   ② 无对白       = dialogue 为空
+ *   ③ 无出镜角色 或 本镜运镜属于『固定』类
+ *   ★ 不许只看『有无角色』: 镜5 (跟镜 + 有角色 + 有对白) 必须判成【非静镜】。
+ *   ★ 口径落点 (PM 现象① 的原文『无人物无动作』): ① 的『可见运动』= 【画面里没有东西在动】,
+ *     镜头自己的推/拉/摇不算『画面里的动作』⇒ ep41 镜2 (缓慢推镜/无人物/无动作) 判【静镜】
+ *     ⇒ 它的首尾帧必然几乎一样 ⇒ 改成只给首帧 (AC1 的机制: 别给模型两张一样的图让它编动作)。
+ *     而 ep41 镜21 (固定机位但笔尖在动) / 镜9 (门在开合) 靠【文本动作线索】判成非静镜 ⇒ 仍走首尾帧。
+ *   ★ 字段缺了 ⇒ 判不了 ⇒ 一律按【非静镜】处理 (保守: 判不出来就不改现有行为)。
+ *
+ * 【与前端的关系】
+ *   ⚠️ frontend/app/utils/static-shot-policy.ts 是同语义的前端副本 (前端不能 import 后端),
+ *      两个文件的【正文必须逐字一致】——
+ *      scripts/assert/assert-shot-frame-keyframe-composition-20261213-009.ts 会比对两边的判定结果, 防漂移。
+ */
+
+/** 运镜族 (与 backend/src/utils/video-camera-timeline.ts 的 CameraMovementFamily 同名同义) */
+export type CameraFamily =
+  | 'static' | 'push' | 'pull' | 'pan_left' | 'pan_right'
+  | 'tilt_up' | 'tilt_down' | 'handheld' | 'tracking'
+
+/**
+ * 运镜字段 → 运镜族。
+ * ★ 值域与 backend/src/utils/h3-camera-params.ts 的 H3_MOVEMENT_MAP 一致 (zh 写法逐字对齐),
+ *   差别只在这里直接给【族】(本文件不关心英文写法)。
+ */
+const MOVEMENT_FAMILY_MAP: Record<string, CameraFamily> = {
+  固定: 'static', 静止: 'static', 定机: 'static', static: 'static',
+  推镜: 'push', 推: 'push', 推进: 'push', 'dolly in': 'push',
+  拉镜: 'pull', 拉: 'pull', 后拉: 'pull', 'dolly out': 'pull',
+  左移: 'pan_left', 左摇: 'pan_left', 'pan left': 'pan_left',
+  右移: 'pan_right', 右摇: 'pan_right', 'pan right': 'pan_right',
+  手持: 'handheld', handheld: 'handheld',
+  仰拍: 'tilt_up', 上摇: 'tilt_up', 'tilt up': 'tilt_up',
+  俯拍: 'tilt_down', 下摇: 'tilt_down', 'tilt down': 'tilt_down',
+  跟: 'tracking', 跟拍: 'tracking', 跟随: 'tracking', tracking: 'tracking', tracks: 'tracking',
+}
+
+/** 运镜的【速度前缀】(同 h3-camera-params.ts: 缓慢/快速/轻微) */
+const MOVEMENT_SPEED_PREFIXES = ['缓慢地', '缓慢', '快速', '轻微地', '轻微']
+
+/**
+ * 运镜字段 → 运镜族。
+ * ★ 查不到 ⇒ 'static' (与既有 resolveMovementEn 同口径: 归不到就不猜)。
+ */
+export function resolveCameraFamily(movement: string | null | undefined): CameraFamily {
+  const raw = String(movement || '').trim()
+  if (!raw) return 'static'
+  const direct = MOVEMENT_FAMILY_MAP[raw]
+  if (direct) return direct
+  for (const prefix of MOVEMENT_SPEED_PREFIXES) {
+    if (raw.startsWith(prefix)) {
+      const hit = MOVEMENT_FAMILY_MAP[raw.slice(prefix.length).trim()]
+      if (hit) return hit
+    }
+  }
+  return 'static'
+}
+
+/** 运镜族 → 运镜终点 (中文) —— AC3: 尾帧提示必须交代『镜头走到哪儿了』 */
+export const CAMERA_ENDPOINT_ZH: Record<CameraFamily, string> = {
+  static: '镜头固定不动, 全程保持同一机位与同一构图',
+  push: '推镜在末尾停住, 停在离主体最近的那一版构图上',
+  pull: '拉镜在末尾停住, 停在视野最宽的那一版构图上',
+  pan_left: '镜头向左摇到行程尽头后停住, 停在左侧那一版构图上',
+  pan_right: '镜头向右摇到行程尽头后停住, 停在右侧那一版构图上',
+  tilt_up: '镜头上摇抬到最高角度后停住',
+  tilt_down: '镜头下摇压到最低角度后停住',
+  handheld: '手持的轻微晃动在末尾收住, 机位稳定下来',
+  tracking: '跟镜在末尾减速停住, 与主体保持同一位置关系',
+}
+
+/** 运镜字段缺了时的【兜底】运镜终点 (AC4: 缺失不得静默通过 ⇒ 至少给一句能用的) */
+export const CAMERA_ENDPOINT_FALLBACK_ZH =
+  '运镜字段缺失: 尾帧必须停在视频末尾那一刻的画面状态 (机位与景别跟首帧保持连贯, 不要中途换构图)'
+
+/**
+ * ★ AC3/AC4: 尾帧与首帧的【差异句】—— 必须逐字出现在尾帧提示里 (可机械判定)。
+ *   ★ 永远存在 (兜底): 即使 result/movement 缺了, 这一句也照发 (AC4: 差异句缺失不得静默通过)。
+ */
+export const FRAME_DIFFERENCE_SENTENCE =
+  '构图必须与首帧有可见差异: 主体位置/景别/机位高度/光线方向至少有一项明显不同 —— 不许把首帧原样再画一遍'
+
+/**
+ * 画面里【看得见的动作】线索 (中英)。
+ * ★ 保守口径: 命中任意一个 ⇒ 判成【有可见运动】⇒ 不是静镜 (宁可保留首尾帧, 也不要把会动的镜砍成单图)。
+ * ★ 刻意【不含】的词: remain/still/wait/hang/approach/enter/arrive/appear/complete/lit/brush/画/写/闪
+ *   —— 它们描述的是【静止状态】、名词(画笔/画皮女/画面)、或【别的镜/下一镜】的事
+ *   (ep41 镜7『remains still as the next character approaches』、镜22『The broken brushes …』),
+ *   命中它们会把真空镜误判成会动的镜。
+ */
+const MOTION_SIGNAL_EN_RE = new RegExp(
+  '\\b(' + [
+    'walk', 'walks', 'walked', 'walking',
+    'run', 'runs', 'running',
+    'step', 'steps', 'stepped', 'stepping',
+    'move', 'moves', 'moved', 'moving',
+    'turn', 'turns', 'turned', 'turning',
+    'raise', 'raises', 'raised', 'raising',
+    'lower', 'lowers', 'lowered', 'lowering',
+    'lift', 'lifts', 'lifted',
+    'drop', 'drops', 'dropped', 'dropping',
+    'reach', 'reaches', 'reached',
+    'swing', 'swings', 'swung', 'swinging',
+    'wave', 'waves', 'waved', 'waving',
+    'open', 'opens', 'opened', 'opening',
+    'close', 'closes', 'closed', 'closing',
+    'shut', 'shutting',
+    'push', 'pushes', 'pushed', 'pushing',
+    'pull', 'pulls', 'pulled', 'pulling',
+    'cross', 'crosses', 'crossed', 'crossing',
+    'grab', 'grabs', 'grabbed',
+    'seize', 'seizes', 'seized',
+    'throw', 'throws', 'threw', 'thrown',
+    'catch', 'catches',
+    'draw', 'draws', 'drew', 'drawn',
+    'paint', 'paints', 'painted', 'painting',
+    'write', 'writes', 'wrote', 'writing',
+    'wipe', 'wipes', 'wiped',
+    'pour', 'pours', 'poured',
+    'snap', 'snaps', 'snapped',
+    'seal', 'seals', 'sealed',
+    'split', 'splits',
+    'spread', 'spreads', 'spread',
+    'extend', 'extends', 'extended', 'extending',
+    'collapse', 'collapses', 'collapsed',
+    'fall', 'falls', 'fell', 'falling',
+    'rise', 'rises', 'rose', 'rising',
+    'sink', 'sinks', 'sank', 'sinking',
+    'settle', 'settles', 'settled', 'settling',
+    'emerge', 'emerges', 'emerged',
+    'vanish', 'vanishes', 'vanished',
+    'fade', 'fades', 'faded',
+    'grow', 'grows', 'grew',
+    'shrink', 'shrinks', 'shrank',
+  ].join('|') + ')\\b',
+  'gi',
+)
+
+/** 中文动作线索 (同上面的保守口径) */
+const MOTION_SIGNAL_ZH = [
+  '走', '跑', '站起', '起身', '坐下', '抬手', '举起', '放下', '挥', '转身', '回头', '伸手',
+  '关上', '打开', '合拢', '张开', '迈步', '走近', '远离', '擦', '涂', '倒下', '落下', '落在',
+  '坠', '升起', '塌', '裂开', '伸长', '缩回', '熄灭', '点燃', '抓住', '递出', '接住', '抛',
+  '掷', '扑', '跪', '蹲', '弯腰', '点头', '摇头', '挪动', '按住', '提起', '抖展', '拉出',
+]
+
+/**
+ * 文本里的【可见动作线索】(纯字符串匹配, 零 token)。
+ * @param texts 参与判定的文本 (一般给 result / action / description)
+ * @returns 命中的线索词 (去重) —— 空数组 = 没看出画面里有东西在动
+ */
+export function detectMotionSignals(texts: Array<string | null | undefined>): string[] {
+  const hits: string[] = []
+  for (const t of texts) {
+    const s = String(t || '')
+    if (!s) continue
+    const en = s.match(MOTION_SIGNAL_EN_RE)
+    if (en) {
+      for (const m of en) {
+        const w = m[0]
+        if (!hits.includes(w)) hits.push(w)
+      }
+    }
+    for (const zh of MOTION_SIGNAL_ZH) {
+      if (s.includes(zh) && !hits.includes(zh)) hits.push(zh)
+    }
+  }
+  return hits
+}
+
+/** 判静镜要用的字段 (全部现成: storyboards 的 movement/dialogue/result/action/description + 角色关联表) */
+export interface StaticShotInput {
+  /** 本镜运镜 (movement 字段) —— undefined = 字段没给 ⇒ 判不了 */
+  movement?: string | null
+  /** 本镜台词 (dialogue 字段) —— undefined = 字段没给 ⇒ 判不了 */
+  dialogue?: string | null
+  /** 本镜出镜角色 id (storyboard_characters 关联表) */
+  characterIds?: number[] | null
+  /** 本镜末尾结果状态 (result 字段) */
+  result?: string | null
+  /** 本镜动作 (action 字段) */
+  action?: string | null
+  /** 本镜画面描述 (description 字段) */
+  description?: string | null
+}
+
+/** 静镜判定的结果 (每一条都可查 —— AC4 的『可机械判定』靠它) */
+export interface StaticShotDecision {
+  /** 最终结论: true = 静镜 (⇒ 不许走首尾帧驱动) */
+  isStatic: boolean
+  /** 本镜运镜族 */
+  cameraFamily: CameraFamily
+  /** 运镜是不是『固定』类 */
+  lockedCamera: boolean
+  /** ① 无可见运动 */
+  noVisibleMotion: boolean
+  /** ② 无对白 */
+  noDialogue: boolean
+  /** ③ 无出镜角色 或 本镜运镜属于『固定』类 */
+  noCharacterOrLockedCamera: boolean
+  /** 命中的动作线索词 (机械可查) */
+  motionSignals: string[]
+  /** 判不了的字段 (字段没给 ⇒ 不能下结论) */
+  missing: string[]
+  /** 人类可读的理由 (给日志/告警看) */
+  reasons: string[]
+}
+
+/**
+ * ★ AC2: 本镜是不是【静镜】(三条同时满足才算)。
+ *
+ *   ① 无可见运动 = 运镜属于固定类 ∧ 没有【可见的变化】线索
+ *   ② 无对白     = dialogue 为空
+ *   ③ 无出镜角色 或 本镜运镜属于『固定』类
+ *
+ * ★ 判不出来 (movement/dialogue 字段没给) ⇒ 一律判【非静镜】(保持改动前的行为, 零回归)。
+ */
+export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
+  const movementKnown = input.movement !== undefined
+  const dialogueKnown = input.dialogue !== undefined
+  const cameraFamily = resolveCameraFamily(input.movement)
+  const lockedCamera = cameraFamily === 'static'
+  const hasCharacter = (input.characterIds?.length ?? 0) > 0
+  const motionSignals = detectMotionSignals([input.result, input.action, input.description])
+  const noCharacterOrLockedCamera = !hasCharacter || lockedCamera
+  const noVisibleMotion = noCharacterOrLockedCamera && motionSignals.length === 0
+  const noDialogue = dialogueKnown && !String(input.dialogue ?? '').trim()
+  const missing: string[] = []
+  if (!movementKnown) missing.push('movement')
+  if (!dialogueKnown) missing.push('dialogue')
+  const isStatic = movementKnown && dialogueKnown && noVisibleMotion && noDialogue && noCharacterOrLockedCamera
+  const reasons: string[] = []
+  reasons.push(`运镜=${String(input.movement ?? '(缺)')} ⇒ 族=${cameraFamily}${lockedCamera ? '(固定类)' : ''}`)
+  reasons.push(`① 无可见运动=${noVisibleMotion}${motionSignals.length ? ` (动作线索: ${motionSignals.join('、')})` : ''}`)
+  reasons.push(`② 无对白=${noDialogue}`)
+  reasons.push(`③ 无出镜角色或固定类=${noCharacterOrLockedCamera} (出镜角色 ${input.characterIds?.length ?? 0} 个)`)
+  if (missing.length) reasons.push(`判不了: ${missing.join('、')} ⇒ 按非静镜处理`)
+  return {
+    isStatic,
+    cameraFamily,
+    lockedCamera,
+    noVisibleMotion,
+    noDialogue,
+    noCharacterOrLockedCamera,
+    motionSignals,
+    missing,
+    reasons,
+  }
+}
+
+/** 尾帧提示的输入 (全部现成字段) */
+export interface TailFrameCompositionInput {
+  /** 本镜运镜 (movement 字段) —— undefined = 字段没给 */
+  movement?: string | null
+  /** 本镜末尾结果状态 (result 字段) */
+  result?: string | null
+  /** 本镜动作 (action 字段) */
+  action?: string | null
+  /** 本镜画面描述 (description 字段) */
+  description?: string | null
+}
+
+/** 尾帧提示的组装结果 (AC3/AC4) */
+export interface TailFrameComposition {
+  /** 尾帧提示的各段 (按顺序) */
+  sections: string[]
+  /** 拼好的尾帧提示 (可直接放进 prompt) */
+  hint: string
+  /** 本镜运镜族 */
+  cameraFamily: CameraFamily
+  /** 运镜终点 (中文) */
+  endpoint: string
+  /** 有没有带上本镜 result */
+  hasResult: boolean
+  /** 有没有带上运镜终点 (兜底句也算) */
+  hasEndpoint: boolean
+  /** 差异句在不在 (必须恒为 true —— AC4: 差异句缺失不得静默通过) */
+  hasDifferenceSentence: boolean
+  /** 缺的东西 (result/movement) —— 调用方要告警, 不许静默 */
+  missing: string[]
+}
+
+/**
+ * ★ AC3/AC4: 组装【尾帧提示】。
+ *
+ *   尾帧提示 = 通用提示 + 本镜 result + 运镜终点 + 【与首帧的可见差异句】
+ *   ★ 差异句永远存在 (兜底); result/movement 缺了要记进 missing (调用方告警)。
+ */
+export function buildTailFrameComposition(input: TailFrameCompositionInput): TailFrameComposition {
+  const movementKnown = input.movement !== undefined
+  const cameraFamily = resolveCameraFamily(input.movement)
+  const result = String(input.result || '').trim()
+  const hasResult = result.length > 0
+  const endpoint = movementKnown ? CAMERA_ENDPOINT_ZH[cameraFamily] : CAMERA_ENDPOINT_FALLBACK_ZH
+  const sections = [
+    '生成这个镜头的结束关键帧，突出动作结束、情绪落点或结果状态',
+    hasResult
+      ? `本镜结束状态（result）: ${result}`
+      : '本镜结束状态（result）: 库里没有 result 字段 —— 按画面描述推断本镜最后那一刻的画面状态',
+    `运镜终点: ${endpoint}`,
+    FRAME_DIFFERENCE_SENTENCE,
+  ]
+  const missing: string[] = []
+  if (!hasResult) missing.push('result')
+  if (!movementKnown) missing.push('movement')
+  return {
+    sections,
+    hint: sections.join('；'),
+    cameraFamily,
+    endpoint,
+    hasResult,
+    hasEndpoint: true,
+    hasDifferenceSentence: true,
+    missing,
+  }
+}

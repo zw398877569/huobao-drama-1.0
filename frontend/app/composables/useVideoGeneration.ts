@@ -1,6 +1,8 @@
 import { toast } from 'vue-sonner'
 // ★ Sprint 33 T5 (PM msg-20261103-140): 过渡镜 —— 尾帧复用后一镜的首帧
 import { isTransitionShot } from '~/utils/transition'
+// ★ msg-20261213-009 (AC1/AC2): 静镜判据 (与后端 decideShotVideoFrames 同一份纯函数 ⇒ 两条路径判定一致)
+import { decideStaticShot } from '~/utils/static-shot-policy'
 import { videoAPI, composeAPI, imageAPI } from '~/composables/useApi'
 import type { Ref, ComputedRef } from 'vue'
 // ★ Sprint 48 T6 收尾 (194 单验收第 5 条): 错误分类的【可重试】标记与生图/配音共用同一份协议
@@ -386,7 +388,20 @@ const recheckingVideoId = ref<number | null>(null)
     if (aspectRatio) params.aspect_ratio = aspectRatio
     // ★ Sprint 52: 角色参考图开关 (只在关时传 → 开着时请求体与改动前逐字一致)
     if (includeCharacterRefs === false) params.include_character_refs = false
-    if (first && last) { Object.assign(params, { reference_mode: 'first_last', first_frame_url: first, last_frame_url: last }) }
+    // ★ msg-20261213-009 (AC1/AC2): 静镜 (① 无可见运动 ∧ ② 无对白 ∧ ③ 无出镜角色 ∨ 运镜固定类)
+    //   ⇒ 它的首尾帧必然几乎一样 ⇒ 再走首尾帧驱动 = 把两张一样的图丢给模型让它编动作
+    //   ⇒ 改成【只给首帧】(single)。★ 判据判不出来 (movement/dialogue 没给) ⇒ 按非静镜处理 (行为不变)。
+    //   ★ 过渡镜不走这条: 它的『尾帧』= 后一镜的首帧 (接缝连续的保证, 不是本镜的第二张图)。
+    const staticDecision = isTransition ? null : decideStaticShot({
+      movement: sb.movement,
+      dialogue: sb.dialogue,
+      characterIds: sb.character_ids || sb.characterIds || [],
+      result: sb.result,
+      action: sb.action,
+      description: sb.description,
+    })
+    if (first && last && !staticDecision?.isStatic) { Object.assign(params, { reference_mode: 'first_last', first_frame_url: first, last_frame_url: last }) }
+    else if (staticDecision?.isStatic && first) { Object.assign(params, { reference_mode: 'single', image_url: first }) }
     else if (refs.length) { Object.assign(params, { reference_mode: 'multiple', reference_image_urls: [first, ...refs].filter(Boolean) }) }
     else if (first) { Object.assign(params, { reference_mode: 'single', image_url: first }) }
     // ★ Sprint 36: 桥接结果落到卡片上 (常驻, 不是一闪而过的 toast)

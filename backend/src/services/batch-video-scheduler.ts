@@ -462,12 +462,27 @@ async function triggerPlanImpl(planId: number): Promise<void> {
     //   与【前端单镜生成视频】算出来的完全一致 (AC6 的对拍要求)。
     //   没桥接上 (后一镜首帧还不存在) → 保持单图模式 (不许硬造一张尾帧) + 记下缺哪一镜 (AC7)。
     const nextSb = loadNextShotInEpisode(sb)
-    const frameDecision = decideShotVideoFrames(sb, nextSb ? [sb, nextSb] : [sb])
+    // ★ msg-20261213-009 (AC2): 静镜判据要用的字段 —— 出镜角色取 storyboard_characters 关联表 (唯一事实源);
+    //   movement/dialogue/result/action/description 都是 storyboards 行上现成的列 (不新增字段)。
+    const shotCharacterIds = db.select({ characterId: schema.storyboardCharacters.characterId })
+      .from(schema.storyboardCharacters)
+      .where(eq(schema.storyboardCharacters.storyboardId, shotId)).all()
+      .map(r => r.characterId)
+    //   ★ 行上的 movement/dialogue/result/action/description 本来就在 sb 里, 这里只补出镜角色。
+    const sbWithChars = { ...sb, characterIds: shotCharacterIds }
+    const frameDecision = decideShotVideoFrames(sbWithChars, nextSb ? [sbWithChars, nextSb] : [sbWithChars])
     const referenceMode: 'first_last' | 'single' | 'none' = frameDecision.referenceMode
     const imageUrlArg: string | undefined = frameDecision.imageUrl
     const firstFrameUrlArg: string | undefined = frameDecision.firstFrameUrl
     const lastFrameUrlArg: string | undefined = frameDecision.lastFrameUrl
-    if (frameDecision.bridged) {
+    if (frameDecision.staticShot) {
+      // ★ msg-20261213-009 (AC1): 静镜 ⇒ 只给首帧 (不走首尾帧驱动) —— 留一条可查日志
+      logTaskProgress('BatchVideoScheduler', 'static-shot-single-mode', {
+        planId, shotId, referenceMode,
+        hint: '静镜 (无可见运动 ∧ 无对白 ∧ (无出镜角色 ∨ 运镜固定类)) ⇒ 只给首帧, 不走首尾帧驱动',
+        reasons: frameDecision.staticDecision?.reasons,
+      })
+    } else if (frameDecision.bridged) {
       logTaskProgress('BatchVideoScheduler', 'transition-tail-bridged', {
         planId, shotId, referenceMode,
         firstFrameUrl: firstFrameUrlArg, lastFrameUrl: lastFrameUrlArg,
