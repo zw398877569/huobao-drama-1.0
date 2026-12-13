@@ -283,8 +283,13 @@ group('AC6 零扣费 / 不改 step1 / 不改生图链路 / 不改绑定 / 不改
   const rules = readSrc(RULES_SRC)
   check('统一时长入口是纯函数 (不查 DB)', !/\bdb\./.test(rules.slice(rules.indexOf('resolveShotDurationSec'), rules.indexOf('resolveShotDurationSec') + 2000)))
   // 固定基线 diff 核对 (不用"未提交改动")
+  //   ★ 2026-12-14: 区间【右端锚到 008 自己的交付 tip (6f344488)】, 不用 HEAD ——
+  //     否则【之后的独立单】只要改了生图链路 (msg-20261213-009 改了 useImageGeneration.ts)
+  //     就会被这条『008 未改生图链路』的守卫误判成红; 008 自己那段区间里根本没碰生图链路。
+  //     仓库里其它同类守卫都是 base..本单 commit 的写法 (见 assert-age-anchor-skin-texture-028.ts)。
   const BASE = '7394d144'
-  const files = gitOut(`git diff --name-only ${BASE} HEAD`).split('\n').map((s) => s.trim()).filter(Boolean)
+  const BASE_END = '6f344488'   // 008 交付 tip (impl 58f6113d + 断言返工 9efed6a5 / 6f344488)
+  const files = gitOut(`git diff --name-only ${BASE} ${BASE_END}`).split('\n').map((s) => s.trim()).filter(Boolean)
   check('基线 commit 可解析', files.length > 0)
   check('零 DB schema 变更 (未改 backend/src/db/**)', !files.some((f) => f.startsWith('backend/src/db/')))
   //   ★ step1 切镜 = storyboard-split-spec.ts 的【切镜规则】段; 本单只在同一文件里加了 durationFloor 字段
