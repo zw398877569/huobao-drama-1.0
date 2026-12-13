@@ -12,4 +12,4 @@ services:
       - PORT=5679
       - TZ=Asia/Shanghai
     restart: unless-stopped
-# deploy-trigger: 2026-12-13T18:18:01Z
+# deploy-trigger: 2026-12-13T18:20:47Z
