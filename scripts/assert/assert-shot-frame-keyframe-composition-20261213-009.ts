@@ -19,6 +19,7 @@ import {
   resolveCameraFamily as resolveCameraFamilyBE,
   detectMotionSignals as detectMotionSignalsBE,
   CAMERA_ENDPOINT_ZH as ENDPOINT_BE,
+  CAMERA_UNKNOWN_FALLBACK_ZH as UNKNOWN_FALLBACK_BE,
   FRAME_DIFFERENCE_SENTENCE as DIFF_SENTENCE_BE,
 } from '../../backend/src/utils/static-shot-policy.ts'
 import {
@@ -27,6 +28,7 @@ import {
   resolveCameraFamily as resolveCameraFamilyFE,
   detectMotionSignals as detectMotionSignalsFE,
   CAMERA_ENDPOINT_ZH as ENDPOINT_FE,
+  CAMERA_UNKNOWN_FALLBACK_ZH as UNKNOWN_FALLBACK_FE,
   FRAME_DIFFERENCE_SENTENCE as DIFF_SENTENCE_FE,
 } from '../../frontend/app/utils/static-shot-policy.ts'
 import { decideShotVideoFrames } from '../../backend/src/services/transition-tail-frame.ts'
@@ -241,6 +243,19 @@ const comp = buildTailFrameCompositionBE({
 })
 check('尾帧提示带上了本镜 result', comp.hasResult === true && comp.hint.includes(EP41.shot2.result), comp.hint)
 check('尾帧提示带上了运镜终点', comp.hasEndpoint === true && comp.hint.includes('运镜终点'), comp.hint)
+
+// ★ msg-20261214-001 (AC4): movement=null / 空串 / 未登记运镜 ⇒ 尾帧提示不含固定类措辞; 只有固定类才写固定终点
+const unknownMovementCases = [null, '', '摇']
+const unknownHints = unknownMovementCases.map(mv => buildTailFrameCompositionBE({ movement: mv as any, result: 'x' }))
+check('尾帧提示: movement 为 null / 空串 / 未登记运镜 ⇒ 不含固定类措辞 + missing 记 movement',
+  unknownHints.every(c => !c.hint.includes('固定不动') && !c.hint.includes('固定机位')
+    && c.hint.includes(UNKNOWN_FALLBACK_BE) && c.missing.includes('movement') && c.hasEndpoint === false),
+  unknownHints.map(c => c.hint))
+const compFixedMovement = buildTailFrameCompositionBE({ movement: '固定', result: 'x', action: '', description: '' })
+check('尾帧提示: movement=固定 ⇒ 含固定机位终点',
+  compFixedMovement.hint.includes(ENDPOINT_BE.static) && compFixedMovement.hasEndpoint === true
+  && !compFixedMovement.missing.includes('movement'),
+  compFixedMovement.hint)
 check('尾帧提示带上了与首帧的差异句', comp.hint.includes(DIFF_SENTENCE_BE), comp.hint)
 check('差异句是逐字固定文案 (可机械判定)', DIFF_SENTENCE_BE.includes('构图必须与首帧有可见差异'), DIFF_SENTENCE_BE)
 check('镜2 的运镜族 = push', comp.cameraFamily === 'push', comp.cameraFamily)
@@ -249,7 +264,13 @@ check('push 的终点文案讲清了『镜头走到哪儿了』', ENDPOINT_BE.pu
 const compFixed = buildTailFrameCompositionBE({ movement: '固定', result: '空屋', action: '', description: '' })
 check('固定机位的终点文案 = 镜头不动', compFixed.endpoint.includes('镜头固定不动'), compFixed.endpoint)
 const compNoMovement = buildTailFrameCompositionBE({ movement: undefined, result: 'x', action: '', description: '' })
-check('运镜缺了 ⇒ 用兜底终点文案', compNoMovement.endpoint.length > 0 && compNoMovement.missing.includes('movement'), compNoMovement)
+// ★ msg-20261214-001 (AC1/AC3): movement 判不了 ⇒ 不写运镜终点、也不谎称『固定机位』——
+//   改写中性句 (CAMERA_UNKNOWN_FALLBACK_ZH) + missing 记 movement; 判定与静镜判据同源。
+check('运镜缺了 ⇒ 不写固定类终点（改写中性句『本镜未指定运镜』）+ missing 记 movement',
+  !compNoMovement.hint.includes('固定不动') && !compNoMovement.hint.includes('固定机位')
+  && compNoMovement.hint.includes(UNKNOWN_FALLBACK_BE)
+  && compNoMovement.missing.includes('movement') && compNoMovement.hasEndpoint === false,
+  compNoMovement)
 
 const famCases: Array<[string, string]> = [
   ['固定', 'static'], ['静止', 'static'], ['定机', 'static'],

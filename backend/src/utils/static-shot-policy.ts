@@ -28,6 +28,9 @@
  *   ★ PM 2026-12-14 追加口径 (qa-20261214-002): movement 为 undefined / null / 空串 /
  *     【无法识别的运镜】(如 '摇') ⇒ 一律按【判不了 ⇒ 非静镜】处理, 并在 missing[] 里记 movement;
  *     认不出的运镜【不得按『固定类』参与静镜判定】(否则 movement=NULL 的镜会被误判成静镜 ⇒ 只给首帧)。
+ *   ★ msg-20261214-001 (AC1~AC3): 【尾帧提示的运镜终点】与静镜判据【同源】——
+ *     只有 movement 明确属于固定类才写『镜头固定不动』; 判不了 ⇒ 不写运镜终点、改写中性句
+ *     (CAMERA_UNKNOWN_FALLBACK_ZH), 绝不谎称『固定机位』。
  *
  * 【与前端的关系】
  *   ⚠️ frontend/app/utils/static-shot-policy.ts 是同语义的前端副本 (前端不能 import 后端),
@@ -109,9 +112,13 @@ export const CAMERA_ENDPOINT_ZH: Record<CameraFamily, string> = {
   tracking: '跟镜在末尾减速停住, 与主体保持同一位置关系',
 }
 
-/** 运镜字段缺了时的【兜底】运镜终点 (AC4: 缺失不得静默通过 ⇒ 至少给一句能用的) */
-export const CAMERA_ENDPOINT_FALLBACK_ZH =
-  '运镜字段缺失: 尾帧必须停在视频末尾那一刻的画面状态 (机位与景别跟首帧保持连贯, 不要中途换构图)'
+/**
+ * ★ msg-20261214-001 (AC1): movement【判不了】时的中性兜底句 ——
+ *   既不写『固定不动 / 固定机位』这类【谎称固定】的措辞, 也不冒充【运镜终点】
+ *   (PM 2026-12-14 拍板: 判不了 ⇒ 不写运镜终点, 不谎称固定)。
+ */
+export const CAMERA_UNKNOWN_FALLBACK_ZH =
+  '本镜未指定运镜（movement 为空或未登记, 判不了）—— 尾帧按本镜的结束状态来画, 与首帧保持同一空间与人物连续, 不要臆造新的机位或动作'
 
 /**
  * ★ AC3/AC4: 尾帧与首帧的【差异句】—— 必须逐字出现在尾帧提示里 (可机械判定)。
@@ -316,11 +323,11 @@ export interface TailFrameComposition {
   hint: string
   /** 本镜运镜族 */
   cameraFamily: CameraFamily
-  /** 运镜终点 (中文) */
+  /** 运镜终点 (中文) —— ★ movement 判不了时为空串 (不写运镜终点, 也不谎称固定) */
   endpoint: string
   /** 有没有带上本镜 result */
   hasResult: boolean
-  /** 有没有带上运镜终点 (兜底句也算) */
+  /** 有没有带上【运镜终点】—— movement 判不了时为 false (改写中性句 CAMERA_UNKNOWN_FALLBACK_ZH) */
   hasEndpoint: boolean
   /** 差异句在不在 (必须恒为 true —— AC4: 差异句缺失不得静默通过) */
   hasDifferenceSentence: boolean
@@ -335,17 +342,23 @@ export interface TailFrameComposition {
  *   ★ 差异句永远存在 (兜底); result/movement 缺了要记进 missing (调用方告警)。
  */
 export function buildTailFrameComposition(input: TailFrameCompositionInput): TailFrameComposition {
-  const movementKnown = input.movement !== undefined
-  const cameraFamily = resolveCameraFamily(input.movement)
+  // ★ msg-20261214-001 (AC3): 尾帧提示的『判不了』判定与静镜判据【同源】——
+  //   同一份 resolveMovementKnown, 不再各写一套。
+  //   ★ 旧写法的问题: movement !== undefined ⇒ null 被当成『给了』; 且空值/未登记运镜回落 static
+  //     ⇒ 尾帧提示会写『镜头固定不动』—— 而本镜其实【没给运镜】(与静镜判据口径相反)。
+  const movementResolved = resolveMovementKnown(input.movement)
+  const movementKnown = movementResolved.known
+  const cameraFamily = movementResolved.family
   const result = String(input.result || '').trim()
   const hasResult = result.length > 0
-  const endpoint = movementKnown ? CAMERA_ENDPOINT_ZH[cameraFamily] : CAMERA_ENDPOINT_FALLBACK_ZH
+  // ★ AC1/AC2: 只有 movement【明确属于固定类】才写固定机位终点; 判不了 ⇒ 不写运镜终点, 也不谎称固定。
+  const endpoint = movementKnown ? CAMERA_ENDPOINT_ZH[cameraFamily] : ''
   const sections = [
     '生成这个镜头的结束关键帧，突出动作结束、情绪落点或结果状态',
     hasResult
       ? `本镜结束状态（result）: ${result}`
       : '本镜结束状态（result）: 库里没有 result 字段 —— 按画面描述推断本镜最后那一刻的画面状态',
-    `运镜终点: ${endpoint}`,
+    movementKnown ? `运镜终点: ${endpoint}` : CAMERA_UNKNOWN_FALLBACK_ZH,
     FRAME_DIFFERENCE_SENTENCE,
   ]
   const missing: string[] = []
@@ -357,7 +370,7 @@ export function buildTailFrameComposition(input: TailFrameCompositionInput): Tai
     cameraFamily,
     endpoint,
     hasResult,
-    hasEndpoint: true,
+    hasEndpoint: movementKnown,
     hasDifferenceSentence: true,
     missing,
   }
