@@ -72,7 +72,7 @@ export function detectUnnamedVisiblePresence(opts: {
   description?: string | null | undefined
   action?: string | null | undefined
   imagePrompt?: string | null | undefined
-  boundCharacters?: Array<{ id: number; name?: string | null; gender?: PresenceGender | null }>
+  boundCharacters?: Array<{ id: number; name?: string | null; gender?: PresenceGender | null ; archiveText?: string | null }>
   candidates?: Array<{ id: number; name?: string | null; gender?: PresenceGender | null; archiveText?: string | null }>
 }): UnnamedPresenceResult {
   const text = `${opts?.description || ''} ${opts?.action || ''} ${opts?.imagePrompt || ''}`
