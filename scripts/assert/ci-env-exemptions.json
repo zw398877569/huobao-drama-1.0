@@ -1,6 +1,6 @@
 {
   "note": "★ 审计镜像（不是判据）：豁免的事实来源 = 各断言脚本头部的 `// ★ 本机专用断言: <用例名> | 依赖路径: ... | 原因: ...` 标记（msg-20261213-002 AC1）。编排层只按【脚本标记 + 依赖路径全部不存在】条件豁免；--strict 模式下一律不豁免（缺依赖 ⇒ 直接判失败）。本文件用于人读索引 + runner 的漂移告警（与脚本不一致时报警）。",
-  "recorded_at": "2026-12-13",
+  "recorded_at": "2026-12-14",
   "cases": [
     {
       "script": "assert-age-anchor-skin-texture-028.ts",
@@ -19,6 +19,22 @@
         "$HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md"
       ],
       "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
+    },
+    {
+      "script": "assert-duration-rounding-ceil-010.ts",
+      "case": "知识库写了『向上取整到 3 秒』口径",
+      "paths": [
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-video-camera-timeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径不存在 ⇒ 记 env_skipped）"
+    },
+    {
+      "script": "assert-duration-rounding-ceil-010.ts",
+      "case": "知识库写了两套分段格式的【适用/互斥】",
+      "paths": [
+        "$HOME/Obsidian/claude-memory/projects/huobao-drama-video-camera-timeline.md"
+      ],
+      "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径不存在 ⇒ 记 env_skipped）"
     },
     {
       "script": "assert-image-moderation-soften-027.ts",
