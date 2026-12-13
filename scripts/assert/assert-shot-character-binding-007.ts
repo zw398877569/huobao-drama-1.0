@@ -29,8 +29,10 @@ let pass = 0
 let fail = 0
 let skip = 0
 function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) { pass++; console.log(`  + ${name}`) }
-  else { fail++; console.log(`  x ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
+  //   ★ 失败/成功前缀用 ✓/✗ (与断言台其它脚本一致) ⇒ runner 的 parseCounts fallback 与
+  //     foldFailures 都能正确识别 (此前用 +/x ⇒ CI 日志里看不到失败用例名, 只看到一个计数)。
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
 }
 function group(name: string) { console.log(`\n[${name}]`) }
 function note(name: string) { skip++; console.log(`  - ${name} (SKIP)`) }
@@ -247,8 +249,9 @@ group('AC6 零扣费 / 零 DB schema 变更 / 不改角色档案 / 不改 step1 
   const specSrc = readSrc('backend/src/services/storyboard-split-spec.ts')
   check('未改 step1 切镜逻辑 (切镜规则函数仍在: planSpecShotDeletions / planSpecFillerShots / planSpecTransitions)',
     /planSpecShotDeletions/.test(specSrc) && /planSpecFillerShots/.test(specSrc) && /planSpecTransitions/.test(specSrc))
-  check('未改切镜纯规则文件 (storyboard-split-rules.ts)',
-    !files.some((f) => f.includes('storyboard-split-rules')))
+  //   ★ 只查【后端源码路径】—— scripts/assert/ 下的同名断言脚本不算"改了切镜纯规则"
+  check('未改切镜纯规则文件 (后端 storyboard-split-rules.ts)',
+    !files.some((f) => f.startsWith('backend/src/') && f.includes('storyboard-split-rules')))
   check('未改角色档案内容 (未改 characters 路由 / 角色档案字段)',
     !files.some((f) => f.includes('backend/src/routes/characters.ts')))
   check('未改扣费 / 批量生成入口 (未改 images / batch 路由)',

@@ -41,8 +41,10 @@ let pass = 0
 let fail = 0
 let skip = 0
 function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) { pass++; console.log(`  + ${name}`) }
-  else { fail++; console.log(`  x ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
+  //   ★ 失败/成功前缀用 ✓/✗ (与断言台其它脚本一致) ⇒ runner 的 parseCounts fallback 与
+  //     foldFailures 都能正确识别 (此前用 +/x ⇒ CI 日志里看不到失败用例名, 只看到一个计数)。
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
 }
 function group(name: string) { console.log(`\n[${name}]`) }
 function note(name: string) { skip++; console.log(`  - ${name} (SKIP)`) }

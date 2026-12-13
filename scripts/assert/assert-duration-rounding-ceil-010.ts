@@ -1,6 +1,8 @@
 // ★ msg-20261213-010 离线断言脚本 (可复跑):
 //   cd backend && npx tsx ../scripts/assert/assert-duration-rounding-ceil-010.ts
 //   ★ 纯函数断言 + 源码静态核对: 不连数据库 / 不发任何 HTTP / 不生图·生视频·配音。零扣费。
+// ★ 本机专用断言: 知识库写了『向上取整到 3 秒』口径 | 依赖路径: $HOME/Obsidian/claude-memory/projects/huobao-drama-video-camera-timeline.md | 原因: 个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径不存在 ⇒ 记 env_skipped）
+// ★ 本机专用断言: 知识库写了两套分段格式的【适用/互斥】 | 依赖路径: $HOME/Obsidian/claude-memory/projects/huobao-drama-video-camera-timeline.md | 原因: 个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径不存在 ⇒ 记 env_skipped）
 /**
  * 【覆盖】
  *   AC1 时长取整统一为【向上取整到 3 秒的整数倍】⇒ duration ÷ 3 = 整数 ⇒ 与 H3 的 3 秒时间轴分段对齐 (末段不留半截)
@@ -24,8 +26,10 @@ let pass = 0
 let fail = 0
 let skip = 0
 function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) { pass++; console.log(`  + ${name}`) }
-  else { fail++; console.log(`  x ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
+  //   ★ 失败/成功前缀用 ✓/✗ (与断言台其它脚本一致) ⇒ runner 的 parseCounts fallback 与
+  //     foldFailures 都能正确识别 (此前用 +/x ⇒ CI 日志里看不到失败用例名, 只看到一个计数)。
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
 }
 function group(name: string) { console.log(`\n[${name}]`) }
 
@@ -194,14 +198,10 @@ group('AC6 知识库同步')
 
 {
   const kbPath = existsSync(KB_FILE) ? KB_FILE : resolve(ROOT, '../../Obsidian/claude-memory/projects/huobao-drama-video-camera-timeline.md')
-  if (existsSync(kbPath)) {
-    const kb = readFileSync(kbPath, 'utf8')
-    check('知识库写了『向上取整到 3 秒』口径', /向上取整到 3 秒|ceil 到 3 秒/.test(kb))
-    check('知识库写了两套分段格式的【适用/互斥】',
-      /general/.test(kb) && /不可同时给 H3/.test(kb))
-  } else {
-    check('知识库文档存在 (huobao-drama-video-camera-timeline.md)', false, kbPath)
-  }
+  const kb = existsSync(kbPath) ? readFileSync(kbPath, 'utf8') : ''
+  check('知识库写了『向上取整到 3 秒』口径', /向上取整到 3 秒|ceil 到 3 秒/.test(kb))
+  check('知识库写了两套分段格式的【适用/互斥】',
+    /general/.test(kb) && /不可同时给 H3/.test(kb))
 }
 
 // ══════════════════════════════════════════════════════════════════════
