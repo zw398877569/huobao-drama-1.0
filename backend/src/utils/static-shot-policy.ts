@@ -175,8 +175,10 @@ export function detectMotionSignals(texts: Array<string | null | undefined>): st
     if (!s) continue
     const en = s.match(MOTION_SIGNAL_EN_RE)
     if (en) {
-      for (const m of en) {
-        const w = m[0]
+      // ★ qa-20261214-002: 带 g 标志的 String.match 返回的是【命中字符串数组】(不是 match 对象)
+      //   ⇒ 元素本身就是完整命中词; 按 match 对象取 m[0] 会只剩首字母 ('reaches' → 'r')。
+      //   ★ 只修【回显】: 命中与否、命中集合、判定口径一律不变 (命中集合本来就在, 只是没回显全)。
+      for (const w of en) {
         if (!hits.includes(w)) hits.push(w)
       }
     }

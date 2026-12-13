@@ -271,8 +271,17 @@ check('前端: 缺东西时必须告警 (可查)', imgGen.includes('console.warn
 
 const motionProbe = detectMotionSignalsBE([EP41.shot21.description])
 check('动作线索检测: 镜21 的描述能看出画面在变', motionProbe.length > 0, motionProbe)
-check('动作线索检测: 前后端一致',
-  JSON.stringify(detectMotionSignalsFE([EP41.shot21.description])) === JSON.stringify(motionProbe))
+// ★ qa-20261214-002: 英文动作线索的【回显】必须是完整命中词 (match 带 g ⇒ 元素本身就是命中词;
+//   按 match 对象取 m[0] 会只剩首字母 'reaches' → 'r') —— ★ 守卫并入本条, 不新增计数
+//   (本单 AC 要求 009 断言仍 64 通过 / 0 失败; 若要独立成一条 ⇒ 计数变 65, 需 QA 点头)
+const enMotionProbe = ['the wet brush tip reaches the brow area']
+const enHitBE = detectMotionSignalsBE(enMotionProbe)
+const enHitFE = detectMotionSignalsFE(enMotionProbe)
+check('动作线索检测: 前后端一致 + 英文回显完整词 (reaches 不是 r)',
+  JSON.stringify(detectMotionSignalsFE([EP41.shot21.description])) === JSON.stringify(motionProbe)
+  && enHitBE.includes('reaches') && !enHitBE.includes('r')
+  && JSON.stringify(enHitFE) === JSON.stringify(enHitBE),
+  { motionProbe, enHitBE, enHitFE })
 check('动作线索检测: 真空镜不误报 (镜7)',
   detectMotionSignalsBE([EP41.shot7.description, EP41.shot7.result]).length === 0,
   detectMotionSignalsBE([EP41.shot7.description, EP41.shot7.result]))
