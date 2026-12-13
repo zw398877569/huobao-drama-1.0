@@ -137,10 +137,21 @@ const d25 = decideStaticShotBE(EP41.shot25)
 check('镜25 (拉镜 + 人皮被提起抖展) = 非静镜', d25.isStatic === false, d25)
 
 // 字段缺了 ⇒ 判不了 ⇒ 按非静镜 (零回归)
+// ★ qa-20261214-002 (PM 2026-12-14 追加口径): movement 为 undefined / null / 空串 /
+//   【无法识别的运镜】(如 '摇') ⇒ 一律判不了 ⇒ 非静镜 + missing 记 movement。
+//   ★ 覆盖并入这两条 (不新增计数): 本单 AC 要求 009 断言仍 64 通过 / 0 失败。
 const dMissing = decideStaticShotBE({ movement: undefined, dialogue: undefined })
-check('字段没给 ⇒ 判不了 ⇒ 非静镜', dMissing.isStatic === false, dMissing)
-check('字段没给 ⇒ missing 里点名 movement/dialogue',
-  dMissing.missing.includes('movement') && dMissing.missing.includes('dialogue'), dMissing.missing)
+const dNullMv = decideStaticShotBE({ movement: null, dialogue: '' })
+const dEmptyMv = decideStaticShotBE({ movement: '', dialogue: '' })
+const dUnknownMv = decideStaticShotBE({ movement: '摇', dialogue: '' })
+check('字段没给/null/空串/无法识别的运镜 ⇒ 判不了 ⇒ 非静镜',
+  dMissing.isStatic === false && dNullMv.isStatic === false
+  && dEmptyMv.isStatic === false && dUnknownMv.isStatic === false,
+  { dMissing, dNullMv, dEmptyMv, dUnknownMv })
+check('字段没给/null/空串/无法识别的运镜 ⇒ missing 里点名 movement',
+  dMissing.missing.includes('movement') && dNullMv.missing.includes('movement')
+  && dEmptyMv.missing.includes('movement') && dUnknownMv.missing.includes('movement'),
+  { dMissing: dMissing.missing, dNullMv: dNullMv.missing, dEmptyMv: dEmptyMv.missing, dUnknownMv: dUnknownMv.missing })
 const dNoMovement = decideStaticShotBE({ movement: '固定', dialogue: '' })
 check('movement=固定 + 无对白 + 无角色 ⇒ 静镜 (固定类走 ③ 的分支)',
   dNoMovement.isStatic === true, dNoMovement)
@@ -148,7 +159,11 @@ check('movement=固定 + 无对白 + 无角色 ⇒ 静镜 (固定类走 ③ 的�
 // 前后端两份判据逐条一致 (防漂移)
 const fixtures = [EP41.shot2, EP41.shot5, EP41.shot7, EP41.shot12, EP41.shot21, EP41.shot25,
   { movement: '推', dialogue: '', characterIds: [1], result: 'x', action: '', description: '' },
-  { movement: '拉', dialogue: '台词', characterIds: [], result: '', action: '', description: '' }]
+  { movement: '拉', dialogue: '台词', characterIds: [], result: '', action: '', description: '' },
+  // ★ qa-20261214-002: 前后端对拍也要覆盖 null / 空串 / 无法识别的运镜
+  { movement: null, dialogue: '', characterIds: [], result: '', action: '', description: '' },
+  { movement: '', dialogue: '', characterIds: [], result: '', action: '', description: '' },
+  { movement: '摇', dialogue: '', characterIds: [], result: '', action: '', description: '' }]
 let parityOk = true
 for (const f of fixtures) {
   const a = decideStaticShotBE(f)

@@ -25,6 +25,9 @@
  *     ⇒ 它的首尾帧必然几乎一样 ⇒ 改成只给首帧 (AC1 的机制: 别给模型两张一样的图让它编动作)。
  *     而 ep41 镜21 (固定机位但笔尖在动) / 镜9 (门在开合) 靠【文本动作线索】判成非静镜 ⇒ 仍走首尾帧。
  *   ★ 字段缺了 ⇒ 判不了 ⇒ 一律按【非静镜】处理 (保守: 判不出来就不改现有行为)。
+ *   ★ PM 2026-12-14 追加口径 (qa-20261214-002): movement 为 undefined / null / 空串 /
+ *     【无法识别的运镜】(如 '摇') ⇒ 一律按【判不了 ⇒ 非静镜】处理, 并在 missing[] 里记 movement;
+ *     认不出的运镜【不得按『固定类』参与静镜判定】(否则 movement=NULL 的镜会被误判成静镜 ⇒ 只给首帧)。
  *
  * 【与前端的关系】
  *   ⚠️ frontend/app/utils/static-shot-policy.ts 是同语义的前端副本 (前端不能 import 后端),
@@ -58,21 +61,39 @@ const MOVEMENT_FAMILY_MAP: Record<string, CameraFamily> = {
 const MOVEMENT_SPEED_PREFIXES = ['缓慢地', '缓慢', '快速', '轻微地', '轻微']
 
 /**
- * 运镜字段 → 运镜族。
- * ★ 查不到 ⇒ 'static' (与既有 resolveMovementEn 同口径: 归不到就不猜)。
+ * ★ PM 2026-12-14 追加口径 (qa-20261214-002): 运镜字段【能不能被识别】。
+ *   - undefined / null / 空串 / 纯空白      ⇒ 判不了 (known=false)
+ *   - 查不到族 (不在 MOVEMENT_FAMILY_MAP 里; 带速度前缀的剥完仍查不到) ⇒ 判不了 (known=false)
+ *   - 认得出来的                          ⇒ known=true, family=对应族
+ *
+ * ★ 为什么: resolveCameraFamily 对认不出的运镜回落 'static' (固定类) ⇒ 静镜判定里
+ *   『运镜属于固定类』这一条会凭空成立 ⇒ 一个 movement 为 NULL 的镜可能被判成静镜 (只给首帧)。
+ *   ⇒ 认不出来的一律按【判不了 ⇒ 非静镜】处理 (保守方向, 与『字段没给 ⇒ 判不了』一致)。
+ *
+ * ★ MOVEMENT_FAMILY_MAP 的词表内容不在本单范围 (扩表 = 口径变更, 交 PM 拍板):
+ *   ep41 现存 '摇' 这种值查不到 ⇒ 按判不了处理 (那两镜本来就因有角色/有对白判非静镜, 结论不变)。
  */
-export function resolveCameraFamily(movement: string | null | undefined): CameraFamily {
-  const raw = String(movement || '').trim()
-  if (!raw) return 'static'
+export function resolveMovementKnown(movement: string | null | undefined): { known: boolean; family: CameraFamily } {
+  const raw = String(movement ?? '').trim()
+  if (!raw) return { known: false, family: 'static' }
   const direct = MOVEMENT_FAMILY_MAP[raw]
-  if (direct) return direct
+  if (direct) return { known: true, family: direct }
   for (const prefix of MOVEMENT_SPEED_PREFIXES) {
     if (raw.startsWith(prefix)) {
       const hit = MOVEMENT_FAMILY_MAP[raw.slice(prefix.length).trim()]
-      if (hit) return hit
+      if (hit) return { known: true, family: hit }
     }
   }
-  return 'static'
+  return { known: false, family: 'static' }
+}
+
+/**
+ * 运镜字段 → 运镜族。
+ * ★ 查不到 ⇒ 'static' (与既有 resolveMovementEn 同口径: 归不到就不猜)。
+ *   ★ 静镜判定请改用 resolveMovementKnown (认不出 ⇒ 判不了, 别当固定类)。
+ */
+export function resolveCameraFamily(movement: string | null | undefined): CameraFamily {
+  return resolveMovementKnown(movement).family
 }
 
 /** 运镜族 → 运镜终点 (中文) —— AC3: 尾帧提示必须交代『镜头走到哪儿了』 */
@@ -237,10 +258,14 @@ export interface StaticShotDecision {
  * ★ 判不出来 (movement/dialogue 字段没给) ⇒ 一律判【非静镜】(保持改动前的行为, 零回归)。
  */
 export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
-  const movementKnown = input.movement !== undefined
+  // ★ PM 2026-12-14 追加口径 (qa-20261214-002): movement 为 undefined / null / 空串 /
+  //   无法识别的运镜 ⇒ 一律【判不了 ⇒ 按非静镜处理】, 且不得按『固定类』参与静镜判定。
+  const movementResolved = resolveMovementKnown(input.movement)
+  const movementKnown = movementResolved.known
   const dialogueKnown = input.dialogue !== undefined
-  const cameraFamily = resolveCameraFamily(input.movement)
-  const lockedCamera = cameraFamily === 'static'
+  const cameraFamily = movementResolved.family
+  //   ★ 认不出的运镜不算『固定类』 (lockedCamera 只在认得出来时才有意义)
+  const lockedCamera = movementKnown && cameraFamily === 'static'
   const hasCharacter = (input.characterIds?.length ?? 0) > 0
   const motionSignals = detectMotionSignals([input.result, input.action, input.description])
   const noCharacterOrLockedCamera = !hasCharacter || lockedCamera
@@ -251,7 +276,9 @@ export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
   if (!dialogueKnown) missing.push('dialogue')
   const isStatic = movementKnown && dialogueKnown && noVisibleMotion && noDialogue && noCharacterOrLockedCamera
   const reasons: string[] = []
-  reasons.push(`运镜=${String(input.movement ?? '(缺)')} ⇒ 族=${cameraFamily}${lockedCamera ? '(固定类)' : ''}`)
+  reasons.push(movementKnown
+    ? `运镜=${String(input.movement ?? '')} ⇒ 族=${cameraFamily}${lockedCamera ? '(固定类)' : ''}`
+    : `运镜=${input.movement === undefined ? '(没给)' : JSON.stringify(input.movement)} ⇒ 判不了 (null/空串/无法识别的运镜 ⇒ 按非静镜处理, 不按固定类参与判定)`)
   reasons.push(`① 无可见运动=${noVisibleMotion}${motionSignals.length ? ` (动作线索: ${motionSignals.join('、')})` : ''}`)
   reasons.push(`② 无对白=${noDialogue}`)
   reasons.push(`③ 无出镜角色或固定类=${noCharacterOrLockedCamera} (出镜角色 ${input.characterIds?.length ?? 0} 个)`)
