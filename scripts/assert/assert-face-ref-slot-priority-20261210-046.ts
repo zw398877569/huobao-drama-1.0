@@ -2,6 +2,10 @@
  * ★ msg-20261210-046 断言 —— 参考图名额: 面部三视图不许被 6 张上限挤掉
  *   (A 同镜旧帧不进参考 + B 挂脸图时道具图最多留 1 张)
  *
+ * ★ msg-20261213-005 更新: 规则B（挂脸图 ⇒ 道具图只留 1 张）已废止 —— 它正是 005 症状②
+ *   （画面主体道具被面部三视图挤掉）的成因 ⇒ 改为【受保护名额】机制（required 标记）：
+ *   面部三视图(面部可见时) 与 本镜道具图 互不挤掉。
+ *
  *   cd backend && npx tsx ../scripts/assert/assert-face-ref-slot-priority-20261210-046.ts
  *
  * 【现象】(用户 2026-12-10 实机: 重生成 ep40 镜16/17/23)
@@ -17,8 +21,6 @@ import { execSync } from 'node:child_process'
 import {
   selectShotReferenceAssets,
   shouldUseSameShotFrame,
-  applyFaceSheetPropCap,
-  SHOT_REF_LOWEST_PRIORITY,
 } from '../../frontend/app/utils/shot-ref-slot.ts'
 
 let pass = 0
@@ -41,10 +43,11 @@ const CANDIDATES = [
   { path: 'static/images/bba3a693.png', priority: 0, kind: 'prev_shot', label: '同场景上一镜#15的末帧' },
   { path: 'static/images/bb4dcef9.png', priority: 1, kind: 'character', label: '画皮女角色形象' },
   { path: 'static/images/a07a748e.png', priority: 2, kind: 'scene', label: '城南旧屋(夜)场景' },
-  { path: 'static/images/7383aaff.png', priority: 3, kind: 'prop', label: '羊毫彩笔道具图' },
-  { path: 'static/images/f55dfd1d.png', priority: 3, kind: 'prop', label: '人皮道具图' },
-  { path: 'static/images/09ce3116.png', priority: 4, kind: 'first_frame', label: '已生成首帧' },   // ★ 本镜旧首帧
-  { path: 'static/images/55abc35e.png', priority: 5, kind: 'face_sheet', label: '画皮女面部三视图' },
+  { path: 'static/images/7383aaff.png', priority: 3, kind: 'prop', label: '羊毫彩笔道具图', required: true },
+  { path: 'static/images/f55dfd1d.png', priority: 3, kind: 'prop', label: '人皮道具图', required: true },
+  // ★ 本镜首帧 = 同镜首尾连贯的锚点 ⇒ 005 起也是受保护名额（与新生产端行为一致）
+  { path: 'static/images/09ce3116.png', priority: 4, kind: 'first_frame', label: '已生成首帧', required: true },
+  { path: 'static/images/55abc35e.png', priority: 5, kind: 'face_sheet', label: '画皮女面部三视图', required: true },
 ]
 const FACE = 'static/images/55abc35e.png'
 const OLD_FRAME = 'static/images/09ce3116.png'
@@ -79,8 +82,12 @@ async function main() {
     { kept: sel.kept.map(c => c.kind), dropped: sel.dropped.map(c => c.kind) })
   check('B 旧帧被明确列入丢弃清单 (用户能看到它没进参考)', sel.dropped.some(c => c.path === OLD_FRAME))
   const keptProps = sel.kept.filter(c => c.kind === 'prop')
-  check('B ★ B 生效: 道具图最多保留 1 张 (AC4)', keptProps.length <= 1, { keptProps: keptProps.map(c => c.label) })
-  check('B 被降级的道具图仍在候选里 (只是优先级最低)', sel.dropped.some(c => c.kind === 'prop' && c.label === '人皮道具图'))
+  // ★ msg-20261213-005: 规则B 废止 ⇒ 道具图不再被脸图压缩（005 AC3/AC4: 主体道具不得被角色图挤出）
+  check('B ★ 005 新口径: 道具图不再被脸图压缩 (两张都在)', keptProps.length === 2, { keptProps: keptProps.map(c => c.label) })
+  check('B ★ 005 新口径: 脸图与道具图互不挤掉 (AC4)', sel.kept.some(c => c.path === FACE) && keptProps.length === 2,
+    { kept: sel.kept.map(c => c.kind) })
+  check('B ★ 005 新口径: 没有道具图被降级/剔除', !sel.dropped.some(c => c.kind === 'prop'),
+    { dropped: sel.dropped.map(c => c.kind) })
   check('B 脸图 priority 语义不变 (仍是 5)', CANDIDATES.find(c => c.path === FACE)!.priority === 5)
 
   // ── C 本轮生成的帧仍可作参考 (A 的另一半) ────────────────────────────────
@@ -109,9 +116,14 @@ async function main() {
   check('D 参考图总上限仍是 6 (不改成 7)', genSrc.includes('SHOT_REFERENCE_LIMIT = 6'))
   check('D 呈现方式镜不挂角色图 (040 单口径不动)', genSrc.includes('isPresentationStyle ? [] : charIds'))
   check('D 入场过渡镜不挂角色图 (Sprint 33 T5 口径不动)', genSrc.includes('isCharacterEntryTransition(sb)'))
-  check('D 脸图挂载条件不变 (face ∈ 本镜可见维度)', genSrc.includes('shouldAttachFaceSheet(visibleCategories)'))
+  // ★ msg-20261213-005: 脸图挂载条件 = 镜级看见脸 或 本角色这一档看见脸（005 症状①: 镜18 镜级判不出）
+  check('D 脸图挂载条件 = 镜级或本角色档看见脸 (005 更新)',
+    genSrc.includes('shotFaceVisible: shouldAttachFaceSheet(visibleCategories)') && genSrc.includes('planCharacterReferences({'))
   check('D 接力图置首/置尾常量不动', genSrc.includes('SHOT_RELAY_REFERENCE_POSITION'))
   check('D 纯函数里上限默认仍是 6', slotSrc.includes("input?.limit || 6"))
+  // ★ msg-20261213-005: 旧规则B 已废止（不再把道具图降级/剔除）
+  check('D ★ 005: 旧规则B 已废止 (不再用 applyFaceSheetPropCap 压道具图)',
+    !genSrc.includes('applyFaceSheetPropCap(') && slotSrc.includes('已废止'))
 
   // ── E 界面提示 (AC6) ───────────────────────────────────────────────────
   group('E 界面提示 (AC6)')
@@ -122,8 +134,9 @@ async function main() {
 
   // ── F spec 同步 (AC8) ──────────────────────────────────────────────────
   group('F spec 同步 (AC8)')
-  check('F spec 写明【挂脸图时的腾位规则】',
-    specSrc.includes('腾位') && specSrc.includes('旧帧'))
+  // ★ msg-20261213-005: spec 的规则段已改写为【受保护名额】口径
+  check('F spec 写明【参考图选取规则 + 受保护名额 + 旧帧不进参考】',
+    specSrc.includes('受保护名额') && specSrc.includes('旧帧') && specSrc.includes('msg-20261213-005'))
 
   // ── G 断言与回归 ───────────────────────────────────────────────────────
   group('G 断言与回归')

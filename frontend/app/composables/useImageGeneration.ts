@@ -52,6 +52,8 @@ import {
   shouldUseSameShotFrame,
   applyFaceSheetPropCap,
   selectShotReferenceAssets,
+  planCharacterReferences,
+  detectExplicitlyOffFrameCharacters,
 } from '~/utils/shot-ref-slot'
 // ★ msg-20261210-042: 【面部三视图】的挂载判定与用途说明 (纯函数)
 import {
@@ -490,8 +492,14 @@ export function useImageGeneration(deps: Deps) {
     //   角色档案外貌也会跟着进主体段 (『entire body covered by a seamless skin layer』)。
     //   ★ 只禁【角色立绘】—— 场景 / 道具参考图照旧保留 (跨镜连续性需要)。
     const isPresentationStyle = isPresentationStyleShot({ description: sb?.description })
-    // ★ msg-20261210-046 (B): 本镜是否挂了【面部三视图】—— 挂了才把道具图压到只剩 1 张
-    let hasFaceSheet = false
+    // ★ msg-20261213-005: 本镜是否挂了【面部三视图】不再用来压道具图（005 AC3/AC4）
+    //   ⇒ 改为【受保护名额】机制（required 标记）⇒ 三视图与道具图互不挤掉
+    // ★ msg-20261213-005 (AC1): 本镜文本【明写某角色不入画】⇒ 该角色不在画面内
+    //   ⇒ 它的全身图/面部三视图一律不挂（四档判档器不认识『X没有入画』这种写法 ⇒ 单独判）
+    const offFrameCharacterNames = detectExplicitlyOffFrameCharacters(
+      `${sb?.description || ''} ${sb?.action || ''}`,
+      shotCharacterNames,
+    )
     for (const charId of (skipCharacterRefs || isPresentationStyle ? [] : charIds)) {
       const char = ctx.chars.value.find(item => item.id === charId)
       const path = char?.image_url || char?.imageUrl
@@ -505,6 +513,19 @@ export function useImageGeneration(deps: Deps) {
         characterName: char.name,
         characterNames: shotCharacterNames,
       })
+      // ★ msg-20261213-005 (AC1/AC2): 角色参考图取舍 —— 明写不入画 ⇒ 全身图/三视图都不挂；
+      //   面部可见 ⇒ 必须挂三视图（受保护名额，不被 6 张上限挤掉）
+      const faceUrl = (char as any)?.face_image_url || (char as any)?.faceImageUrl
+      const refPlan = planCharacterReferences({
+        tier: tierInfo.tier,
+        shotFaceVisible: shouldAttachFaceSheet(visibleCategories),
+        hasFullBodyUrl: !!path,
+        hasFaceSheetUrl: !!faceUrl,
+        explicitlyOffFrame: offFrameCharacterNames.includes(char.name),
+        skipCharacterRefs: skipCharacterRefs || isPresentationStyle,
+      })
+      // ★ AC1: 人物不在本镜画面内 ⇒ 该角色任何参考图（全身图/面部三视图）都不挂
+      if (!refPlan.includeFullBody) continue
       const archiveVisible = mergeVisibleCategories(visibleCategories, tierInfo.visibleCategories)
       // ★ 纯道具/画面无人 ⇒ 【不写任何人物词】
       //   (trimAppearanceTextByVisibility 把空数组当『不裁』, 所以这里显式处理)
@@ -538,32 +559,28 @@ export function useImageGeneration(deps: Deps) {
         ),
       }, 1)
 
-      // ★ msg-20261210-042 (AC5/AC6): 本镜【拍得到脸】⇒ 额外挂【面部三视图】。
-      //   判定复用 resolveVisibleCategories (face ∈ 本镜可见维度) ⇒ 普通镜只挂全身立绘, 名额不变。
-      //   priority 5 ⇒ 不挤掉接力图(0)/角色立绘(1)/场景(2)/道具(3); 总数仍受 6 张上限约束。
-      //   ★ 呈现方式镜 (002 单) 本来就不挂角色立绘 ⇒ 脸图同样不挂 (人物不可见时脸更不可见)。
-      const faceUrl = (char as any)?.face_image_url || (char as any)?.faceImageUrl
-      if (faceUrl && shouldAttachFaceSheet(visibleCategories)) {
-        hasFaceSheet = true
+      // ★ msg-20261213-005 (AC2): 三视图挂载条件 = 【镜级看见脸】或【本角色这一档看见脸】
+      //   ★ 005 症状①: ep41 镜18 镜级 visibleCategories=null ⇒ 老口径脸图漏挂；
+      //     本角色档=face_visible ⇒ 现在挂上（且受保护 ⇒ 不会被名额挤掉）
+      //   ★ priority 5 语义不变（图片N 的顺序语义不动）
+      if (refPlan.includeFaceSheet) {
         pushAsset({
           path: faceUrl,
           kind: FACE_SHEET_KIND,
           label: `${char.name}面部三视图`,
           characterName: char.name,
           roleNote: `${char.name} · ${FACE_SHEET_ROLE_LABEL}`,
+          required: refPlan.faceSheetRequired,
         }, 5)
       }
     }
 
     // ★ Sprint 28 follow-up fix_1: 道具图 (原来【完全没有】这一类 → 模型只能凭空画道具,
     //   ep19 镜3 的手机屏幕内容就是这么编出来的)
-    // ★ msg-20261210-046 (B): 本镜挂了【面部三视图】时, 道具图最多保留 1 张（其余降到最低优先级）
-    //   —— 否则道具图会占满 p≤4 的名额, 把脸图(p5)挤到第 7 位被 6 张上限砍掉
-    //   ⇒ 同一镜首帧挂脸图、尾帧没挂 ⇒ 首尾脸不一致。
-    const propAssets = applyFaceSheetPropCap(
-      collectShotPropAssets(sb).map(p => ({ ...p.asset, priority: p.priority })),
-      hasFaceSheet,
-    )
+    // ★ msg-20261213-005 (AC3): 本镜道具图 = 画面内会出现的道具 ⇒ 【受保护名额】
+    //   ⇒ 不得被任何角色图（三视图/全身图）挤出
+    //   ★ 2026-12-10 的规则B（挂脸图 ⇒ 道具图只留 1 张）已废止 —— 它正是 005 症状②的成因
+    const propAssets = collectShotPropAssets(sb).map(p => ({ ...p.asset, priority: p.priority, required: true }))
     for (const pa of propAssets) {
       pushAsset(pa, pa.priority)
     }
@@ -581,11 +598,13 @@ export function useImageGeneration(deps: Deps) {
     //   的帧才作参考（旧帧既占掉 6 张名额（把脸图挤到第 7 位被砍）, 又是与最终画面错配的旧版）。
     const first = excludeFirstFrame ? null : getFirstFrame(sb)
     const last = excludeLastFrame ? null : getLastFrame(sb)
+    // ★ msg-20261213-005: 本镜刚生成的帧 = 同镜首尾连贯的锚点 ⇒ 也是【受保护名额】
+    //   （005 AC5: 首帧与尾帧遵循同一套规则；不受名额挤掉 ⇒ 同镜首尾不会因为多了脸图/道具图而丢连贯）
     if (first && shouldUseSameShotFrame(first, sessionGeneratedFramePaths)) {
-      pushAsset({ path: first, kind: 'first_frame', label: '已生成首帧' }, 4)
+      pushAsset({ path: first, kind: 'first_frame', label: '已生成首帧', required: true }, 4)
     }
     if (last && shouldUseSameShotFrame(last, sessionGeneratedFramePaths)) {
-      pushAsset({ path: last, kind: 'last_frame', label: '已生成尾帧' }, 4)
+      pushAsset({ path: last, kind: 'last_frame', label: '已生成尾帧', required: true }, 4)
     }
 
     // ★ msg-20261211-005: 每张参考图都要有【语义标签】—— 不再出现无标注的『其它参考图』。
@@ -612,7 +631,6 @@ export function useImageGeneration(deps: Deps) {
       candidates: candidates.map(c => ({ ...c.asset, priority: c.priority })),
       limit: SHOT_REFERENCE_LIMIT,
       sessionGeneratedPaths: sessionGeneratedFramePaths,
-      hasFaceSheet,
     })
     const kept = picked.kept
     const dropped = picked.dropped
