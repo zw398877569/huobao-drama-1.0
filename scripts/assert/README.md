@@ -64,12 +64,16 @@ CI 判红的条件只有两个：**出现基线里没有的新文件**，或**�
 这类用例在**脚本头部**自带一行标记（源）：
 
 ```
-// ★ 本机专用断言: AC7 口径写进知识库 | 依赖 $HOME/Obsidian/claude-memory/**（…）⇒ CI runner 上不存在 …
+// ★ 本机专用断言: AC7 口径写进知识库 | 依赖路径: $HOME/Obsidian/claude-memory/projects/huobao-drama-prompt-pipeline.md | 原因: 个人 Obsidian 知识库（CI runner 上不存在）
 ```
 
 CI 编排层（`runner.mjs`）按这个标记豁免（记 `env_skipped`，**不判红但逐条可见 + 带原因**），
 `ci-env-exemptions.json` 只作原因登记与兜底；两边不一致时 runner 会打「豁免清单与脚本标记不一致」告警。
 ★ 判定逻辑一字未改 —— 只在脚本里多了这行元信息。
+
+★ **流程强制**：新增【本机专用】用例时，标记里**必须同时声明依赖路径**（`依赖路径: <p1,p2>`）。
+**不声明依赖路径 ⇒ 该用例不会被豁免、照常判红**（fail-safe：宁可误判红，也不漏判红），
+但它也就不是「本机专用」用例了 —— 本地同样会红，等于白标。
 
 ## 条件豁免规则（什么时候会 skip）
 
@@ -88,6 +92,9 @@ CI 编排层（`runner.mjs`）按这个标记豁免（记 `env_skipped`，**不�
    ```
    产物（`assert-summary.json`）里 `strict: true/false` 会写明本次用的哪种模式。
 4. `ci-env-exemptions.json` 是**审计镜像**（从脚本标记生成），只用于人读索引 + 漂移告警。
+5. ★ **本地跑这几个脚本前**：先确认知识库文件都在（`$HOME/Obsidian/claude-memory/**`）。
+   依赖**半缺**（声明的多条路径里只缺一部分）⇒ 按真失败判红、exit 1 —— 这是条件豁免的正确行为，不是 bug；
+   想明确表达「缺依赖就是失败」，加 `--strict`（效果等价，且产物里会写明 `strict: true`）。
 
 ## 两套「基线」机制（都是为了让 CI 判红＝真回归）
 
