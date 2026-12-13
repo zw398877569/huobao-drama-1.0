@@ -172,14 +172,28 @@ group('AC4 时长口径统一 (两条路径同一把尺子)')
   const d13 = resolveShotDurationSec({
     shot_type: s13.shotType, movement: s13.movement, dialogue: '', intent_function: '铺垫',
   })
-  check('镜13 (全景/固定/low) 五因子 = 8s (PM 单预期 8.4-10.8)',
-    d13.seconds === 8, d13)
+  //   ★ 口径说明 (QA 反馈① 后的自我修正 —— 原断言把 8s 与『PM 单预期 8.4-10.8』并列, 自相矛盾):
+  //     · 五因子模型的实现口径 (既有 computeShotDuration): baseline【区间下界】× 密度 × 运镜速度
+  //       ⇒ 镜13 = WS_全景.min(7) × low(1.2) × 固定(1.0) = 8.4 ⇒ Math.round ⇒ 8s
+  //     · PM 单给的『8.4-10.8』是把 baseline【区间】(7-9) 整段乘了密度的区间描述, 不是单点值;
+  //       实现只取区间下界 ⇒ 8.4, 取整后 8s ⇒ 与 PM 区间下界差 0.4s (纯取整差, 不是模型差)。
+  //     · ★ 断言按【模型口径】写 (自洽), 不硬写一个与区间不自洽的数。
+  //     ★ 『要不要改成 ceil / 用区间中值』属【全站时长口径】变更 ⇒ 已列入回执, 待 PM 拍板 (本单不改)。
+  const expect13 = Math.round(getBaselineFor(s13.shotType).min * d13.densityScale * getMoveScale(s13.movement))
+  check('镜13 (全景/固定/low) 五因子 = round(baseline.min × 密度 × 运镜) = 8s (模型口径自洽)',
+    d13.seconds === expect13 && d13.seconds === 8, { got: d13, expect13 })
+  check('镜13 取整后与 PM 单区间下界 (8.4) 的差 ≤1s (纯取整差, 非模型差)',
+    Math.abs(d13.seconds - 8.4) <= 1, { seconds: d13.seconds, pmLowerBound: 8.4 })
+  check('镜13 的 baseline 取的是 WS_全景 的区间下界 7 (不是 MS fallback 的 4)',
+    getBaselineFor('全景').min === 7, getBaselineFor('全景'))
   const s2 = shotByNo.get(2)!
   const d2 = resolveShotDurationSec({
     shot_type: s2.shotType, movement: s2.movement, dialogue: '', intent_function: '铺垫',
   })
-  check('镜2 (特写/缓慢推镜/low) 五因子 = 5s (PM 单预期 4.7-6.2)',
-    d2.seconds === 5, d2)
+  const expect2 = Math.round(getBaselineFor(s2.shotType).min * d2.densityScale * getMoveScale(s2.movement))
+  check('镜2 (特写/缓慢推镜/low) 五因子 = round(baseline.min × 密度 × 运镜) = 5s (模型口径自洽)',
+    d2.seconds === expect2 && d2.seconds === 5, { got: d2, expect2 })
+  check('镜2 落在 PM 单给的区间 4.7-6.2 内', d2.seconds >= 4.7 && d2.seconds <= 6.2, d2.seconds)
   check('两条路径密度同源 (densitySource 来自 intent_function 的 durationCoefficient)',
     d13.densitySource === '铺垫.durationCoefficient' && d13.densityScale === getDensityScale('low'),
     [d13.densitySource, d13.densityScale])
@@ -288,6 +302,8 @@ group('接线核对 (planner / H3 模板真的用了新口径)')
 
 // ══════════════════════════════════════════════════════════════════════
 console.log(`\n${'='.repeat(60)}`)
+// ★ 汇总行格式与断言台其它脚本一致 (runner 的 parseCounts 能解析 ⇒ 计入 CI 的 cases 总数)
+console.log(`结果: ${pass} 通过 / ${fail} 失败 / ${skip} 跳过`)
 console.log(`通过 ${pass} / 失败 ${fail} / 跳过 ${skip}`)
 if (fail > 0) {
   console.log(`\n❌ 断言未通过 (${fail} 条)`)

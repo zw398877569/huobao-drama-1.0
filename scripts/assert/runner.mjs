@@ -142,6 +142,13 @@ function parseCounts(text) {
   let last = null
   while ((m = re.exec(text)) !== null) last = m
   if (last) return { passed: Number(last[1]), failed: Number(last[2]) }
+  // ★ msg-20261213-008 (QA 反馈③): 兼容【『通过 N / 失败 M』】这种顺序 (与上一条正则相反)。
+  //   起因: 035 / 007 / 008 等脚本的汇总行是 '通过 101 / 失败 0 / 跳过 0',
+  //   上一条正则要的是 '101 通过 / 0 失败' ⇒ 匹配不上 ⇒ 计数全漏 (cases 记 0),
+  //   CI 的用例总数被低估 (3292 未含 007 的 101 与 008 的 64)。
+  const re2 = /通过\s*(\d+)\s*[/／]\s*失败\s*(\d+)/g
+  while ((m = re2.exec(text)) !== null) last = m
+  if (last) return { passed: Number(last[1]), failed: Number(last[2]) }
   const passed = (text.match(/^\s*✓/gm) || []).length
   const failed = (text.match(/^\s*✗/gm) || []).length
   if (passed + failed > 0) return { passed, failed }

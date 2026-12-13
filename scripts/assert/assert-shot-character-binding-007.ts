@@ -266,6 +266,8 @@ group('性别解析工具')
 
 // ══════════════════════════════════════════════════════════════════════
 console.log(`\n${'='.repeat(60)}`)
+// ★ 汇总行格式与断言台其它脚本一致 (runner 的 parseCounts 能解析 ⇒ 计入 CI 的 cases 总数)
+console.log(`结果: ${pass} 通过 / ${fail} 失败 / ${skip} 跳过`)
 console.log(`通过 ${pass} / 失败 ${fail} / 跳过 ${skip}`)
 if (fail > 0) {
   console.log(`\n❌ 断言未通过 (${fail} 条)`)
