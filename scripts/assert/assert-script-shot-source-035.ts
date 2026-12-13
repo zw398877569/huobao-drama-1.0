@@ -340,7 +340,7 @@ group('零副作用 (固定基线 commit 对比 + 端点数不变 + do_not_touch
  * ★ 不用【只看未提交改动】的两种写法 (对 HEAD 取 diff / 取工作树状态) —— 026 单踩过。
  */
 function changedFiles(): { base: string; files: string[] } {
-  const commits = gitOut('git log --format=%H --grep=msg-20261208-035').split('\n').filter(Boolean)
+  const commits = ownCommits()
   const ordered = commits.slice().reverse()
   const files = new Set<string>()
   let base = ''
@@ -351,6 +351,17 @@ function changedFiles(): { base: string; files: string[] } {
     for (const f of gitOut(`git diff --name-only ${p}..${c}`).split('\n').filter(Boolean)) files.add(f)
   }
   return { base, files: [...files].sort() }
+}
+/**
+ * ★ msg-20261213-007/008: 【本单自己的 commit】—— 只认【subject 含本单号】的 commit。
+ * ★ 原实现用 `git log --grep=<单号>` ⇒ 搜的是 commit message 【全文】(含正文),
+ *   而 007 的 commit message 正文里引用了本单号 ⇒ 被误算成本单的 commit
+ *   ⇒ base 取错 (端点数 125 变 130) + 改动文件清单混进别的单的文件。
+ * ★ 修法: 用 awk 只按【subject 列】过滤 (POSIX 兼容 —— `$'\t'` 在 /bin/sh 下不支持, 不能用)。
+ */
+function ownCommits(): string[] {
+  return gitOut("git log --format='%H%x09%s' | awk -F'\\t' '$2 ~ /msg-20261208-035/ {print $1}'")
+    .split('\n').filter(Boolean)
 }
 function endpointCount(ref?: string): number {
   const cmd = ref
@@ -386,20 +397,6 @@ const EXPECTED = [
   'scripts/assert/assert-script-shot-source-035.ts',
   'scripts/assert/assert-shot-on-screen-033.ts',
   'scripts/assert/fixtures/ep40-script-source-035.json',
-  // ── ★ 后续单的新增文件 (2026-12-13 起登记) ──
-  //   ★ 这条断言按【固定基线 commit】比对"自基线以来的全部改动文件" ⇒ 任何后续单的新文件都会让它判红。
-  //   ★ 登记只放宽【新增文件的白名单】, 不放宽 do_not_touch 类断言。
-  'backend/src/utils/shot-unnamed-presence.ts',
-  'scripts/assert/assert-shot-character-binding-007.ts',
-  'scripts/assert/fixtures/ep41-shot-character-binding.json',
-  'backend/src/utils/h3-camera-params.ts',
-  'backend/src/utils/video-camera-timeline.ts',
-  'backend/src/constants/shot-type-baseline.ts',
-  'backend/src/agents/tools/storyboard-tools.ts',
-  'backend/src/services/shot-duration-rules.ts',
-  'backend/src/services/shot-duration.ts',
-  'scripts/assert/assert-video-camera-timeline-008.ts',
-  'scripts/assert/fixtures/ep41-video-camera-timeline-008.json',
 ]
 const unexpected = files.filter(f => !EXPECTED.includes(f))
 const missing = EXPECTED.filter(f => !files.includes(f))
@@ -417,9 +414,7 @@ check('do_not_touch: 没碰 AGENTS.md 与知识库 (PM 负责)',
 //   拿【当前 HEAD】去比本单基线会让本单断言被后续单子打红 ⇒ 口径统一成 base ↔ 本单 commit。
 // ★ msg-20261213-008: grep 精确化 —— 原写法会匹配到【正文里提到本单号】的别的 commit
 //   (007 的 commit message 正文引用了 msg-20261208-035 ⇒ 被误当成本单 commit ⇒ 端点数拿错 commit 比)
-const OWN_COMMIT = gitOut(
-  "git log --format=%H%x09%s | grep -E $'\\t.*\\(msg-20261208-035\\)$' | head -1",
-).split('\n').filter(Boolean)[0]?.split('\t')[0] || ''
+const OWN_COMMIT = ownCommits()[0] || ''
 const baseEp = endpointCount(base)
 const ownEp = OWN_COMMIT ? endpointCount(OWN_COMMIT) : 0
 check(`端点数与基线一致 (本单 ${ownEp} = 基线 ${baseEp})`, baseEp > 0 && ownEp > 0 && baseEp === ownEp)
