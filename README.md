@@ -10,7 +10,6 @@
 
 [功能特性](#功能特性) • [快速开始](#快速开始) • [部署指南](#部署指南)
 
-> 🔥 **AI创作省钱攻略｜快乐马 & Seedance 合作专属折扣，优惠到底** 👉 [立即查看](https://aiad.dfycloud.com/)
 
 </div>
 
@@ -39,25 +38,6 @@ configs/    — config.yaml 配置文件
 data/       — SQLite 数据库 + 生成资源文件
 skills/     — Agent 技能定义 (SKILL.md)
 ```
-
-### 🎥 作品展示 / Demo Videos
-
-体验 AI 短剧生成效果：
-
-<div align="center">
-
-**示例作品 1**
-
-<video src="https://ffile.chatfire.site/cf/public/20260114094337396.mp4" controls width="640"></video>
-
-**示例作品 2**
-
-<video src="https://ffile.chatfire.site/cf/public/fcede75e8aeafe22031dbf78f86285b8.mp4" controls width="640"></video>
-
-[点击观看视频 1](https://ffile.chatfire.site/cf/public/20260114094337396.mp4) | [点击观看视频 2](https://ffile.chatfire.site/cf/public/fcede75e8aeafe22031dbf78f86285b8.mp4)
-
-</div>
-
 ---
 
 ## ✨ 功能特性
@@ -380,82 +360,6 @@ server {
 
 ---
 
-## 📝 常见问题
-
-### Q: Docker 容器如何访问宿主机的 Ollama？
-
-A: 使用 `http://host.docker.internal:11434/v1` 作为 Base URL。注意：
-1. 宿主机 Ollama 需监听 `0.0.0.0`：`export OLLAMA_HOST=0.0.0.0:11434 && ollama serve`
-2. Linux 用户使用 `docker run` 需添加：`--add-host=host.docker.internal:host-gateway`
-
-### Q: FFmpeg 未安装或找不到？
-
-A: 确保 FFmpeg 已安装并在 PATH 环境变量中。运行 `ffmpeg -version` 验证。Docker 部署已内置 FFmpeg。
-
-### Q: 前端无法连接后端 API？
-
-A: 检查后端是否启动，端口是否正确。开发模式下前端代理配置在 `frontend/nuxt.config.ts`。
-
-### Q: 数据库表未创建？
-
-A: 后端会在首次启动时自动创建所有表，检查日志确认初始化是否成功。
-
----
-
-## 📋 更新日志
-
-### v2.0.0 (2026-04)
-
-#### 🚀 重大更新
-
-- 项目全面迁移至 TypeScript 技术栈
-  - 后端：Hono + Drizzle ORM + better-sqlite3
-  - 前端：Nuxt 3 + Vue 3
-  - AI Agent：Mastra 框架
-- 重做单集工作台 UI 和生产流程
-  - 更紧凑的控制台布局
-  - 重做分镜编辑区
-  - 重做配音、镜头图、视频、合成、导出界面
-- 新增 Docker 部署支持，前后端合并为单镜像
-- 增加运行时 Skill 加载机制
-- 扩展多厂商媒体 Adapter
-  - 图片：OpenAI、Gemini、MiniMax、火山引擎、阿里
-  - 视频：MiniMax、火山引擎/Seedance、Vidu、阿里
-  - TTS：MiniMax
-- 增加宫格图生成、切分和重新分配流程
-- 优化本地文件处理与参考图按需转码
-
-### v1.0.4 (2026-01-27)
-
-- 引入本地存储策略，规避外部资源链接失效
-- Base64 参考图嵌入式传输
-- 修复镜头切换状态重置问题
-- 添加场景迁移至章节
-
-### v1.0.3 (2026-01-16)
-
-- SQLite 纯 Go 驱动，支持 CGO_ENABLED=0 跨平台编译
-- 优化并发性能（WAL 模式）
-- Docker 跨平台支持 host.docker.internal
-
-### v1.0.2 (2026-01-14)
-
-- 修复视频生成 API 响应解析问题
-- 添加 OpenAI Sora 视频端点配置
-- 优化错误处理和日志输出
-
----
-
-## 🤝 贡献指南
-
-欢迎提交 Issue 和 Pull Request！
-
-1. Fork 本项目
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交改动 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 开启 Pull Request
-
 常用检查命令：
 
 ```bash
@@ -473,13 +377,6 @@ cd ../frontend && npm run build
 
 ## 👨‍💻 关于我们
 
-**AI 火宝 - AI 工作室创业中**
-
-- 🏠 **位置**: 中国南京
-- 🚀 **状态**: 创业中
-- 📧 **Email**: [18550175439@163.com](mailto:18550175439@163.com)
-- 🐙 **GitHub**: [https://github.com/chatfire-AI/huobao-drama](https://github.com/chatfire-AI/huobao-drama)
-
 > _"让 AI 帮我们做更有创造力的事"_
 
 ## 🔗 友情链接
@@ -487,13 +384,6 @@ cd ../frontend && npm run build
 本项目已获得 [LINUX DO](https://linux.do/) 社区链接认可。
 
 - [LINUX DO](https://linux.do/) — 真正的开源精神，共建共享的技术社区
-
-## 项目交流群
-
-![项目交流群](drama.png)
-
-- 提交 [Issue](../../issues)
-- 发送邮件至项目维护者
 
 ---
 
