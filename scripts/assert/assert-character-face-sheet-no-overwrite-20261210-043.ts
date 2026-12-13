@@ -103,7 +103,7 @@ async function main() {
     canGen({ linkedStoryboardCount: 5, archiveText: NORMAL_ARCHIVE }) === true
     && canGenFe({ linkedStoryboardCount: 5, archiveText: NORMAL_ARCHIVE }) === true)
   check('AC4 后端: 单张角色图端点过滤',
-    charRouteSrc.includes('characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char) })'))
+    charRouteSrc.includes('characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })'))
   check('AC4 后端: 面部三视图端点过滤',
     (charRouteSrc.match(/characterCanGenerateImages\(\{ linkedStoryboardCount/g) || []).length >= 2)
   check('AC4 后端: 批量端点过滤 (skip, 不只是前端)',

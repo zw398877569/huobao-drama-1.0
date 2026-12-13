@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
+import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
 import { success, badRequest, notFound, now } from '../utils/response.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰)
 import {
@@ -205,10 +206,14 @@ app.post('/:id/generate-image', async (c) => {
   // ★ msg-20261210-043: 本集不出镜 (关联数 = 0) 或档案明写脸不可见 ⇒ 不提供生图入口
   //   (已生成的图不删 —— 用户已付费的产物, 删了不可恢复; 只在界面标注)。
   const linked = episodeLinkedCount(id, ep.id)
-  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char) })) {
+  // ★ msg-20261213-006: 本集【所有镜里都只有声音形态/未入画】⇒ 本集不出镜 ⇒ 同样不提供生图入口
+  const visibleInAnyShot = episodeCharacterVisibility(ep.id).get(id) ?? true
+  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
     return badRequest(c, linked <= 0
       ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
-      : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口')
+      : (visibleInAnyShot === false
+        ? '该角色本集所有镜里都只有声音形态/未入画 ⇒ 不提供生成角色图 / 面部三视图入口'
+        : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口'))
   }
 
   // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列), 不再 fallback deprecated appearance 列 (已被 RENAME)
@@ -353,7 +358,8 @@ app.post('/:id/generate-face-sheet', async (c) => {
   if (!ep) return badRequest(c, 'Episode not found')
   // ★ msg-20261210-043: 本集不出镜 / 脸不可见 ⇒ 不提供面部三视图入口
   const linked = episodeLinkedCount(id, ep.id)
-  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char) })) {
+  const visibleInAnyShot = episodeCharacterVisibility(ep.id).get(id) ?? true
+  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
     return badRequest(c, linked <= 0
       ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
       : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口')
@@ -438,7 +444,9 @@ app.post('/batch-generate-images', async (c) => {
     // ★ msg-20261210-043: 批量入口同样要过滤【本集不出镜 / 档案明写脸不可见】的角色
     //   (前端也过滤, 但不能只做前端 —— 接口必须自己挡一道)。
     const batchLinked = episodeLinkedCount(cid, ep.id)
-    if (!characterCanGenerateImages({ linkedStoryboardCount: batchLinked, archiveText: characterArchiveText(char) })) continue
+    // ★ msg-20261213-006: 批量入口同样跳过【本集所有镜都只有声音形态/未入画】的角色
+    const batchVisible = episodeCharacterVisibility(ep.id).get(cid) ?? true
+    if (!characterCanGenerateImages({ linkedStoryboardCount: batchLinked, archiveText: characterArchiveText(char), visibleInAnyShot: batchVisible })) continue
     // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列), 不再 fallback deprecated appearance 列 (已被 RENAME)
   const charDetail = buildCharacterDetail(char)   // Sprint 36: 剥掉混进档案的剧情道具
     const personality = char.personality || ''

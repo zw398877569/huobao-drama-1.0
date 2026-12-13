@@ -1151,7 +1151,9 @@
           <!-- Sub: Characters -->
           <div v-if="prodTab === 'chars'" class="prod-content">
             <div class="prod-section-bar">
-              <span class="dim" style="font-size:12px">{{  visualChars?.length ?? 0  }} 个需生成形象角色</span>
+              <!-- ★ msg-20261213-006: 计数与【批量待生成清单】/卡片入口同源（canGenCharImages）
+                   ⇒ 本集不出镜的角色不计入『需生成形象角色』（原来只排除旁白 ⇒ 更夫这类画外声角色被算进去） -->
+              <span class="dim" style="font-size:12px">{{  (visualChars || []).filter((c: any) => canGenCharImages(c)).length  }} 个需生成形象角色</span>
               <button class="btn btn-sm model-btn" @click="modelPopoverTab = modelPopoverTab === 'chars' ? null : 'chars'" :title="'切换图片模型: ' + currentModelLabel">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                 {{ currentModelLabel }}

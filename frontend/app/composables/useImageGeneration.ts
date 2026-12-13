@@ -952,7 +952,13 @@ export function useImageGeneration(deps: Deps) {
   /** ★ msg-20261210-043: 本集不出镜 (关联数 = 0) 或档案明写脸不可见 ⇒ 不提供生图入口 */
   function canGenCharImages(c: any): boolean {
     const archive = `${(c as any)?.appearance_permanent || (c as any)?.appearancePermanent || ''} ${(c as any)?.description || ''}`
-    return characterCanGenerateImages({ linkedStoryboardCount: charEpisodeLinkedCount(c), archiveText: archive })
+    // ★ msg-20261213-006: 后端按既有 shot-visibility 口径算好的【本集是否可见】⇒ 与界面标记/清单/计数同源
+    const visibleInAnyShot = (c as any)?.visible_in_any_shot ?? (c as any)?.visibleInAnyShot
+    return characterCanGenerateImages({
+      linkedStoryboardCount: charEpisodeLinkedCount(c),
+      archiveText: archive,
+      visibleInAnyShot: visibleInAnyShot === undefined ? undefined : !!visibleInAnyShot,
+    })
   }
 
   function batchCharImages() {

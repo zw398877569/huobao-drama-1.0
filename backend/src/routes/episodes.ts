@@ -9,6 +9,7 @@ import { backfillEpisodeDramaticFunction } from '../services/dramatic-function-b
 import { logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 // ★ msg-20261207-024 组 B/C: 重刷本集提示词 (零扣费) + 按剧本推荐画风 (只调文本模型, 只展示不写入)
 import { refreshShotImagePrompt } from '../services/image-prompt-refresh.js'
+import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
 import { recommendStylesForScript } from '../services/style-recommendation.js'
 
 const app = new Hono()
@@ -251,7 +252,11 @@ app.get('/:id/characters', async (c) => {
   if (!charIds.length) return success(c, [])
   const allChars = db.select().from(schema.characters).all()
   const result = allChars.filter(ch => charIds.includes(ch.id) && !ch.deletedAt)
-  return success(c, toSnakeCaseArray(result))
+  // ★ msg-20261213-006: 带上【本集是否有任何一镜画面里看得到他】——
+  //   前端工作台（清单 / 计数 / 卡片 / 批量入口）用【同一个判定】characterCanGenerateImages ⇒ 不出两套口径。
+  const visibility = episodeCharacterVisibility(episodeId)
+  const withVisibility = result.map(ch => ({ ...ch, visibleInAnyShot: visibility.get(ch.id) ?? true }))
+  return success(c, toSnakeCaseArray(withVisibility))
 })
 
 // GET /episodes/:id/scenes — scenes linked to this episode

@@ -39,9 +39,18 @@ export function isFaceNeverVisible(text: string | null | undefined): boolean {
 export function characterCanGenerateImages(opts: {
   linkedStoryboardCount: number
   archiveText?: string | null | undefined
+  /**
+   * ★ msg-20261213-006: 本集【是否有任何一镜画面里看得到他】——
+   *   由既有 shot-visibility 口径（voiceOnly / markerOnly ⇒ 不算可见）在后端算好后传进来。
+   *   false ⇒ 本集每一镜里他都只以声音形态 / 未入画 ⇒ 本集不出镜 ⇒ 不提供生图入口。
+   *   undefined ⇒ 调用方没算（未知）⇒ 不改变既有行为。
+   */
+  visibleInAnyShot?: boolean | null | undefined
 }): boolean {
   const n = Number(opts?.linkedStoryboardCount || 0)
   if (!(n > 0)) return false
   if (isFaceNeverVisible(opts?.archiveText)) return false
+  // ★ msg-20261213-006: 本集所有镜都只有声音形态/未入画 ⇒ 本集不出镜
+  if (opts?.visibleInAnyShot === false) return false
   return true
 }
