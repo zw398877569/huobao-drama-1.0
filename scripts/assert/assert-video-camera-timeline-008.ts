@@ -32,6 +32,8 @@ import {
   resolveShotDurationSec,
   evaluateDurationDeviation,
 } from '../../backend/src/services/shot-duration-rules.ts'
+import { roundUpToSegment } from '../../backend/src/constants/shot-type-baseline.ts'
+import { SPEC_MIN_DURATION } from '../../backend/src/services/storyboard-split-spec.ts'
 import { getBaselineFor, getMoveScale, getDensityScale } from '../../backend/src/constants/shot-type-baseline.ts'
 import { settleSpecDurations } from '../../backend/src/services/storyboard-split-spec.ts'
 
@@ -197,6 +199,7 @@ group('AC4 时长口径统一 (两条路径同一把尺子)')
   //       区间 = [baseline.min × 密度 × 运镜, baseline.max × 密度 × 运镜]
   //       通过条件 = 代码值落在 [下沿 × 0.7, 上沿 × 1.3] 内 (容差口径与 AC4 的 30% 偏差门一致)
   const band13 = fiveFactorBand(s13.shotType, s13.movement, d13.densityScale)
+  const eightFloor13 = getBaselineFor(s13.shotType).min * d13.densityScale * getMoveScale(s13.movement)
   check('镜13 (全景/固定/low) 五因子落在动态算出的区间 + 容差内 (不硬钉具体秒数)',
     d13.seconds >= band13.lower * 0.7 && d13.seconds <= band13.upper * 1.3,
     { seconds: d13.seconds, band13, tolerance: [band13.lower * 0.7, band13.upper * 1.3] })
@@ -221,12 +224,20 @@ group('AC4 时长口径统一 (两条路径同一把尺子)')
     isTransition: false, isEmotionalTurn: false, durationFloor: 8,
   }
   const settled = settleSpecDurations([specShot], 20, { lastShotIsCliffhanger: false })
-  check('spec §5 单镜时长 = max(台词floor, 五因子floor) ⇒ 镜13 从 2s 抬到 8s',
-    settled.shots[0].duration === 8, settled.shots[0].duration)
+  //   ★ msg-20261213-010 (AC3): 断言按【同一公式动态算】(含 ceil 到 3s), 不再硬钉任何秒数 ——
+  //     结算口径 (spec §5) 本身不变 (仍取 max(台词floor, 五因子floor)),
+  //     『向上取整到 3 秒』发生在【落库前的最后一步】⇒ 最终值 = roundUpToSegment(结算值)。
+  check('spec §5 结算后、落库前的最终时长 = 向上取整到 3s 的倍数 (动态算, 不硬钉秒数)',
+    roundUpToSegment(settled.shots[0].duration) % 3 === 0
+    && roundUpToSegment(settled.shots[0].duration) === roundUpToSegment(Math.max(SPEC_MIN_DURATION, eightFloor13)),
+    { settled: settled.shots[0].duration, final: roundUpToSegment(settled.shots[0].duration), eightFloor13 })
   const noFloor = settleSpecDurations(
     [{ index: 0, shotNumber: 1, dialogue: '', chars: 0, duration: 2, isTransition: false, isEmotionalTurn: false }],
     20, { lastShotIsCliffhanger: false })
-  check('没传 durationFloor ⇒ 行为与改动前一致 (4s)', noFloor.shots[0].duration === 4, noFloor.shots[0].duration)
+  check('没传 durationFloor ⇒ 最终时长 = 平台下限向上取整到 3s (动态算, 不硬钉秒数)',
+    roundUpToSegment(noFloor.shots[0].duration) === roundUpToSegment(SPEC_MIN_DURATION)
+    && roundUpToSegment(noFloor.shots[0].duration) % 3 === 0,
+    { settled: noFloor.shots[0].duration, final: roundUpToSegment(noFloor.shots[0].duration) })
   // ⑤ 偏差 >30% ⇒ 以代码值为准 + 可查告警
   const dev = evaluateDurationDeviation({ modelSeconds: 9, codeSeconds: 5 })
   check('模型值 9s vs 代码值 5s ⇒ 偏差 >30% 判要覆盖', dev.shouldOverride && dev.deviationRatio > 0.3, dev)

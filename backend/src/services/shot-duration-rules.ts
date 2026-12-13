@@ -69,6 +69,9 @@ export function computeShotDuration(
   if (dialogueChars > 0 && dialogueChars < SHORT_DIALOGUE_THRESHOLD) {
     candidate = Math.min(candidate, SHORT_DIALOGUE_MAX)
   }
+  // ★ msg-20261213-010 (AC2): 五因子模型本身【不变】(取整口径仍是 round) ——
+  //   『向上取整到 3 秒』只发生在【最终落库前】(planner 落库兜底 / agent 路径落库处),
+  //   ⇒ 预算口径 (Σ / 删镜计划 / 场景密度) 完全不受影响。
   return Math.round(candidate)
 }
 

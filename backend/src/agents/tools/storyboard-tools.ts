@@ -32,6 +32,8 @@ import {
   computeShotDuration,
   // ★ msg-20261213-008 (AC4): 统一时长入口 (与 planner 路径同源)
   resolveShotDurationSec,
+  // ★ msg-20261213-010: 向上取整到 3 秒 (时长取整口径)
+  roundUpToSegment,
   getHookMin,
   applySceneTransitionBonus,
   buildFirstInSceneIndices,
@@ -945,7 +947,9 @@ export async function runGenerateShotPrompts(params: {
     // 场景过渡 bonus (O2)
     candidate = applySceneTransitionBonus(candidate, firstInSceneIndices.has(i))
     // [VIDEO_MIN_DURATION, VIDEO_MAX_DURATION] 终极安全网 (video API 硬约束)
-    sp.duration = Math.max(VIDEO_MIN_DURATION, Math.min(VIDEO_MAX_DURATION, candidate))
+    // ★ msg-20261213-010 (AC1): 这里是【落库前的最后一步】⇒ 在此向上取整到 3 秒的整数倍
+    //   (与 H3 的 3 秒时间轴分段对齐: duration ÷ 3 = 整数, 末段不留半截); 下限 4 → 6。
+    sp.duration = roundUpToSegment(Math.max(VIDEO_MIN_DURATION, Math.min(VIDEO_MAX_DURATION, candidate)))
 
     // V2 治本 (PM msg-20261010-001): 角色外观兜底 — 拼接源头只读 PERMANENT 列
     //   字段优先级: appearancePermanent > description > personality > role fallback

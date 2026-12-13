@@ -51,6 +51,8 @@ import { logTaskProgress, logTaskWarn } from '../utils/task-logger.js'
 
 // ★ Sprint 47 T5: 纯逻辑部分拆到 services/shot-duration-rules.ts (不碰 DB → 可离线断言)
 //   这里保留 DB 相关部分 (目标时长查询 / 整集策略 / 回写) 并 re-export 纯逻辑, 旧 import 路径照常可用
+// ★ msg-20261213-010: 向上取整到 3 秒 (时长取整口径) —— 定义在 constants 层, 这里 re-export 供旧 import 路径使用
+export { roundUpToSegment } from '../constants/shot-type-baseline.js'
 export {
   VIDEO_MIN_DURATION,
   VIDEO_MAX_DURATION,

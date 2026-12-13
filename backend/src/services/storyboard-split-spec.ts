@@ -17,6 +17,8 @@
  *   §9   过渡镜确定性插入规则
  */
 
+// ★ msg-20261213-010: 向上取整到 3 秒 (时长取整口径; 定义在 constants 层)
+import { roundUpToSegment } from '../constants/shot-type-baseline.js'
 import {
   stripMarkdownEmphasis,
   stripSpace,
@@ -50,6 +52,21 @@ export const SPEC_HOOK_CLOSING_MIN = 8
 /** 收尾钩子镜下限 (悬念镜 cliffhanger) (spec §5.0) */
 export const SPEC_HOOK_CLIFFHANGER_MIN = 10
 /** 无台词镜起步时长 (spec §5.1: 4 × count(无台词镜)) */
+/**
+ * ★ msg-20261213-010: 无台词镜 (补齐镜) 在【Σ 口径】里的计费值 —— 【保持 4s 不变】。
+ *
+ * ★ 为什么【不】跟着取整改成 6:
+ *   这个常量同时是 spec §5 的【预算口径】(computeSpecBudgetSum 按它给每个无台词镜计 4s)
+ *   ⇒ 改成 6 会把整集 Σ 口径抬高 2s×无台词镜数 ⇒ 连带改变删镜计划与预算判定
+ *   (实测: legacy 场景删镜数 3 → 10、Σ 口径 90 → 87) ⇒ 超出本单 AC2 的范围
+ *   (『五因子模型本身不变, 只改最后一步取整』) ⇒ 保持原值。
+ *
+ * ★ 但【实际落库时长】仍必须是 3 的倍数 (AC1):
+ *   补齐镜的 duration 走 roundUpToSegment(SPEC_FILLER_DURATION) ⇒ 实际 6s
+ *   ⇒ 它的 H3 时间轴会切成 0-3s + 3-6s 两整段 (末段不留半截) ✓
+ *   ⇒ 代价: Σ【口径】按 4s 计、【实际时长】是 6s ⇒ 预算口径比实际低 2s/无台词镜
+ *     (与『钩子镜被抬到独立下限但 Σ 仍按普通镜计』是同一类既有失真) ⇒ 已在回执里记录。
+ */
 export const SPEC_FILLER_DURATION = 4
 /** 过渡镜时长 (spec §9.2 —— 由代码层强制, 不靠 LLM) */
 export const SPEC_TRANSITION_DURATION = 2
@@ -505,6 +522,7 @@ export function settleSpecDurations(
     // ★ msg-20261213-008 (AC4): 单镜时长下限 = max(台词 floor, 五因子估算 floor) —— 与 agent 路径同一把尺子。
     //   ★ 五因子 floor 由调用方传入 (durationFloor); 没传 ⇒ 行为与改动前逐字一致 (零回归)。
     const fiveFactorFloor = Number(s.durationFloor || 0)
+    // ★ msg-20261213-010 (AC2): 结算口径【不变】(取整只在最终落库前做) ⇒ 预算/删镜行为零影响。
     s.duration = Math.min(SPEC_MAX_DURATION, Math.max(SPEC_MIN_DURATION, floor, fiveFactorFloor, hookMin))
   }
 
@@ -547,7 +565,11 @@ export function settleSpecDurations(
           shotNumber: (opts.fillerIdStart ?? 900000) + ord,
           dialogue: '',
           chars: 0,
-          duration: SPEC_FILLER_DURATION,
+          // ★ msg-20261213-010 (AC1): 补齐镜的【实际时长】向上取整到 3 秒 (4 → 6)
+          //   ⇒ 它的 H3 时间轴切成 0-3s + 3-6s 两整段 (末段不留半截)。
+          //   ★ 而【Σ 口径】仍按 SPEC_FILLER_DURATION(4) 计 (computeSpecBudgetSum 用常量, 不看这个值)
+          //   ⇒ 预算/删镜行为零影响。
+          duration: roundUpToSegment(SPEC_FILLER_DURATION),
           isTransition: false,
           isEmotionalTurn: false,
           ...(make ? make(list[anchorIdx]!, ord) : {}),

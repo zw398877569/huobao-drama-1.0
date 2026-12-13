@@ -260,6 +260,27 @@ export function computeComposeAudioTarget(
 }
 
 // ── 视频 API 硬约束 ─────────────────────────────────────────
+/**
+ * ★ msg-20261213-010: 时长取整口径 —— 【向上取整到 3 秒的整数倍】。
+ *
+ * 【为什么】(PM 单 msg-20261213-010)
+ *   H3 的时间轴分段是【每段 3 秒】(<n>0-3s</n><n>3-6s</n>…) ⇒ 若 duration 不是 3 的倍数,
+ *   末段就不满 3 秒 (实测 ep41 镜13 = 8s ⇒ 2.67 段) ⇒ 时长与分段轴对不齐。
+ *   ⇒ 统一取整到 3 的倍数 ⇒ duration ÷ 3 = 整数 ⇒ 末段不留半截。
+ *
+ * 【注意】VIDEO_MIN_DURATION=4 是【H3 平台硬约束下限】(不是 3) ⇒ 取整必须在 clamp【之后】做:
+ *   4 → 6 (≥平台下限 ✓ 且是 3 的倍数); 上限 15 本身是 3 的倍数 ✓。
+ *
+ * @param seconds 时长 (秒)
+ * @param segmentSec 分段粒度 (默认 3 = H3 时间轴段长)
+ */
+export function roundUpToSegment(seconds: number, segmentSec: number = 3): number {
+  const v = Number(seconds || 0)
+  if (!Number.isFinite(v) || v <= 0) return 0
+  const seg = Math.max(1, Math.round(segmentSec))
+  return Math.ceil(v / seg) * seg
+}
+
 export const VIDEO_MIN_DURATION = 4  // H3 模型硬约束下限
 export const VIDEO_MAX_DURATION = 15 // H3 模型硬约束上限
 

@@ -96,6 +96,8 @@ import {
   applyDurationPolicy,
   resolveShotDurationSec,
   evaluateDurationDeviation,
+  // ★ msg-20261213-010: 向上取整到 3 秒 (时长取整口径)
+  roundUpToSegment,
   getEpisodeTargetSeconds,
   alignEpisodeTargetDuration,
   isCliffhangerScene,
@@ -1508,6 +1510,14 @@ export async function runStep3(opts: {
     det.__specSourceShot = s2.sourceShot ?? null
     det.__specShotOrigin = s2.origin ?? null
     specFinalDetails.push(det)
+  }
+  // ★ msg-20261213-010: 落库前【兜底取整到 3 秒的整数倍】——
+  //   前面各阶段 (五因子 / clamp / Σ 收敛 / spec §5) 都已各自取整, 这里再兜一次底,
+  //   保证【最终落库的 duration ÷ 3 = 整数】⇒ 与 H3 的 3 秒时间轴分段严格对齐 (末段不留半截)。
+  //   ★ 过渡镜例外: duration 恒 2s (§9.2 硬规则) ⇒ 不动 (它的时间轴会切成 1 段 0-2s, 末段同样不留半截)。
+  for (const det of specFinalDetails as any[]) {
+    if (det.__specIsTransition === true) continue
+    det.duration = roundUpToSegment(det.duration)
   }
   specFinalDetails.forEach((det, i) => { det.shot_number = i + 1 })
   validatedDetails.length = 0

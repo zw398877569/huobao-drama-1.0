@@ -165,11 +165,12 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
      每段用 <n>起-止秒：内容</n> 形式 (不闭合, 项目规范), 每段约 3 秒, 连续不间断, 总时长对齐本镜 duration
      ⚠️ 本镜【有 dialogue】时严禁自己写带时间码的段落 —— 台词时间轴由后端按配音音频自动生成,
      你只按动作顺序写动作, 否则两套时间码会重叠打架
-     ★ 适用范围 (msg-20261213-008 · PM 2026-12-13 澄清): 上面这条【不闭合 + 中文秒 + 内容内嵌】写法
-       属于【general 链路】(本模板), 不改; 【H3 链路】的动作分段用【闭合】<n>0-3秒s</n>
+     ★ 适用范围 (msg-20261213-010 · PM 2026-12-13 澄清): 本写法【不闭合 + 中文秒 + 内容内嵌】
+       属【general 链路】(本模板), 保持原样不改; 【H3 链路】的动作分段用【闭合】<n>0-3秒s</n>
        (出处: backend/src/agents/index.ts storyboard_breaker instructions + prompt-templates/minimax-h3.ts),
-       且 H3 的对白块用官方 <d>[Chinese]…</d> —— ★ 两套分段格式【不能同时给 H3】(语义冲突,
-       见 prompt-templates/minimax-h3.ts 里 general 与 H3 时间轴互斥的那段注释)
+       且 H3 的对白块用官方 <d>[Chinese]…</d> —— ★ 两套分段格式【不可同时给 H3】(语义冲突,
+       见 prompt-templates/minimax-h3.ts:880 —— '官方用 <d>[Chinese]…</d>, 不能跟 general 的
+       <n>0-3.9秒：开口:'…'</n> 同时给 H3 (语义冲突)')
   ⑤ 禁止混写 (老路径 十): 禁止把 action + result + dialogue 混在一句话 (分开填三个字段)
      ⚠️ 所有文本字段 (action / dialogue / description / result / atmosphere / sound_effect / bgm_prompt)
         必须是【字符串】, 一个字段一个字符串. dialogue 有多个角色时, 把每个角色写成一行,

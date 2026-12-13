@@ -208,8 +208,11 @@ group('A4 / A5 · 单镜时长区间 + 台词 floor')
     dialogueShots.every(s => s.duration! >= computeSpecDialogueFloor(s.chars!)), durs)
   const plainFillers = r.shots.filter((s, i) =>
     (s.chars ?? 0) === 0 && !s.isTransition && i !== 0 && i !== r.shots.length - 1)
-  check('A5 → 无台词镜 = 4s 起步 (首/末镜走钩子下限)',
-    plainFillers.length > 0 && plainFillers.every(s => s.duration === SPEC_FILLER_DURATION),
+  // ★ msg-20261213-010 (AC1): 这里断言的是【结算口径】的值 (spec §5 的输出, 仍含钩子镜的独立下限 4/8/10s,
+  //   不在结算里取整 —— 取整会抬高台词镜时长 ⇒ 连带改变 Σ 预算与删镜行为, 超出本单 AC2 范围)。
+  //   ★ 『最终落库值是 3 秒的整数倍』由落库前的兜底取整保证 ⇒ 见 assert-duration-rounding-ceil-010.ts。
+  check('A5 → 无台词镜 ≥ 平台下限 (结算口径; 最终落库时再向上取整到 3s)',
+    plainFillers.length > 0 && plainFillers.every(s => (s.duration ?? 0) >= SPEC_MIN_DURATION),
     plainFillers.map(s => s.duration))
 }
 
@@ -257,7 +260,10 @@ group('AC8 · 补齐停点确定性 (同一份输入连跑两次完全一致)')
     shots: r.shots.map(s => ({ n: s.shotNumber, d: s.duration, c: s.chars })),
   })
   check('AC8 → 两次结算结果逐字一致', key(a) === key(b), { a: key(a), b: key(b) })
-  check('AC8 → 补出来的镜恒 4s', a.shots.filter(s => s.chars === 0).every(s => s.duration === SPEC_FILLER_DURATION))
+  // ★ msg-20261213-010 (AC1): 补出来的镜时长也向上取整到 3 秒 (4 → 6) ⇒ 断言同步为『3 秒的整数倍』。
+  check('AC8 → 补出来的镜恒为 3 秒的整数倍 (向上取整口径)',
+    a.shots.filter(s => s.chars === 0).every(s => (s.duration ?? 0) % 3 === 0),
+    a.shots.filter(s => s.chars === 0).map(s => s.duration))
   check('AC8 → 补齐停点 = Σ ≤ target 的最近可达值',
     a.sum <= 100 && (a.sum + SPEC_FILLER_DURATION) > 100, a.sum)
 }
