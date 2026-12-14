@@ -11,6 +11,7 @@
  *   (官方是 subject_definitions / summary / retention_analysis / detailed_description 六段),
  *   所以 prompt 文本 + schema + assemble 三样必须绑在一个模板里, 缺一样都切不开。
  */
+import { positivizeVideoText, POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 import { ensureH3ThreePartPrompt } from '../utils/h3-prompt.js'
 import { embedDialogueInline } from '../utils/dialogue-timeline.js'
 import { cleanupVideoPrompt } from '../utils/prompt-cleanup.js'
@@ -282,12 +283,13 @@ function assembleGeneral(input: AssembleInput): AssembleOutput {
     plotStateText,
   ].filter(Boolean).join('。')
 
+  // ★ msg-20261214-005 (AC1/AC3/AC4): 视频提示词的来源段先做【缺席式否定正向化】(只处理视频提示词, image_prompt 原样不动)
   let videoPromptText = ensureIntegratedHeader(
     ensureH3ThreePartPrompt(
       [
-        shot.video_prompt_permanent || '',
-        shot.description || '',
-        shot.video_prompt_plot_state || '',
+        positivizeVideoText(shot.video_prompt_permanent || '').text,
+        positivizeVideoText(shot.description || '').text,
+        positivizeVideoText(shot.video_prompt_plot_state || '').text,
       ].filter(Boolean).join('。'),
       shot.sound_effect,
       shot.bgm_prompt,
@@ -314,7 +316,8 @@ export const generalTemplate: PromptTemplate = {
     schema: Step1Schema,
   },
   step2: {
-    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT,
+    // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
+    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH,
     schema: Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 跟重构前逐字等价 (就是同一个 schema 对象), general 零回归。
     itemSchema: ShotDetailsItemSchema,

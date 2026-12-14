@@ -5,6 +5,8 @@
 import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { db, schema } from '../../db/index'
+// ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）
+import { positivizeVideoText } from '../../utils/prompt-positivize.js'
 // ★ msg-20261214-002: 重跑整集先清该集旧分镜 (replace_existing 语义) —— 清理只限该集 + 连带清关联行
 import { resetEpisodeStoryboards } from '../../services/episode-storyboard-reset'
 import { eq, and, isNull } from 'drizzle-orm'
@@ -526,7 +528,8 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
         //   台词来源: 本次 fields 优先, 没传就用库里现值 (跟 soundEffect/bgmPrompt 同套路)。
         //   ⚠️ 事件密度仍按【嵌入前】的文本算 —— 台词本身是已知信息, 不该因为补上它就触发密度告警,
         //      那是 sprint-11/12 已验证过的逻辑, 不在本单改动范围。
-        updates.videoPrompt = embedDialogueInline(cleanedVideo, fields.dialogue ?? curSb?.dialogue)
+        // ★ msg-20261214-005: 单镜重生成路径同样正向化
+        updates.videoPrompt = embedDialogueInline(positivizeVideoText(cleanedVideo).text, fields.dialogue ?? curSb?.dialogue)
         updates.eventDensity = densityResult.density
         updates.eventList = densityResult.events.length ? JSON.stringify(densityResult.events) : ''
       }
@@ -1037,7 +1040,7 @@ export async function runGenerateShotPrompts(params: {
       // V2 治本: integrated 段在 permanent (LLM 决定) + plot_state (LLM 决定) 之间物理分隔
       const vidPermanent = sp.video_prompt_permanent?.trim() || ''
       const vidPlotState = sp.video_prompt_plot_state?.trim() || ''
-      const integrated = `延续上一镜末帧构图. ${charRolesPrefix}${segs}<location>${sp.location}</location>${sp.time}, ${shotTypeEn} ${focal}, ${angleEn}, ${movementEn}, ${depth}. ${vidPermanent}${vidPermanent ? '. ' : ''}${sp.action}${dialogueInline}.${vidPlotState}${vidPlotState ? '. ' : ''}${resultInline}`.replace(/\s+/g, ' ').trim()
+      const integrated = positivizeVideoText(`延续上一镜末帧构图. ${charRolesPrefix}${segs}<location>${sp.location}</location>${sp.time}, ${shotTypeEn} ${focal}, ${angleEn}, ${movementEn}, ${depth}. ${vidPermanent}${vidPermanent ? '. ' : ''}${sp.action}${dialogueInline}.${vidPlotState}${vidPlotState ? '. ' : ''}${resultInline}`.replace(/\s+/g, ' ').trim()).text
       // H3 官方规范 (skills/storyboard_breaker/h3-official-prompt/fl2va.md):
       //   - Overall soundscape: 无环境音/音效时显式写 'N/A',不要 'none'
       //   - Non-diegetic music: 描述必须用配器/速度/节奏/动态变化,

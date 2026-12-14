@@ -38,6 +38,9 @@ import {
   requiresPropNonContact,
   PROP_NON_CONTACT_PHRASES,
 } from '../utils/video-camera-timeline.js'
+// ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）+ 正向化规则
+import { positivizeVideoText, scanAbsenceNegations, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
+import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
 import {
@@ -422,7 +425,10 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   //   ★ 有角色的镜缺这一段 → 仍然留空 → validateAssembled 照旧 fail fast (不掩盖真问题)。
   //   ★ 措辞照 PM 拍板 (ep19 已实机验证可用的写法), 不描述任何人物 —— 画面里本来就没人。
   const subjectDefinitionsRaw = String(shot.subject_definitions || '').trim()
-  const subjectDefinitions = subjectDefinitionsRaw
+  // ★ msg-20261214-005 (AC2): 空镜的 subject_definitions 必须【正向化】——
+  //   LLM 自己写的 "No character subject appears in this shot; <正向的环境描述>" ⇒
+  //   删掉前半句（整句在前, 后面是完整的正向句 ⇒ 删后不残缺）, 剩下就是只描述存在元素的正向表述。
+  const subjectDefinitions = positivizeVideoText(subjectDefinitionsRaw).text
     || ((shot.character_ids || []).length === 0 ? EMPTY_SHOT_SUBJECT_DEFINITION_FALLBACK : '')
 
   // ★ msg-20261203-004: 画面描述里【不许复述台词内容】—— 组装期就把复述摘掉。
@@ -433,8 +439,14 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   //   ★ 只摘【复述了台词正文的那一段】, 画面描述本体 (门牌/便签/手/门缝/走近的人/广播发生) 一律保留 (AC1)。
   //   ★ 存量产物不回溯 (AC5) → 这里只影响之后新拆解的产物; 存量镜在生成期还会再洗一次 (injectH3)。
   const dialogueBodies = dialogueBodiesFromText(input.dialogue || shot.dialogue || '')
-  const detailedDescription = stripNarrativeRestatement(shot.detailed_description || '', dialogueBodies).text.trim()
-  const detailedDescriptionZh = stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text.trim()
+  // ★ msg-20261214-005 (AC1/AC3/AC4): 详细描述段先做【缺席式否定正向化】(删得掉的否定小句) 再进时间轴分段。
+  //   ★ 只处理【能安全删掉的小句】(删后句子仍完整); 删不掉的（画外声角色的道具入画等）交提示词层修。
+  const detailedDescription = positivizeVideoText(
+    stripNarrativeRestatement(shot.detailed_description || '', dialogueBodies).text,
+  ).text.trim()
+  const detailedDescriptionZh = positivizeVideoText(
+    stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text,
+  ).text.trim()
 
   // ★ msg-20261213-008 (AC1/AC5): 给【详细描述段】注入分段式运镜时间轴。
   //   背景: 整集拆解产出的 video_prompt 里, 运镜只是一句从句修饰 (如『the camera slowly pushes toward…』),
@@ -567,6 +579,23 @@ export function validateShotCameraTimeline(
   for (const v of phrasing) {
     violations.push({ kind: v.kind, phrase: v.phrase })
     issues.push(`[${v.kind}] 违禁措辞: ${v.phrase}`)
+  }
+
+  // ★ msg-20261214-005 (AC1/AC3/AC4): 缺席式否定 / 将来动作 / 画外声角色的道具入画 —— 只 WARN 不拦落库
+  for (const hit of scanAbsenceNegations(prompt)) {
+    violations.push({ kind: 'absence-negation', phrase: hit })
+    issues.push(`[absence-negation] 否定式表述（模型会反向演绎出被否定的元素）: ${hit}`)
+  }
+  const voiceOnlyNames = (input.characters || [])
+    .filter((c: any) => characterVoiceOnlyInShot({
+      description: String(shot.description || ''),
+      action: String(shot.action || ''),
+      characterName: String(c.name || ''),
+    }))
+    .map((c: any) => String(c.name || ''))
+  for (const hit of scanVoiceOnlyProps(prompt, voiceOnlyNames)) {
+    violations.push({ kind: 'voice-only-prop-in-picture', phrase: hit })
+    issues.push(`[voice-only-prop-in-picture] 画外声角色的灯具/光源/手持道具不得入画: ${hit}`)
   }
 
   // AC3: 静物镜 ⇒ 须写明道具不与主体接触
@@ -868,7 +897,8 @@ export const minimaxH3Template: PromptTemplate = {
   // step1 完全复用 general —— Sprint 11 R1/R2/R3 的时长体系在 Step1 那条链上, 改它会连带影响已稳定的时长逻辑
   step1: generalTemplate.step1,
   step2: {
-    systemPrompt: H3_STEP2_SYSTEM_PROMPT,
+    // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
+    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN,
     schema: H3Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 否则 zod 会把 H3 的 4 个专有字段 strip 掉。
     itemSchema: H3ShotDetailsItemSchema,

@@ -1,3 +1,5 @@
+// ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化规则（主修法）
+import { POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 import { Agent } from '@mastra/core/agent'
 import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
@@ -1313,6 +1315,8 @@ export function createAgent(type: string, episodeId: number, dramaId: number, op
   //   → 无论 prompt 来自代码默认还是 DB 自定义, 都注入同一份动态清单 (并清掉遗留的别平台音色名)
   if (type === 'voice_assigner') {
     instructions = buildVoiceAssignerInstructions(instructions, episodeId)
+  // ★ msg-20261214-005: 注入【画面描述只写存在的元素】的正向化规则（主修法）
+  instructions = instructions + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH
   }
   const name = dbConfig?.name || defaults.name
 
