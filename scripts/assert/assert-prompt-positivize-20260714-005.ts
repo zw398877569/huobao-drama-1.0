@@ -20,6 +20,8 @@ import {
   positivizeVideoText,
   scanAbsenceNegations,
   scanVoiceOnlyProps,
+  scanNarrativeIntent,
+  NARRATIVE_INTENT_PATTERNS,
   voiceOnlyPropPatterns,
 } from '../../backend/src/utils/prompt-positivize.ts'
 
@@ -165,6 +167,75 @@ check('未改参考图选取 / 角色绑定 / 绑定口径模块',
 check('未改 DB schema', !read('backend/src/db/schema.ts').includes('positivizeVideoText'))
 check('★ 只在生成期正向化 ⇒ 存量分镜不会被自动改写（校验层只告警, 不写库）',
   h3.includes('issues.push') && !h3.includes('db.update(schema.storyboards)'))
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('G PM追加证据: ep42 七个「预留空间」空镜的真实原文（拆解层有意生成的稳定模式）')
+
+// ★ PM 追加证据（2026-12-14）: 用户已拍板『保留空镜、把叙事意图挪出画面提示词』⇒
+//   这类叙事意图写进 intent_function / dramatic_function（叙事字段）, 不进 description / video_prompt;
+//   空镜本身保留（不删镜、不改节奏）。★ 下面 7 条是 ep42 的真实 description 原文。
+const EP42_RESERVED_SHOTS: Array<{ no: number; desc: string; expectHit: boolean }> = [
+  {
+    no: 5,
+    desc: '空无一人的巷墙根部，浓重阴影贴着湿石板，远处更灯的冷光缓慢扫过砖缝与青苔。画面先无人物，王生尚未入画；镜头保持稳定，为其随后从墙后探出预留空间。',
+    expectHit: true,
+  },
+  {
+    no: 10,
+    desc: '空无一人的巷道墙根与纸窗相对而置，窗内透出微弱暖光，墙影浓重，王生尚未入画。镜头固定，保留供其随后贴墙等候的空间。',
+    expectHit: true,
+  },
+  {
+    no: 13,
+    desc: '长巷尽头的纸窗成为画面唯一亮点，窗上低垂轮廓仍在描画。镜头从较远位置缓慢推进至窗下区域，王生尚未入画，湿石板与冷暗墙面保持连续。',
+    expectHit: true,
+  },
+  {
+    no: 15,
+    desc: '王生完整站在纸窗外侧，身体贴近窗框并俯身朝抠开的缝隙靠近，准备从裂口向屋内窥视。昏黄灯光从窗纸另一侧透出，镜头连续靠近缝隙，完成由巷道至旧屋视点的转换。',
+    // ★ 这一镜人物本人已在画面里做物理动作（不是"为后续人物预留空间"式叙事意图）⇒ 不判红是符合预期的
+    expectHit: false,
+  },
+  {
+    no: 17,
+    desc: '昏黄灯光下空无一人的旧屋上半空间，斑驳土墙、灯焰与升起的暗影占据画面。翠色鬼脸尚未入画，镜头固定向上等待，为其从上方压近预留空间。',
+    expectHit: true,
+  },
+  {
+    no: 22,
+    desc: '旧屋床侧空处只有昏黄灯光、浮尘与散落断笔，画皮女尚未入画。镜头轻微横移，交代她即将站回的位置和床上的作品，为随后的退步端详作铺垫。',
+    expectHit: true,
+  },
+  {
+    no: 26,
+    desc: '床前空地只有昏黄灯光与悬垂人皮的阴影，画皮女尚未入画。镜头保持中景，保留人皮落向头顶前所需的空间，地面浮尘与断笔维持原位。',
+    expectHit: true,
+  },
+]
+for (const shot of EP42_RESERVED_SHOTS) {
+  const hits = [...scanAbsenceNegations(shot.desc), ...scanNarrativeIntent(shot.desc)]
+  check(`ep42 镜${shot.no}: ${shot.expectHit ? '叙事意图/缺席式表述被识别' : '本人已在画面里做物理动作 ⇒ 不判红（符合预期）'}`,
+    shot.expectHit ? hits.length > 0 : hits.length === 0, { hits })
+}
+check('NARRATIVE_INTENT_PATTERNS 非空（叙事意图有独立模式族）', NARRATIVE_INTENT_PATTERNS.length >= 5)
+check('叙事意图模式覆盖『尚未入画 / 为其…预留空间 / 保留供其…空间 / 交代…即将…的位置 / 保留…所需的空间』',
+  NARRATIVE_INTENT_PATTERNS.some(r => /尚未入画/.test(r.source))
+  && NARRATIVE_INTENT_PATTERNS.some(r => /预留/.test(r.source))
+  && NARRATIVE_INTENT_PATTERNS.some(r => /交代/.test(r.source)))
+
+// ★ 根指令: 两个拆解模板原本【要求】LLM 在 description 里写『人物尚未入画 / 本镜无人物 / 空无一人』⇒
+//   那就是 32/32 命中与这 7 镜稳定模式的源头 ⇒ 必须改掉（用户拍板: 空镜保留, 叙事意图挪出画面提示词）。
+const generalTpl = read('backend/src/prompt-templates/general.ts')
+const h3Tpl = read('backend/src/prompt-templates/minimax-h3.ts')
+for (const [label, src] of [['general', generalTpl], ['h3', h3Tpl]] as Array<[string, string]>) {
+  check(`${label} 模板: 不再要求在 description 里写『人物尚未入画 / 本镜无人物 / 空无一人』`,
+    !/并明确写"人物尚未入画 \/ 本镜无人物 \/ 空无一人"/.test(src), src.slice(0, 0))
+  check(`${label} 模板: 改成『只写画面里已经存在的东西』+ 叙事意图写进 intent_function + 空镜本身保留`,
+    /不要.{0,4}写"人物尚未入画/.test(src)
+    && /intent_function/.test(src)
+    && /空镜本身保留/.test(src))
+}
 
 console.log(`\n断言组 (msg-20261214-005 提示词正向化): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)

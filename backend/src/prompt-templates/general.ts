@@ -222,8 +222,10 @@ plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动�
   ★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜 —— 一个镜头内完成状态切换的桥镜):
     step1_plan 里带 is_transition / transition_kind 两个字段 (★ 由代码层按规则插入, 不是你标的)。
     ★ 本镜画面里【没有人】(两种 kind 都是) —— 过渡镜只承担状态切换这件事, 不承担人物表演:
-      · character_entry (同 scene 人物入场): description 只写【空间与光线】(机位/光线/色调/空景),
-        并明确写"人物尚未入画 / 本镜无人物 / 空无一人"。
+      · character_entry (同 scene 人物入场): description 只写【空间与光线】(机位/光线/色调/空景) —— ★ 只写画面里【已经存在】的东西。
+        ★ 【不要】写"人物尚未入画 / 本镜无人物 / 空无一人"这类缺席式否定: 视频与生图模型会照着它【反向演绎】出那个人 (实测 ep42 镜5 出现多余人物)。
+        ★ "谁将入画 / 为其随后…预留空间 / 交代她即将…的位置"这类【叙事意图】写进 intent_function (叙事字段, 落库即 dramatic_function)。
+        ★ 空镜本身保留 (不删镜、不改节奏)。
       · space (跨 scene 空间切换): 本镜是【新空间】的空景 (人还没进来), 靠镜头运动与光影完成
         『从旧空间到新空间』的过渡; description 只写空间与光线, 不许写任何人的长相/服装/动作。
       · ★ 人物外貌由【代码层】在生图时从 permanent 里剔除 —— 你照常填 image_prompt_permanent 即可。

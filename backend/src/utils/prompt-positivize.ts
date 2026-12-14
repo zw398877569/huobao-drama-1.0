@@ -40,6 +40,21 @@ export const FUTURE_ACTION_PATTERNS: RegExp[] = [
   /(?:为|给)[^。；！？]{0,20}?(?:后续|接下来|下一位|后面)[^。；！？]{0,20}?(?:人物|角色|入场)[^。；！？]{0,10}?(?:预留|留出|腾出|准备好)/,
 ]
 
+/**
+ * ★ msg-20261214-005 (PM 追加证据): 【叙事意图】模式族 —— 拆解层在过渡镜的 description 里
+ *   【有意生成】的"谁将入画 / 为其预留空间"式表述（ep42 7 镜的稳定模式, 不是偶发措辞）。
+ *   ★ 用户已拍板: 叙事意图写进 intent_function/dramatic_function 等【叙事字段】, 不进画面提示词;
+ *     空镜本身保留（不删镜、不改节奏）。
+ */
+export const NARRATIVE_INTENT_PATTERNS: RegExp[] = [
+  /尚未入画/,                                   // "王生尚未入画"
+  /画面先?无人物/,                               // "画面先无人物"
+  /(?:为其|为其后|给其)[^。；！？]{0,30}?(?:预留|留出|腾出|准备)[^。；！？]{0,12}?空间/,   // "为其随后从墙后探出预留空间"
+  /保留[^。；！？]{0,16}?(?:供|给)其[^。；！？]{0,28}?空间/,                                // "保留供其随后贴墙等候的空间"
+  /保留[^。；！？]{0,28}?所需的?空间/,                                                  // "保留人皮落向头顶前所需的空间"
+  /交代[^。；！？]{0,20}?即将[^。；！？]{0,24}?(?:的位置|空间|走位)/,                      // "交代她即将站回的位置"
+]
+
 /** AC1 例外: 约束【镜头自身】的否定（保留，但须同时给正向等义表述） */
 export const CAMERA_NEGATION_EXCEPTIONS: RegExp[] = [
   /no abrupt camera motion/i,
@@ -103,6 +118,17 @@ export function scanAbsenceNegations(text: string | null | undefined): string[] 
   return hits
 }
 
+/** ★ msg-20261214-005 (PM 追加证据): 扫出【叙事意图】表述（该进 intent_function, 不该在画面提示词里） */
+export function scanNarrativeIntent(text: string | null | undefined): string[] {
+  const s = String(text || '')
+  const hits: string[] = []
+  for (const re of NARRATIVE_INTENT_PATTERNS) {
+    const m = s.match(re)
+    if (m) hits.push(m[0])
+  }
+  return hits
+}
+
 /** AC3: 画外声角色的【灯具/光源/手持道具】不得作为画面元素入画 */
 export function voiceOnlyPropPatterns(voiceOnlyNames: Array<string | null | undefined>): RegExp[] {
   const props = '(?:lantern|lamp|light|torch|candle|fan|stick|blade|umbrella|lanterns|lights|灯|灯笼|提灯|光源|火把|折扇|扇子|道具)'
@@ -138,7 +164,9 @@ export const POSITIVIZE_PROMPT_RULES_ZH = `★ msg-20261214-005【画面描述�
   · 例外: 约束【镜头自身】的否定可以留, 但必须同时给等价正向表述: ✗"no abrupt camera motion" ⇒ ✓"镜头始终保持固定机位"
   · 空镜的 subject_definitions 只描述环境元素, 不写"没有角色出现": ✓"the opening frame defines an empty shadowed section of the old-city alley."
   · 画外声角色(只有声音/画外出现)的【灯具、光源、手持道具】不得写进详细描述(它们不入画); 它的声音可以写在 overall_soundscape 并标明画外
-  · 静态镜/空镜不要写"为后续人物预留的入口或空间"式将来动作: ✗"establishing the exact space for the woman's next movement" "allowing the covering process to unfold"`
+  · 静态镜/空镜不要写"为后续人物预留的入口或空间"式将来动作: ✗"establishing the exact space for the woman's next movement" "allowing the covering process to unfold"
+  · ★【叙事意图】("谁将入画" "为其随后…预留空间" "交代她即将…的位置")写进 intent_function(叙事字段, 落库即 dramatic_function), 不要写进 description/detailed_description/video_prompt;
+    画面描述只写画面里已经存在的东西。★ 空镜本身要保留(不删镜、不改节奏)。`
 
 export const POSITIVIZE_PROMPT_RULES_EN = `★ msg-20261214-005 [describe ONLY what is present; never write absence-negations]
   · Never state that a person/object is absent: X "No character subject appears in this shot." X "with no one present." X "nothing enters." X "no figure forms."
@@ -146,4 +174,6 @@ export const POSITIVIZE_PROMPT_RULES_EN = `★ msg-20261214-005 [describe ONLY w
   · Exception: negations that constrain the CAMERA may stay, but must carry a positive equivalent: X "no abrupt camera motion" => O "the camera holds a fixed position"
   · For an empty shot, subject_definitions describes the environment only: O "the opening frame defines an empty shadowed section of the old-city alley."
   · A voice-only character (heard off-screen) must NOT bring their lantern/lamp/light/prop into the picture; their sound may still appear in overall_soundscape, marked as off-screen
-  · Static/empty shots must not describe future business: X "establishing the exact space for the woman's next movement" X "allowing the covering process to unfold"`
+  · Static/empty shots must not describe future business: X "establishing the exact space for the woman's next movement" X "allowing the covering process to unfold"
+  · Narrative intent (who will enter, space reserved for them) goes into intent_function (narrative field, stored as dramatic_function), NOT into description/detailed_description/video_prompt;
+    the description states only what is already in frame. Keep the empty shot itself (do not delete shots or change pacing).`

@@ -39,7 +39,7 @@ import {
   PROP_NON_CONTACT_PHRASES,
 } from '../utils/video-camera-timeline.js'
 // ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）+ 正向化规则
-import { positivizeVideoText, scanAbsenceNegations, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
+import { positivizeVideoText, scanAbsenceNegations, scanNarrativeIntent, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
 import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
@@ -227,8 +227,11 @@ export const H3_STEP2_SYSTEM_PROMPT = `你是 MiniMax H3 视频模型的提示�
         音频里把中文收尾状态原样念了出来)。
   ★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜 —— 一个镜头内完成状态切换的桥镜):
     step1_plan 里带 is_transition / transition_kind 两个字段, 按 transition_kind 区分写法:
-    · character_entry (同 scene 人物入场): 本镜画面里【没有人】。
-        description 只写【空间与光线】(机位/光线/色调/空景), 并明确写"人物尚未入画 / 本镜无人物 / 空无一人";
+    · character_entry (同 scene 人物入场): 本镜画面里【没有人】(只发生在角色入场前的那一瞬)。
+        description 只写【空间与光线】(机位/光线/色调/空景) —— ★ 只写画面里【已经存在】的东西;
+        ★ 【不要】写"人物尚未入画 / 本镜无人物 / 空无一人"这类缺席式否定: 视频与生图模型会照着它【反向演绎】出那个人 (实测 ep42 镜5 出现多余人物);
+        ★ "谁将入画 / 为其随后…预留空间 / 交代她即将…的位置"这类【叙事意图】写进 intent_function (叙事字段, 落库即 dramatic_function);
+        ★ 空镜本身保留 (不删镜、不改节奏)。
         ★ 人物外貌由【代码层】在生图时从 permanent 里剔除 —— 你照常填 image_prompt_permanent 即可,
           但【不要】在 description 里写任何人的长相/服装/动作。
     · space (跨 scene 空间切换): 人物【完整可见】, 他就在前一镜那个空间里 (例: 站在门前准备推门)。
@@ -585,6 +588,10 @@ export function validateShotCameraTimeline(
   for (const hit of scanAbsenceNegations(prompt)) {
     violations.push({ kind: 'absence-negation', phrase: hit })
     issues.push(`[absence-negation] 否定式表述（模型会反向演绎出被否定的元素）: ${hit}`)
+  }
+  for (const hit of scanNarrativeIntent(prompt)) {
+    violations.push({ kind: 'narrative-intent-in-picture', phrase: hit })
+    issues.push(`[narrative-intent-in-picture] 叙事意图（谁将入画/为其预留空间）不该在画面提示词里, 应写进 intent_function: ${hit}`)
   }
   const voiceOnlyNames = (input.characters || [])
     .filter((c: any) => characterVoiceOnlyInShot({
