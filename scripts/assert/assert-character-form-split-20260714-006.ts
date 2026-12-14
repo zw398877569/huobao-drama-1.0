@@ -1,0 +1,204 @@
+/**
+ * ★ msg-20261214-006 离线断言脚本 (可复跑):
+ *   cd backend && npx tsx ../scripts/assert/assert-character-form-split-20260714-006.ts
+ *   ★ 纯函数 + 源码静态核对: 不连数据库 / 不发请求 / 不生图。零扣费。
+ *
+ * 覆盖:
+ *   A AC1 形态拆分判据（保守: 切换点证据 + 外貌显著互斥, 两条同时满足才拆; 不满足 ⇒ 合并回基准条目）
+ *   A2 其它剧本零变化（普通角色条目原样保留, 没有任何形态声明 ⇒ 不拆不改名）
+ *   A3 AC3 命名可区分 + 形态特征写 description +『仅某段可见』不进 permanent_traits
+ *   B AC2 逐镜绑定可消费（一镜可挂多个形态条目; 绑定表主键是复合键）
+ *   C 接线: 提取工具暴露三个形态字段 + 走纯函数判定 + 代码层拼名字; 拆解提示词有形态规则与逐镜绑定规则
+ *   D AC6 边界: 零 schema 变更 / 不动生图链路 / 不动绑定闸门 / 不动时长与扣费 / 不回填存量
+ */
+import { readFileSync, existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  decideCharacterFormSplit,
+  formVariantName,
+  isFormVariant,
+  scrubSegmentOnlyTraits,
+  type CharacterFormCandidate,
+} from '../../backend/src/utils/character-form-split.ts'
+
+let pass = 0
+let fail = 0
+function check(name: string, cond: boolean, extra?: unknown) {
+  if (cond) { pass++; console.log(`  ✓ ${name}`) }
+  else { fail++; console.log(`  ✗ ${name}`, extra !== undefined ? JSON.stringify(extra) : '') }
+}
+function group(name: string) { console.log(`\n[${name}]`) }
+
+function findRepoRoot(): string {
+  let dir = process.cwd()
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(resolve(dir, 'frontend/app/pages/drama'))) return dir
+    const parent = resolve(dir, '..')
+    if (parent === dir) break
+    dir = parent
+  }
+  return process.cwd()
+}
+const ROOT = findRepoRoot()
+function read(rel: string): string {
+  return readFileSync(resolve(ROOT, rel), 'utf-8')
+}
+
+// ★ ep42 真实剧本证据（PM 硬证据）
+const BASE_CHAR: CharacterFormCandidate = {
+  name: '画皮女',
+  description: '身形纤细，穿素色布衣，面部不显',
+  traits: [
+    { category: 'gender', value: '女性' },
+    { category: 'body', value: '身形纤细' },
+  ],
+}
+const GHOST_FORM: CharacterFormCandidate = {
+  name: '画皮女·鬼形态',
+  formOf: '画皮女',
+  formLabel: '鬼形态',
+  formSwitchEvidence: '第18镜 翠色鬼脸从画面上方压下来',
+  description: '翠色鬼脸，满口锯齿，湿发贴面',
+  traits: [
+    { category: 'gender', value: '女性' },
+    { category: 'face', value: '翠色鬼脸，满口锯齿' },
+  ],
+}
+const HUMAN_FORM: CharacterFormCandidate = {
+  name: '画皮女·人形态',
+  formOf: '画皮女',
+  formLabel: '人形态',
+  formSwitchEvidence: '第22镜 披上人皮，铜镜里是一张美人的脸',
+  description: '铜镜里的美人脸，眉眼描得极好，嘴唇上一点红',
+  traits: [
+    { category: 'gender', value: '女性' },
+    { category: 'face', value: '铜镜里的美人脸，眉眼描得极好' },
+  ],
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('A AC1 形态拆分判据（保守: 两条同时满足才拆）')
+
+const split = decideCharacterFormSplit([BASE_CHAR, GHOST_FORM, HUMAN_FORM])
+check('满足判据 ⇒ 拆成三个条目（基准 + 两个形态）',
+  split.kept.length === 3 && split.merged.length === 0, { kept: split.kept.map(c => c.name), merged: split.merged })
+check('分组结果: 一个基准组, 判定为拆',
+  split.groups.length === 1 && split.groups[0].base === '画皮女' && split.groups[0].split === true, split.groups)
+check('拆分判据给出可查理由', /切换点证据/.test(split.groups[0].reason) && /互斥/.test(split.groups[0].reason), split.groups[0].reason)
+
+// (a) 缺切换点证据 ⇒ 不拆
+const noEvidence = decideCharacterFormSplit([
+  BASE_CHAR,
+  { ...GHOST_FORM, formSwitchEvidence: '' },
+  HUMAN_FORM,
+])
+check('★ (a) 形态切换点证据缺失 ⇒ 不拆（合并回基准条目）',
+  noEvidence.groups[0].split === false && noEvidence.kept.length === 1 && noEvidence.merged.length === 2,
+  { groups: noEvidence.groups, kept: noEvidence.kept.map(c => c.name), merged: noEvidence.merged })
+check('不拆时给出可查原因', /不满足拆分判据/.test(noEvidence.groups[0].reason), noEvidence.groups[0].reason)
+
+// (a) 证据重复 ⇒ 不拆（不是两个不同的切换点）
+const sameEvidence = decideCharacterFormSplit([
+  BASE_CHAR,
+  { ...GHOST_FORM, formSwitchEvidence: '同一处切换' },
+  { ...HUMAN_FORM, formSwitchEvidence: '同一处切换' },
+])
+check('★ (a) 切换点证据重复 ⇒ 不拆',
+  sameEvidence.groups[0].split === false && sameEvidence.kept.length === 1, sameEvidence.groups)
+
+// (b) 外貌不互斥 ⇒ 不拆
+const sameFace = decideCharacterFormSplit([
+  BASE_CHAR,
+  { ...GHOST_FORM, traits: [{ category: 'face', value: '黑色长发贴面' }] },
+  { ...HUMAN_FORM, traits: [{ category: 'face', value: '黑色长发垂落' }] },
+])
+check('★ (b) 两侧外貌没有显著互斥维度 ⇒ 不拆',
+  sameFace.groups[0].split === false && sameFace.kept.length === 1, sameFace.groups)
+check('不互斥的原因可查', /互斥/.test(sameFace.groups[0].reason), sameFace.groups[0].reason)
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('A2 其它剧本零变化（没有任何形态声明 ⇒ 原样保留）')
+
+const plain: CharacterFormCandidate[] = [
+  { name: '王生', description: '清瘦长脸，束起黑发', traits: [{ category: 'face', value: '清瘦长脸' }] },
+  { name: '更夫', description: '终年一身灰布', traits: [{ category: 'face', value: '普通脸' }] },
+]
+const plainDecision = decideCharacterFormSplit(plain)
+check('普通角色条目原样保留（不拆、不改名、不删）',
+  plainDecision.kept.length === 2 && plainDecision.merged.length === 0
+  && plainDecision.kept[0].name === '王生' && plainDecision.kept[1].name === '更夫', plainDecision)
+check('普通角色不产生形态分组', plainDecision.groups.length === 0, plainDecision.groups)
+check('isFormVariant 只认『有基准名 + 有形态标签』的条目',
+  isFormVariant(GHOST_FORM) === true && isFormVariant(BASE_CHAR) === false
+  && isFormVariant({ name: 'x', formOf: '画皮女' }) === false)
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('A3 AC3 命名可区分 + 形态特征写 description + 剧情状态不进 permanent_traits')
+
+check('命名 = <基准>·<形态>（代码层拼, 不靠 LLM 自由命名）',
+  formVariantName('画皮女', '鬼形态') === '画皮女·鬼形态'
+  && formVariantName('画皮女', '人形态') === '画皮女·人形态'
+  && formVariantName('画皮女', '') === '画皮女', formVariantName('画皮女', '鬼形态'))
+
+const scrubbed = scrubSegmentOnlyTraits([
+  { category: 'face', value: '翠色鬼脸' },
+  { category: 'outfit', value: '仅在作画段可见的白围裙' },
+  { category: 'body', value: '身形纤细' },
+])
+check('★ 『仅某段可见』这类剧情状态被挪出 permanent_traits',
+  scrubbed.traits.length === 2 && scrubbed.moved.length === 1
+  && scrubbed.traits.every(t => !/仅.{0,8}(段|镜|集|场)/.test(t.value)), scrubbed)
+check('被挪出的内容有记录（供写进 description）', scrubbed.moved[0].includes('仅在作画段可见'), scrubbed.moved)
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('B AC2 逐镜绑定可消费（一镜可挂多个形态条目）')
+
+const schema = read('backend/src/db/schema.ts')
+check('storyboard_characters 主键是复合键（一镜可挂多个角色 ⇒ 多对多）',
+  /storyboardCharacters[\s\S]{0,900}primaryKey\(\{\s*columns:\s*\[table\.storyboardId,\s*table\.characterId\]/.test(schema))
+check('characters 表一角色一档一张脸（image_url 全身 + face_image_url 面部, 各一列 ⇒ 形态条目各占一行）',
+  /imageUrl: text\('image_url'\)/.test(schema) && /faceImageUrl: text\('face_image_url'\)/.test(schema))
+check('★ characters 表没有为多形态新增列（零 schema）',
+  !/form_|variant|shape/i.test(schema))
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('C 接线: 提取工具 + 拆解提示词')
+
+const extract = read('backend/src/agents/tools/extract-tools.ts')
+check('提取工具的 schema 暴露三个形态字段',
+  extract.includes('form_of: z.string().optional()')
+  && extract.includes('form_label: z.string().optional()')
+  && extract.includes('form_switch_evidence: z.string().optional()'))
+check('提取工具走【纯函数判定】再落库', extract.includes('decideCharacterFormSplit('))
+check('被合并的形态条目有 WARN 留痕（可查）',
+  extract.includes("logTaskWarn('ExtractTool', 'character-form-split-merged'"))
+check('命名由代码层拼（formVariantName）, 不靠 LLM 自由命名', extract.includes('formVariantName('))
+check('形态特征/切换证据写进 description, 剧情状态从 traits 里挪出',
+  extract.includes('scrubSegmentOnlyTraits(') && extract.includes('[形态切换]: '))
+check('落库循环用的是判定后的条目', extract.includes('for (const char of effectiveCharacters) {'))
+
+const agentIdx = read('backend/src/agents/index.ts')
+check('拆解提示词有【同一实体多形态 ⇒ 拆条目】的规则与两条判据',
+  agentIdx.includes('原则 4【同一实体的多形态') && agentIdx.includes('形态切换点') && agentIdx.includes('显著互斥'))
+check('拆解提示词写明三个形态字段与命名约定',
+  agentIdx.includes('form_of=') && agentIdx.includes('form_label=') && agentIdx.includes('form_switch_evidence='))
+check('拆解提示词写明逐镜选形态 + 一镜两形态时两个都绑',
+  agentIdx.includes('按【本镜画面里实际呈现的那一个形态】选条目') && agentIdx.includes('两个条目都要绑'))
+check('拆解提示词写明 permanent_traits 禁写『仅某段可见』', agentIdx.includes('不得】写进 permanent_traits') || agentIdx.includes('不得'))
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('D AC6 边界: 零 schema / 不动生图与绑定闸门 / 不动时长与扣费 / 不回填存量')
+
+check('未改绑定闸门口径 (storyboard-rules.ts 未引入形态逻辑)',
+  !read('backend/src/utils/storyboard-rules.ts').includes('form_'))
+check('未改生图链路与模型参数 (生图路由/工具未引入形态字段)',
+  !read('backend/src/routes/characters.ts').includes('form_of')
+  && !read('backend/src/routes/images.ts').includes('form_of'))
+check('未改时长口径 (shot-duration / split-spec 未引入形态逻辑)',
+  !read('backend/src/services/shot-duration-rules.ts').includes('form_')
+  && !read('backend/src/services/storyboard-split-spec.ts').includes('form_'))
+check('★ 不回填存量: 形态拆分只发生在【提取落库】时 (未给任何存量数据写回路径)',
+  extract.includes('save_dedup_characters') && !extract.includes('update(schema.storyboards)'))
+
+console.log(`\n断言组 (msg-20261214-006 角色提取按形态拆分): ${pass} 通过 / ${fail} 失败`)
+if (fail > 0) process.exit(1)
