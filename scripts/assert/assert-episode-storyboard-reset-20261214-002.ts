@@ -1,6 +1,6 @@
 /**
  * ★ msg-20261214-002 离线断言脚本 (可复跑):
- *   cd backend && npx tsx ../scripts/assert/assert-episode-storyboard-reset-20260714-002.ts
+ *   cd backend && npx tsx ../scripts/assert/assert-episode-storyboard-reset-20261214-002.ts
  *   ★ 纯函数 + 源码静态核对: 不连数据库 / 不发请求 / 不生图·生视频·配音。零扣费。
  *
  * 覆盖:

@@ -1,6 +1,6 @@
 /**
  * ★ msg-20261214-005 离线断言脚本 (可复跑):
- *   cd backend && npx tsx ../scripts/assert/assert-prompt-positivize-20260714-005.ts
+ *   cd backend && npx tsx ../scripts/assert/assert-prompt-positivize-20261214-005.ts
  *   ★ 纯函数 + 源码静态核对: 不连数据库 / 不发请求 / 不生图·生视频。零扣费。
  *
  * 覆盖:

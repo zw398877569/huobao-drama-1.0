@@ -1,6 +1,6 @@
 /**
  * ★ msg-20261214-003 离线断言脚本 (可复跑):
- *   cd backend && npx tsx ../scripts/assert/assert-character-portrait-onscreen-20260714-003.ts
+ *   cd backend && npx tsx ../scripts/assert/assert-character-portrait-onscreen-20261214-003.ts
  *   ★ 纯函数 + 源码静态核对: 不连数据库 / 不发请求 / 不生图。零扣费。
  *
  * 覆盖:
