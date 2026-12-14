@@ -1172,7 +1172,8 @@
               </div>
             </div>
             <div class="asset-grid" :class="{ 'is-portrait': isPortraitPreview }">
-              <div v-for="c in visualChars" :key="c.id" class="card asset-card">
+              <!-- ★ msg-20261214-003: 本集不出镜且无图的占位卡不显示 (AC2) -->
+              <div v-for="c in portraitChars" :key="c.id" class="card asset-card">
                 <div class="asset-cover" :style="assetCoverStyle">
                   <!-- ★ msg-20261210-043: 全身三视图与【面部三视图】两张并存 (用户原话:
                        『我要的效果是在全身三视图旁边加一张面部三视图』) ⇒ 不是替换、不是二选一。
@@ -3509,6 +3510,12 @@ const {
   imageConfigIdRef: imageConfigId,
   videoConfigIdRef: videoConfigId,
 })
+
+// ★ msg-20261214-003 (AC2): 『本集不出镜』且【没有已生成形象图】的角色不在工作台占位
+//   (判定与生图入口同源 canGenCharImages ⇒ 不出两套口径)
+//   ★ 已生成过图的角色仍显示 (msg-20261210-043 / msg-20261213-006: 不删图、已存在的图仍显示)
+const portraitChars = computed(() => (visualChars.value || []).filter((c: any) =>
+  canGenCharImages(c) || !!(c.image_url || c.imageUrl || c.face_image_url || c.faceImageUrl)))
 
 // ★ msg-20261130-004: 勾选范围批量 —— 模式菜单 + 运行入口
 //   口径: 勾选框只影响【批量生成范围】, 整行点击选中镜 / 右侧详情面板编辑完全不受影响

@@ -13,10 +13,8 @@
  *   角色只要在【本集任一镜】里可见 ⇒ visibleInAnyShot = true（保守：描述没提到他 ⇒ 仍算可能可见）。
  */
 import { db, schema } from '../db/index.js'
-import { eq } from 'drizzle-orm'
-import { resolveShotVisibility } from '../utils/shot-visibility.js'
-import { characterVisibleInAnyShot } from '../utils/character-episode-visibility.js'
-import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
+import { eq, inArray } from 'drizzle-orm'
+import { buildEpisodeOnScreenMap } from '../utils/episode-character-onscreen.js'
 
 /**
  * @returns Map<characterId, visibleInAnyShot>（本集关联的角色；true = 本集任一镜画面里看得到）
@@ -33,36 +31,34 @@ export function episodeCharacterVisibility(episodeId: number): Map<number, boole
       .map((c: any) => ({ id: Number(c.id), name: String(c.name || '') }))
     if (!chars.length) return out
 
-    const shots: Array<{ characterIds: number[]; notVisibleNames: string[] }> = []
     const sbs = db.select().from(schema.storyboards)
       .where(eq(schema.storyboards.episodeId, episodeId)).all()
-    for (const sb of sbs as any[]) {
-      const sbCharIds = Array.from(new Set(((sb.characterIds || []) as number[]).map(Number)))
-      const shotChars = chars.filter((c) => sbCharIds.includes(c.id))
-      if (!shotChars.length) continue
-      const visibility = resolveShotVisibility({
-        description: sb.description,
-        action: sb.action,
-        characters: shotChars,
-        offScreenNames: [],
-      })
-      // ★ 更夫这类『只以远处画外声出现』的角色: 既有宽口径按整句判会漏 ⇒ 再按【他自己的分句】判一次
-      const narrowVoiceOnly = shotChars
-        .filter((c) => characterVoiceOnlyInShot({
-          description: sb.description,
-          action: sb.action,
-          characterName: c.name,
-        }))
-        .map((c) => c.name)
-      shots.push({
-        characterIds: shotChars.map((c) => c.id),
-        notVisibleNames: [...visibility.voiceOnlyNames, ...visibility.markerOnlyNames, ...narrowVoiceOnly],
-      })
+    // ★ msg-20261214-003: 角色在【storyboard_characters 关联表】里 —— storyboards 行上没有 characterIds 列
+    //   (旧代码读 sb.characterIds ⇒ 恒为 undefined ⇒ 每镜角色列表恒空 ⇒ 聚合恒『都不出镜』)。
+    const sbIds = (sbs as any[]).map(sb => Number(sb.id)).filter(n => Number.isFinite(n))
+    const linkRows = sbIds.length
+      ? db.select({
+          storyboardId: schema.storyboardCharacters.storyboardId,
+          characterId: schema.storyboardCharacters.characterId,
+        }).from(schema.storyboardCharacters)
+        .where(inArray(schema.storyboardCharacters.storyboardId, sbIds)).all()
+      : []
+    const idsByShot = new Map<number, number[]>()
+    for (const row of linkRows as any[]) {
+      const sid = Number(row.storyboardId)
+      const cid = Number(row.characterId)
+      if (!Number.isFinite(sid) || !Number.isFinite(cid)) continue
+      const arr = idsByShot.get(sid) || []
+      arr.push(cid)
+      idsByShot.set(sid, arr)
     }
-    // 聚合（纯函数 ⇒ 可离线断言）
-    for (const [id, visible] of characterVisibleInAnyShot(shots, chars)) out.set(id, visible)
-    // 本集关联但一镜都没关联到他的角色 ⇒ 判定层自己会拦（关联数 = 0）
-    for (const c of chars) if (!out.has(c.id)) out.set(c.id, true)
+    const shots = (sbs as any[]).map(sb => ({
+      characterIds: Array.from(new Set(idsByShot.get(Number(sb.id)) || [])),
+      description: sb.description ?? '',
+      action: sb.action ?? '',
+    }))
+    // 判定（纯函数 ⇒ 可离线断言；口径同 006）
+    for (const [id, visible] of buildEpisodeOnScreenMap({ shots, characters: chars })) out.set(id, visible)
     return out
   } catch (err) {
     // ★ 算不出来 ⇒ 不改变既有行为（当作可见）
