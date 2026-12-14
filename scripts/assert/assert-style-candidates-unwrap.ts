@@ -158,7 +158,9 @@ if (fixCommit) {
   // ★ 2026-12-14 (msg-20261214-007 连带修复): 同上 —— 原判定把『026 之后的 routes/agent.ts 不可改』当成门禁未动 ⇒
   //   守卫本意 = 门禁判定与实现未动 ⇒ 改为: 门禁实现文件一字未动 + 路由里门禁调用仍在。
   const gateImplDiff = execSync(`git diff --name-only ${gateCommit}..HEAD -- backend/src/utils/style-gate.ts backend/src/services/style-gate.ts`, { cwd: ROOT }).toString().trim()
-  const agentRouteSrc = read('backend/src/routes/agent.ts')
+  // ★ 2026-12-14 (QA 口径意见③): 读【commit 版本】而不是工作树 —— 本断言文件自身的纪律是
+  //   『不许拿工作树状态顶替』⇒ 判定用 git show HEAD:<path>（工作树未提交的改动不参与判定）。
+  const agentRouteSrc = execSync('git show HEAD:backend/src/routes/agent.ts', { cwd: ROOT }).toString()
   const gateWired = agentRouteSrc.includes('checkSplitStyleGate(') && agentRouteSrc.includes('STYLE_GATE_STATUS')
   check('do_not_touch: 026 的画风门禁判定与实现未动', gateImplDiff === '' && gateWired, { gateImplDiff, gateWired })
 } else {
