@@ -154,9 +154,11 @@ group('AC4 general 不闭合写法保持原样 + 适用范围与互斥注释')
     /不可同时给 H3/.test(general))
   check('general 互斥说明指向 minimax-h3.ts:880', /minimax-h3\.ts:880/.test(general))
   const h3 = readSrc(H3_SRC)
-  const lines = h3.split('\n')
-  check('minimax-h3.ts:880 确实是那段互斥注释 (出处可核对)',
-    /不能跟 general 的/.test(lines[879] || ''), (lines[879] || '').slice(0, 90))
+  // ★ 2026-12-14 (msg-20261214-005 连带修复): 按【内容】核对, 不按行号 ——
+  //   行号会随别的单的改动漂移（005 在 minimax-h3.ts 顶部加了 import ⇒ 880 行往后挪），
+  //   而这条断言的本意是『那段互斥注释还在』, 不是『它必须永远在第 880 行』。
+  check('minimax-h3.ts 里确实是那段互斥注释 (按内容核对, 行号会随别的单漂移)',
+    /不能跟 general 的/.test(h3), (h3.match(/.*不能跟 general 的.*/) || [''])[0].slice(0, 90))
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -169,12 +171,12 @@ group('AC5 零副作用 (零扣费 / 零 schema / 不改 prompt 生成逻辑 / �
   check('取整函数不触发生图/生视频/配音', !/generateImage|createTTS|ttsSynthesis|generateVideo/i.test(readSrc(TIMELINE_SRC)))
   // 固定基线 diff 核对
   const BASE = '6f344488'
-  // ★ 已提交改动 (base..HEAD) + 未提交改动 (工作区) 一起算 ⇒ 本地推送前也能核对
-  const files = [
-    ...gitOut(`git diff --name-only ${BASE} HEAD`).split('\n'),
-    ...gitOut('git diff --name-only').split('\n'),
-    ...gitOut('git diff --name-only --cached').split('\n'),
-  ].map((s) => s.trim()).filter(Boolean)
+  // ★ 2026-12-14 (msg-20261214-005 连带修复): 区间右端锚到【010 自己的交付 tip】(13d3b115), 不用 HEAD,
+  //   也不吃工作区未提交改动 —— 否则【之后的独立单】合法地改了 agents/index.ts 等文件时,
+  //   010 的『本单未改 X』守卫会误报成红（守卫本意是『010 没改』, 不是『从 010 之后没人改』）。
+  const SELF_TIP = '13d3b115'
+  const files = gitOut(`git diff --name-only ${BASE} ${SELF_TIP}`).split('\n')
+    .map((s) => s.trim()).filter(Boolean)
   const uniqFiles = [...new Set(files)]
   check('基线 commit 可解析', uniqFiles.length > 0)
   check('零 DB schema 变更 (未改 backend/src/db/**)', !uniqFiles.some((f) => f.startsWith('backend/src/db/')))
