@@ -177,7 +177,10 @@ export function createExtractTools(episodeId: number, dramaId: number) {
     description: 'Save extracted characters with deduplication. Existing characters (same name) are merged/updated; new ones are created. All are linked to the current episode.',
     inputSchema: z.object({
       characters: z.array(z.object({
-        name: z.string(),
+        // ★ msg-20261214-006 (R3): 形态条目请把 name 填成【基准角色名】(例 画皮女), 形态标签填 form_label,
+        //   最终落库的名字由代码层拼成 "<基准名>·<形态标签>" ⇒ 你不用自己拼。
+        //   ★ 代码层对『同名』输入同样健壮 (形态身份 = form_of + form_label), 不会把形态条目静默吞掉。
+        name: z.string().describe('角色名; ★ 形态条目填【基准角色名】(例 画皮女), 形态标签填 form_label, 最终名字由代码层拼成 <基准名>·<形态标签>'),
         role: z.string().optional(),
         description: z.string().optional(),
         personality: z.string().optional(),
@@ -202,14 +205,17 @@ export function createExtractTools(episodeId: number, dramaId: number) {
       const results = { created: 0, merged: 0 }
       // ★ msg-20261214-006 (AC1/AC3): 形态拆分 —— LLM 提出的形态条目要过【保守判据】才拆成多个角色条目。
       //   (a) 每个形态条目都有【形态切换点证据】且互不相同 (b) 两侧外貌【显著互斥】; 任一条不满足 ⇒ 整组合并回基准条目。
-      const formDecision = decideCharacterFormSplit((characters || []).map((c: any) => ({
+      // ★ R2: 候选对象【携带原始字段】⇒ 后续不再按 name 回查来源（同名形态条目不会取成基准的 traits/description）
+      const formCandidates = (characters || []).map((c: any) => ({
+        ...c,
         name: String(c.name || '').trim(),
         formOf: c.form_of ?? null,
         formLabel: c.form_label ?? null,
         formSwitchEvidence: c.form_switch_evidence ?? null,
         traits: Array.isArray(c.permanent_traits) ? c.permanent_traits : null,
         description: c.description ?? null,
-      })))
+      }))
+      const formDecision = decideCharacterFormSplit(formCandidates)
       for (const m of formDecision.merged) {
         logTaskWarn('ExtractTool', 'character-form-split-merged', {
           episodeId, dramaId, name: m.name, reason: m.reason,
@@ -218,8 +224,9 @@ export function createExtractTools(episodeId: number, dramaId: number) {
       }
       // 生效的角色条目: 名字按 <基准>·<形态> 拼 (AC3); 形态切换证据与形态特征写 description;
       // ★ permanent_traits 里『仅某段可见』这类剧情状态挪进 description (AC3: permanent_traits 只放永久外貌)
-      const effectiveCharacters = formDecision.kept.map((kept: any) => {
-        const src = (characters || []).find((x: any) => String(x.name || '').trim() === kept.name) || kept
+      const effectiveCharacters: any[] = formDecision.kept.map((kept: any) => {
+        // ★ R2: 来源就是候选对象本身（不再按 name 回查 ⇒ 同名形态条目不会被取成基准的 traits/description）
+        const src = kept
         const name = isFormVariant(kept)
           ? formVariantName(String(kept.formOf || '').trim(), String(kept.formLabel || '').trim())
           : String(src.name || '').trim()

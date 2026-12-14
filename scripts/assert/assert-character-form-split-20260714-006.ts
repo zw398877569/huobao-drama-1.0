@@ -15,6 +15,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   decideCharacterFormSplit,
+  formCandidateKey,
   formVariantName,
   isFormVariant,
   scrubSegmentOnlyTraits,
@@ -199,6 +200,61 @@ check('未改时长口径 (shot-duration / split-spec 未引入形态逻辑)',
   && !read('backend/src/services/storyboard-split-spec.ts').includes('form_'))
 check('★ 不回填存量: 形态拆分只发生在【提取落库】时 (未给任何存量数据写回路径)',
   extract.includes('save_dedup_characters') && !extract.includes('update(schema.storyboards)'))
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('R1/R2/R3 QA 复现: 形态条目的 name 与基准同名 ⇒ 仍要拆出来（不得静默吞掉）')
+
+// ★ QA 复现原文: 提示词要求 LLM 把形态条目的 name 填成【基准角色名】(最终名字由代码层拼),
+//   若去重键用 name ⇒ 同名的形态条目会被静默吞掉 ⇒ 拆不出来。
+const QA_REPRO: CharacterFormCandidate[] = [
+  { name: '画皮女', description: '身形纤细，穿素色布衣，面部不显', traits: [{ category: 'gender', value: '女性' }] },
+  {
+    name: '画皮女',
+    formOf: '画皮女',
+    formLabel: '鬼形态',
+    formSwitchEvidence: '第18镜 显形',
+    description: '翠色鬼脸，满口锯齿',
+    traits: [{ category: 'face', value: '翠色鬼脸，满口锯齿' }],
+  },
+  {
+    name: '画皮女',
+    formOf: '画皮女',
+    formLabel: '人形态',
+    formSwitchEvidence: '第22镜 披上人皮',
+    description: '铜镜里的美人脸，眉眼描得极好',
+    traits: [{ category: 'face', value: '铜镜里的美人脸，眉眼描得极好' }],
+  },
+]
+const repro = decideCharacterFormSplit(QA_REPRO)
+check('★ R1 QA复现: 形态条目与基准同名 ⇒ 仍判定为拆', repro.groups[0]?.split === true, repro.groups)
+check('★ R1 QA复现: kept = 3 条（基准 + 两个形态条目）, merged 为空',
+  repro.kept.length === 3 && repro.merged.length === 0,
+  { kept: repro.kept.map(c => `${c.name}|${c.formLabel || ''}`), merged: repro.merged })
+check('★ R2 两个形态条目各自保留自己的 traits（不取成基准的）',
+  repro.kept[1]?.traits?.[0]?.value?.includes('翠色')
+  && repro.kept[2]?.traits?.[0]?.value?.includes('铜镜')
+  && !repro.kept[1]?.traits?.some(t => t.category === 'gender')
+  && !repro.kept[2]?.traits?.some(t => t.category === 'gender'),
+  repro.kept.map(c => c.traits))
+check('★ R2 形态条目各自保留自己的 description（不取成基准的）',
+  repro.kept[1]?.description?.includes('翠色') && repro.kept[2]?.description?.includes('铜镜'), repro.kept.map(c => c.description))
+check('★ R1 身份键 = form_of+form_label（与 LLM 是否拼名无关）',
+  formCandidateKey(QA_REPRO[1]) === 'form:画皮女|鬼形态'
+  && formCandidateKey(QA_REPRO[2]) === 'form:画皮女|人形态'
+  && formCandidateKey(QA_REPRO[0]) === 'char:画皮女', QA_REPRO.map(formCandidateKey))
+check('★ 同名但不同形态 ⇒ 两个身份键不同（不会互相覆盖）',
+  formCandidateKey(QA_REPRO[1]) !== formCandidateKey(QA_REPRO[2]))
+check('★ 最终落库名字仍由代码层拼（同名形态各自拼出自己的名字）',
+  formVariantName(String(QA_REPRO[1].formOf), String(QA_REPRO[1].formLabel)) === '画皮女·鬼形态'
+  && formVariantName(String(QA_REPRO[2].formOf), String(QA_REPRO[2].formLabel)) === '画皮女·人形态')
+
+const extractSrc = read('backend/src/agents/tools/extract-tools.ts')
+check('★ R2 落库来源不再按 name 回查（同名形态不会取成基准的 traits/description）',
+  !/find\(\(x: any\) => String\(x\.name \|\| ''\)\.trim\(\) === kept\.name\)/.test(extractSrc))
+check('★ R3 name 字段有明确口径说明（形态条目填基准名, 代码层拼名）',
+  /name: z\.string\(\)\.describe\(/.test(extractSrc)
+  && /form_label/.test(extractSrc))
 
 console.log(`\n断言组 (msg-20261214-006 角色提取按形态拆分): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)

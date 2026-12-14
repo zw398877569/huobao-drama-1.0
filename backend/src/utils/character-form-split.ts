@@ -106,6 +106,20 @@ export function isFormVariant(c: CharacterFormCandidate): boolean {
 }
 
 /**
+ * ★ R1 (qa-20261214-006 返工): 条目的【身份键】。
+ *   ★ 形态条目的身份 = form_of + form_label —— 【不得依赖 LLM 是否自己拼了名字】:
+ *     提示词明确要求 LLM 把 name 填成【基准角色名】(最终名字由代码层拼), 若去重键用 name,
+ *     同名的形态条目会被静默吞掉 ⇒ 拆不出来（QA 复现）。
+ *   普通角色条目的身份 = 它的名字。
+ */
+export function formCandidateKey(c: CharacterFormCandidate): string {
+  if (isFormVariant(c)) {
+    return `form:${String(c.formOf || '').trim()}|${String(c.formLabel || '').trim()}`
+  }
+  return `char:${String(c?.name || '').trim()}`
+}
+
+/**
  * ★ AC1: 判定每个基准实体该【拆成多个角色条目】还是【保持一条】。
  *   ★ 保守: 拆的前提是 (a) 每个形态条目都有形态切换点证据 且各证据互不相同,
  *     (b) 任意两个形态条目的外貌【显著互斥】; 任一条不满足 ⇒ 整组不拆（形态条目被合并回基准条目）。
@@ -125,10 +139,12 @@ export function decideCharacterFormSplit(candidates: CharacterFormCandidate[]): 
     }
   }
   // ★ 普通角色条目 (没有形态声明) 原样保留 ⇒ 其它剧本的提取结果零变化
-  //   ★ 按名字去重: 基准条目既是 standalone 又是形态组的 base, 只保留一份
-  const keptByName = new Map<string, CharacterFormCandidate>()
+  //   ★ 按【身份键】去重 (R1): 形态条目按 form_of+form_label ⇒ LLM 把 name 填成基准名也不会被吞
+  const keptByKey = new Map<string, CharacterFormCandidate>()
   const addKept = (c?: CharacterFormCandidate | null) => {
-    if (c && c.name && !keptByName.has(c.name)) keptByName.set(c.name, c)
+    if (!c) return
+    const key = formCandidateKey(c)
+    if (!keptByKey.has(key)) keptByKey.set(key, c)
   }
   for (const c of standalone) addKept(c)
   const merged: Array<{ name: string; reason: string }> = []
@@ -162,11 +178,11 @@ export function decideCharacterFormSplit(candidates: CharacterFormCandidate[]): 
       for (const v of variants) merged.push({ name: v.name, reason })
     }
   }
-  // 保留原有顺序: 基准条目 + 形态条目按输入顺序
+  // 保留原有顺序: 基准条目 + 形态条目按输入顺序（★ 按身份键排序, 不用 name ⇒ 同名也不乱）
   const order = new Map<string, number>()
-  list.forEach((c, i) => order.set(c.name, i))
-  const kept = [...keptByName.values()]
-  kept.sort((a, b) => (order.get(a.name) ?? 0) - (order.get(b.name) ?? 0))
+  list.forEach((c, i) => order.set(formCandidateKey(c), i))
+  const kept = [...keptByKey.values()]
+  kept.sort((a, b) => (order.get(formCandidateKey(a)) ?? 0) - (order.get(formCandidateKey(b)) ?? 0))
   return { kept, merged, groups: groupOut }
 }
 
