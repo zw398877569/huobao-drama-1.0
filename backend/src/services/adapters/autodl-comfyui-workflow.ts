@@ -140,6 +140,38 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
 价格：768p ¥0.050/秒；960p ¥0.090/秒
 */
   static readonly WORKFLOW_REF2V_ULTRA = 'minimax_h3_zm_u30'
+  /**
+INT8 极速版 · 768p 档（adl_int8）—— ★ 用户要求接入 (2026-12-14, 用户直接指派, 无 PM 单号)
+时长 1-15s，分辨率【仅 768p 竖/横】(平台枚举只有 768p竖 / 768p横)
+输入：prompt + 最多 6 张参考图（ref_image_0~5，第 0 张必填）+ 最多 3 段参考音频（ref_audio_0~2）
+路由：用户在前端 model 弹窗显式选择
+场景：INT8 量化权重 —— 生成更快、价格最低档 (768p ¥0.050/秒高峰, ¥0.040/秒空闲 00:00~08:00)
+注意：★ 参考图只有 6 个槽位 (0~5), 比 1080p/2K 版少一个
+      ★ 有 seed 参数 (但本项目一律不传 seed, 见 buildBodyForRecord 的说明)
+      ★ ref_audio 接受 audio/flac、audio/mpeg、audio/wav (同 zm_u30)
+*/
+  static readonly WORKFLOW_REF2V_INT8 = 'minimax_h3_adl_int8'
+  /**
+INT8 极速版 · 1080p 档（adl_int8_1080p）—— ★ 用户要求接入 (2026-12-14)
+时长 1-15s，分辨率【仅 1080p 竖/横】(平台枚举只有 1080p竖 / 1080p横)
+输入：prompt + 最多 7 张参考图（ref_image_0~6，第 0 张必填）+ 最多 3 段参考音频（ref_audio_0~2）
+路由：用户在前端 model 弹窗显式选择
+场景：INT8 量化 + 1080p —— 比 zm_nono/u30 的 960p 更清晰 (1080p ¥0.130/秒, 无闲时折扣)
+注意：★ 参考图 7 个槽位 (0~6)
+      ★ 价格档只有 1080p 一档, 且【没有空闲时段折扣】(高峰/空闲均 ¥0.130/秒)
+*/
+  static readonly WORKFLOW_REF2V_INT8_1080P = 'minimax_h3_adl_int8_1080p'
+  /**
+INT8 极速版 · 2K 直出（adl_int8_2k）—— ★ 用户要求接入 (2026-12-14)
+时长 1-15s，分辨率【仅 1440p 竖/横】(平台叫 2K, 枚举是 1440p竖 / 1440p横)
+输入：prompt + 最多 7 张参考图（ref_image_0~6，第 0 张必填）+ 最多 3 段参考音频（ref_audio_0~2）
+路由：用户在前端 model 弹窗显式选择
+场景：★ 2K 直出【非超分】—— 目前平台能拿到的最高原生清晰度 (1440p ¥0.180/秒, 无闲时折扣)
+注意：★ 名称是 "2K" 但枚举字面量是 1440p → 发 '1440p竖' / '1440p横', 不要发 '2k竖'
+      ★ 参考图 7 个槽位 (0~6)
+*/
+  static readonly WORKFLOW_REF2V_INT8_2K = 'minimax_h3_adl_int8_2k'
+
 
   /**
    * ★ Sprint 47 T8 (PM msg-20261115-188): 同族里【时长上限更大】的兄弟工作流
@@ -163,6 +195,10 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
     // ★ Sprint 42: zm_nono / zm_u30 (AutoDL 调用量最大的两个档位)
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_CINEMA,
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_ULTRA,
+    // ★ 用户要求接入 (2026-12-14): INT8 极速版三档 (768p / 1080p / 2K)
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_1080P,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_2K,
   ]
 
   /**
@@ -180,6 +216,11 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
     //   否则合成阶段会用 TTS 替换源音轨 → 又出现"声音比嘴型早"的音画不同步 (Sprint 38 T3-D 的坑)
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_CINEMA,
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_ULTRA,
+    // ★ 用户要求接入 (2026-12-14): INT8 三档都带 ref_audio_0~2 → 必须进音驱动清单,
+    //   否则合成阶段会用 TTS 替换源音轨 → 声音比嘴型早 (Sprint 38 T3-D 的坑)
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_1080P,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_2K,
   ]
 
   /**
@@ -216,8 +257,27 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
 
   /** Ref2V 1-10s 用 v5; 11-15s 自动切到 v5_15s */
   private static readonly REF2V_MAX_SHORT_S = 10
-  /** 平台 ref_image_N 槽位上限 (ref_image_0 ~ ref_image_8) */
+  /** 平台 ref_image_N 槽位上限 (ref_image_0 ~ ref_image_8) —— 默认 9, 个别工作流更少, 见 REF2V_IMAGE_CAP */
   private static readonly REF2V_MAX_IMAGES = 9
+
+  /**
+   * ★ 用户要求接入 INT8 三档时发现 (2026-12-14): 【各工作流的 ref_image 槽位数不一样】——
+   *   参数表里 adl_int8 只有 ref_image_0~5 (6 个), 1080p/2K 版是 ref_image_0~6 (7 个)。
+   *   多发的槽位 (如给 adl_int8 发 ref_image_6) 平台会报参数错 → 参考图必须在【本工作流的槽位数】处截断。
+   *   没列在这里的 = 平台 9 槽 (ref_image_0~8), 与改动前逐字一致。
+   *   数据来源: ~/Obsidian/ComfyUi/autodl-workflows-auto.md 各工作流「输入参数」段。
+   */
+  private static readonly REF2V_IMAGE_CAP: Record<string, number> = {
+    [AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8]: 6,
+    [AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_1080P]: 7,
+    [AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_2K]: 7,
+  }
+
+  /** 本工作流实际能收几张 ref_image (没登记 = 平台 9 槽) */
+  private static imageCapFor(workflowId: string): number {
+    return AutoDLComfyUIWorkflowAdapter.REF2V_IMAGE_CAP[workflowId]
+      ?? AutoDLComfyUIWorkflowAdapter.REF2V_MAX_IMAGES
+  }
 
   /**
    * ★ Sprint 34 (PM msg-20261103-144): 工作流 → 分辨率档位。
@@ -270,6 +330,21 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
       levelsVert: ['960p竖', '768p竖', '480p竖'],
       levelsHor: ['960p横', '768p横', '480p横'],
       defaultVert: '768p竖', defaultHor: '768p横', fallbackVert: '768p竖',
+    },
+    // ★ 用户要求接入 (2026-12-14): INT8 三档 —— 每档【只有一种分辨率】, 没有多档位可选
+    //   adl_int8: 仅 768p; adl_int8_1080p: 仅 1080p; adl_int8_2k: 仅 1440p (平台叫 2K)
+    //   1:1 的分镜一律落 fallbackVert (合法字面量), 不会把 1:1 发过去
+    'minimax_h3_adl_int8': {
+      levelsVert: ['768p竖'], levelsHor: ['768p横'],
+      defaultVert: '768p竖', defaultHor: '768p横', fallbackVert: '768p竖',
+    },
+    'minimax_h3_adl_int8_1080p': {
+      levelsVert: ['1080p竖'], levelsHor: ['1080p横'],
+      defaultVert: '1080p竖', defaultHor: '1080p横', fallbackVert: '1080p竖',
+    },
+    'minimax_h3_adl_int8_2k': {
+      levelsVert: ['1440p竖'], levelsHor: ['1440p横'],
+      defaultVert: '1440p竖', defaultHor: '1440p横', fallbackVert: '1440p竖',
     },
     'minimax_h3_803': {
       levelsVert: ['1088p竖(1088*1920)', '768p竖(768*1376)', '1440p竖(1440*2560)'],
@@ -333,6 +408,10 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
     // ★ Sprint 42: 接入后不再走"未知工作流"兜底告警
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_CINEMA,
     AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_ULTRA,
+    // ★ 用户要求接入 (2026-12-14)
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_1080P,
+    AutoDLComfyUIWorkflowAdapter.WORKFLOW_REF2V_INT8_2K,
   ]
 
   buildGenerateRequest(config: AIConfig, record: VideoGenerationRecord): ProviderRequest {
@@ -711,13 +790,23 @@ Ref2V 超清画质版（zm_u30）—— ★ Sprint 42 (PM msg-20261114-181)
       let droppedCharRefs: string[] = []
       if (charRefsEnabled && (record.characterReferenceImages || []).length) {
         const merged = mergeCharacterRefsIntoSlots(
-          refs, record.characterReferenceImages || [], AutoDLComfyUIWorkflowAdapter.REF2V_MAX_IMAGES,
+          refs, record.characterReferenceImages || [], AutoDLComfyUIWorkflowAdapter.imageCapFor(workflowId),
         )
         refs = merged.refs
         charSlots = merged.slots
         droppedCharRefs = merged.dropped
       }
-      refs.slice(0, 9).forEach((url, i) => {
+      // ★ 参考图槽位按【本工作流】的实际槽位数截断 (adl_int8 只有 6 槽; 其余默认 9 槽)
+      //   多发槽位 = 平台报参数错, 丢掉参考图 = 画面失控 → 宁可截断并记 flow-log
+      const imageCap = AutoDLComfyUIWorkflowAdapter.imageCapFor(workflowId)
+      if (refs.length > imageCap) {
+        logTaskWarn('AutoDLComfyUI', 'ref-image-over-cap', {
+          workflowId, cap: imageCap, given: refs.length,
+          dropped: refs.slice(imageCap),
+          hint: '该工作流的 ref_image 槽位比平台上限少 → 超出的参考图被丢弃 (参数表见 autodl-workflows-auto.md)',
+        })
+      }
+      refs.slice(0, imageCap).forEach((url, i) => {
         body[`ref_image_${i}`] = url
       })
       // ★ prompt 里说明每张道具图是干嘛的 —— 跟生图侧同语义 ('Image N is the xxx prop reference ...'),

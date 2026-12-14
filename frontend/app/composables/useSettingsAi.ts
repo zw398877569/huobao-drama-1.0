@@ -21,6 +21,10 @@ export const AUTODL_COMFYUI_MODEL_LABELS: Record<string, string> = {
   //   —— 标签【逐字照抄平台官方叫法】(平台侧就是这么写的, 别自己改写)
   minimax_h3_zm_nono: 'H3多图多音频生视频(影视画质)',
   minimax_h3_zm_u30: 'H3多图多音频生视频(超清画质)',
+  // ★ 用户要求接入 (2026-12-14): 平台官方叫法是「H3极速生视频(...)」, 逐字照抄
+  minimax_h3_adl_int8: 'H3极速生视频(质量高并发高)',
+  minimax_h3_adl_int8_1080p: 'H3极速生视频(1080p)',
+  minimax_h3_adl_int8_2k: 'H3极速生视频(2K直出非超分)',
 }
 
 /**
@@ -46,6 +50,11 @@ export const AUTODL_COMFYUI_MODEL_PRICES: Record<string, string> = {
   // ★ Sprint 42: zm_nono / zm_u30 默认档都是 768p (与 u24/u08 同价 → 不涨价); 960p 更贵
   minimax_h3_zm_nono: '¥0.05/秒 (768p)',
   minimax_h3_zm_u30: '¥0.05/秒 (768p)',
+  // ★ 用户要求接入 (2026-12-14): INT8 极速版 —— 每档只有一种分辨率, 无档位可选
+  //   ★ 1080p/2K 两档【没有空闲时段折扣】(高峰/空闲同价), 768p 档空闲 00:00~08:00 降到 ¥0.04/秒
+  minimax_h3_adl_int8: '¥0.05/秒 (768p, 空闲¥0.04)',
+  minimax_h3_adl_int8_1080p: '¥0.13/秒 (1080p)',
+  minimax_h3_adl_int8_2k: '¥0.18/秒 (1440p)',
 }
 
 /**
@@ -188,6 +197,10 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
           'minimax_h3_803',                                    // Ref2V  九图三音 15s 画质增强版           1-15s   480p/768p/1088p/1440p
           'minimax_h3_zm_nono',                                 // Ref2V  影视画质版 (zm_nono)             1-15s   480p/768p/960p (无1:1)
           'minimax_h3_zm_u30',                                  // Ref2V  超清画质版 (zm_u30)              1-15s   480p/768p/960p (无1:1)
+          // ★ 用户要求接入 (2026-12-14): INT8 极速版三档 —— 每档只有一种分辨率
+          'minimax_h3_adl_int8',                                // Ref2V  INT8极速版 768p                 1-15s   仅768p (价格最低)
+          'minimax_h3_adl_int8_1080p',                          // Ref2V  INT8极速版 1080p                1-15s   仅1080p
+          'minimax_h3_adl_int8_2k',                             // Ref2V  INT8极速版 2K直出非超分          1-15s   仅1440p
           // 详细中文说明见 backend/src/services/adapters/autodl-comfyui-workflow.ts 的 JSDoc 与 docs/comfyui-workflows.md
         ],
       },
