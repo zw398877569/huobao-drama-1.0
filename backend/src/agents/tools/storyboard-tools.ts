@@ -5,6 +5,8 @@
 import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { db, schema } from '../../db/index'
+// ★ msg-20261214-002: 重跑整集先清该集旧分镜 (replace_existing 语义) —— 清理只限该集 + 连带清关联行
+import { resetEpisodeStoryboards } from '../../services/episode-storyboard-reset'
 import { eq, and, isNull } from 'drizzle-orm'
 import { now } from '../../utils/response'
 import { logTaskProgress, logTaskSuccess } from '../../utils/task-logger'
@@ -88,8 +90,8 @@ import {
 } from '../../utils/h3-camera-params.js'
 
 
-function syncStoryboardCharacters(storyboardId: number, characterIds: number[]) {
-  db.delete(schema.storyboardCharacters)
+function syncStoryboardCharacters(storyboardId: number, characterIds: number[], dbx: any = db) {
+  dbx.delete(schema.storyboardCharacters)
     .where(eq(schema.storyboardCharacters.storyboardId, storyboardId))
     .run()
 
@@ -97,7 +99,7 @@ function syncStoryboardCharacters(storyboardId: number, characterIds: number[]) 
   if (!uniqueIds.length) return
 
   for (const characterId of uniqueIds) {
-    db.insert(schema.storyboardCharacters).values({
+    dbx.insert(schema.storyboardCharacters).values({
       storyboardId,
       characterId,
     }).run()
@@ -301,8 +303,11 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
 
   const saveStoryboards = createTool({
     id: 'save_storyboards',
-    description: 'Save generated storyboards. Replaces all existing storyboards for this episode.',
+    description: 'Save generated storyboards. Replaces all existing storyboards for this episode by default (replace_existing=true, 先清空该集旧分镜再写入); 分批保存时后续批次传 replace_existing=false 表示追加不清旧镜.',
     inputSchema: z.object({
+      // ★ msg-20261214-002: replace_existing 默认 true = 整集重跑语义(先清空该集旧分镜再写入);
+      //   分批保存时【第一批 true、后续批次 false】(false = 追加, 不清旧镜) —— 同上游 v5.0.5。
+      replace_existing: z.boolean().optional(),
       storyboards: z.array(z.object({
         shot_number: z.number(),
         title: z.string().optional(),
@@ -326,7 +331,7 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
         character_ids: z.array(z.number()).optional(),
       })),
     }),
-    execute: async ({ storyboards }) => {
+    execute: async ({ storyboards, replace_existing: replaceExisting }) => {
       const ts = now()
       // 兜底 clamp duration 到 [4, 15] (MiniMax-H3 支持范围). Agent prompt 写了 5-15s
       // 但 LLM 不一定听话, 之前见过输出 2/3/20 直接报 400. Adapter 层也有 clamp 但不
@@ -345,74 +350,70 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
         shotNumbers: storyboards.map(sb => sb.shot_number).join(','),
         durationClamped,
       })
-      const existingStoryboardIds = db.select().from(schema.storyboards)
-        .where(eq(schema.storyboards.episodeId, episodeId)).all()
-        .map(sb => sb.id)
-      for (const storyboardId of existingStoryboardIds) {
-        db.delete(schema.storyboardCharacters)
-          .where(eq(schema.storyboardCharacters.storyboardId, storyboardId))
-          .run()
-      }
-      db.delete(schema.storyboards).where(eq(schema.storyboards.episodeId, episodeId)).run()
-
       let totalDuration = 0
       const densityWarnings: Array<{ shot_number: number; density: string; suggestion: string; events: string[] }> = []
       const safetyWarnings: Array<{ shot_number: number; flagged: boolean; notes: any[] }> = []
-      for (const sb of storyboards) {
-        validateStoryboardBindings(episodeId, sb.scene_id, sb.character_ids)
-        const cleanedImage = applyQualityChecklist(sb.image_prompt, 'image').cleaned
-        const baseVideo = applyQualityChecklist(sb.video_prompt, 'video').cleaned
-        // 2026-09-10: 兜底三段式,补齐缺失的 Overall soundscape / Non-diegetic music 段
-        const cleanedVideo = ensureH3ThreePartPrompt(baseVideo, sb.sound_effect, sb.bgm_prompt)
-        // 2026-09-10: 只对 integrated multimodal description 段做事件密度检查,
-        //   避免 soundscape/music 描述里的句号被算成独立事件而误报 density
-        const densityInput = cleanedVideo.split(/\n\n(?:Overall|non[\s_-]+diegetic)[\s_-]+(?:soundscape|music)[\s_-]*:/i)[0]
-        const densityResult = validateEventDensity(densityInput)
-        const safetyResult = checkPromptSafety(cleanedImage, 'image')
-        const res = db.insert(schema.storyboards).values({
-          episodeId,
-          storyboardNumber: sb.shot_number,
-          title: sb.title, shotType: sb.shot_type,
-          angle: sb.angle, movement: sb.movement,
-          location: sb.location, time: sb.time,
-          action: sb.action, dialogue: sb.dialogue,
-          description: sb.description, result: sb.result,
-          atmosphere: sb.atmosphere,
-          imagePrompt: safetyResult.cleaned,
-          videoPrompt: cleanedVideo,
-          bgmPrompt: sb.bgm_prompt,
-          soundEffect: sb.sound_effect,
-          sceneId: sb.scene_id, duration: sb.duration || 10,
-          negativePrompt: sb.negative_prompt || autoNegativePrompt,
-          eventDensity: densityResult.density,
-          eventList: densityResult.events.length ? JSON.stringify(densityResult.events) : '',
-          promptOriginal: safetyResult.flagged ? sb.image_prompt : '',
-          safetyFlagged: safetyResult.flagged ? 1 : 0,
-          safetyNotes: safetyResult.notes.length ? JSON.stringify(safetyResult.notes) : '',
-          createdAt: ts, updatedAt: ts,
-        }).run()
-        syncStoryboardCharacters(Number(res.lastInsertRowid), sb.character_ids || [])
-        totalDuration += sb.duration || 10
-        if (densityResult.suggestion) {
-          densityWarnings.push({
-            shot_number: sb.shot_number,
-            density: densityResult.density,
-            suggestion: densityResult.suggestion,
-            events: densityResult.events,
-          })
+      // ★ msg-20261214-002 (AC1/AC3/AC4): 清理 + 首批写入【同一事务】——
+      //   中途失败不留『已清空但没写入』的空集 (AC3); 清理只针对该集 (AC2) 且连带清角色/道具关联行 (AC4)。
+      //   ★ replace_existing 默认 true = 整集重跑语义(先清该集旧分镜); 分批保存时后续批次传 false = 追加。
+      db.transaction((tx) => {
+        if (replaceExisting !== false) resetEpisodeStoryboards(tx, episodeId)
+        for (const sb of storyboards) {
+          validateStoryboardBindings(episodeId, sb.scene_id, sb.character_ids)
+          const cleanedImage = applyQualityChecklist(sb.image_prompt, 'image').cleaned
+          const baseVideo = applyQualityChecklist(sb.video_prompt, 'video').cleaned
+          // 2026-09-10: 兜底三段式,补齐缺失的 Overall soundscape / Non-diegetic music 段
+          const cleanedVideo = ensureH3ThreePartPrompt(baseVideo, sb.sound_effect, sb.bgm_prompt)
+          // 2026-09-10: 只对 integrated multimodal description 段做事件密度检查,
+          //   避免 soundscape/music 描述里的句号被算成独立事件而误报 density
+          const densityInput = cleanedVideo.split(/\n\n(?:Overall|non[\s_-]+diegetic)[\s_-]+(?:soundscape|music)[\s_-]*:/i)[0]
+          const densityResult = validateEventDensity(densityInput)
+          const safetyResult = checkPromptSafety(cleanedImage, 'image')
+          const res = tx.insert(schema.storyboards).values({
+            episodeId,
+            storyboardNumber: sb.shot_number,
+            title: sb.title, shotType: sb.shot_type,
+            angle: sb.angle, movement: sb.movement,
+            location: sb.location, time: sb.time,
+            action: sb.action, dialogue: sb.dialogue,
+            description: sb.description, result: sb.result,
+            atmosphere: sb.atmosphere,
+            imagePrompt: safetyResult.cleaned,
+            videoPrompt: cleanedVideo,
+            bgmPrompt: sb.bgm_prompt,
+            soundEffect: sb.sound_effect,
+            sceneId: sb.scene_id, duration: sb.duration || 10,
+            negativePrompt: sb.negative_prompt || autoNegativePrompt,
+            eventDensity: densityResult.density,
+            eventList: densityResult.events.length ? JSON.stringify(densityResult.events) : '',
+            promptOriginal: safetyResult.flagged ? sb.image_prompt : '',
+            safetyFlagged: safetyResult.flagged ? 1 : 0,
+            safetyNotes: safetyResult.notes.length ? JSON.stringify(safetyResult.notes) : '',
+            createdAt: ts, updatedAt: ts,
+          }).run()
+          syncStoryboardCharacters(Number(res.lastInsertRowid), sb.character_ids || [], tx)
+          totalDuration += sb.duration || 10
+          if (densityResult.suggestion) {
+            densityWarnings.push({
+              shot_number: sb.shot_number,
+              density: densityResult.density,
+              suggestion: densityResult.suggestion,
+              events: densityResult.events,
+            })
+          }
+          if (safetyResult.flagged) {
+            safetyWarnings.push({
+              shot_number: sb.shot_number,
+              flagged: true,
+              notes: safetyResult.notes,
+            })
+          }
         }
-        if (safetyResult.flagged) {
-          safetyWarnings.push({
-            shot_number: sb.shot_number,
-            flagged: true,
-            notes: safetyResult.notes,
-          })
-        }
-      }
 
-      db.update(schema.episodes)
-        .set({ duration: Math.ceil(totalDuration / 60), updatedAt: ts })
-        .where(eq(schema.episodes.id, episodeId)).run()
+        tx.update(schema.episodes)
+          .set({ duration: Math.ceil(totalDuration / 60), updatedAt: ts })
+          .where(eq(schema.episodes.id, episodeId)).run()
+      })
 
       logTaskSuccess('StoryboardTool', 'save-complete', {
         episodeId,
@@ -626,8 +627,11 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
   // 供 storyboard_planner agent 调用：接收结构 plan，生成 17 字段并批量写入 DB
   const generateShotPrompts = createTool({
     id: 'generate_shot_prompts',
-    description: '接收规划好的 shot_plan（结构字段），为每个镜头生成完整 17 字段 image_prompt / video_prompt / bgm_prompt / sound_effect / negative_prompt 并批量保存。',
+    description: '接收规划好的 shot_plan（结构字段），为每个镜头生成完整 17 字段 image_prompt / video_prompt / bgm_prompt / sound_effect / negative_prompt 并批量保存。replace_existing 默认 true = 整集重跑语义（先清空该集旧分镜再写入）；分批保存时后续批次传 false 表示追加不清旧镜。',
     inputSchema: z.object({
+      // ★ msg-20261214-002: replace_existing 默认 true = 整集重跑语义(先清空该集旧分镜再写入);
+      //   分批保存时【第一批 true、后续批次 false】(false = 追加, 不清旧镜) —— 同上游 v5.0.5。
+      replace_existing: z.boolean().optional(),
       shot_plan: z.array(z.object({
         shot_number: z.number(),
         scene_id: z.number(),
@@ -677,7 +681,7 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
         video_prompt_plot_state: z.string().nullish(),
       })),
     }),
-    execute: async ({ shot_plan }) => {
+    execute: async ({ shot_plan, replace_existing: replaceExisting }) => {
       // normalize nullable → 默认值, 防 null 字符串拼进 prompt + map() TypeError
       // (2026-09-21 fix: 上 schema 改 nullish 后必须配此兜底, 否则 null 字符串会进 prompt 出图乱)
       const safeShotPlan = shot_plan.map(sp => ({
@@ -700,7 +704,9 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
         video_prompt_permanent: sp.video_prompt_permanent ?? '',
         video_prompt_plot_state: sp.video_prompt_plot_state ?? '',
       }))
-      return runGenerateShotPrompts({ episodeId, dramaId, shot_plan: safeShotPlan, characterAestheticTokens })
+      // ★ msg-20261214-002: 整集重跑默认【先清该集旧分镜】(replace_existing 默认 true)
+      //   ⇒ 之前这里没传 keepExisting, 默认 true ⇒ 旧镜保留 + 新镜追加 ⇒ 重跑后旧镜残留。
+      return runGenerateShotPrompts({ episodeId, dramaId, shot_plan: safeShotPlan, characterAestheticTokens, keepExisting: replaceExisting === false })
     },
   })
 
@@ -786,17 +792,8 @@ export async function runGenerateShotPrompts(params: {
   const lockedVideoLabel = videoConfigs[0]?.label || ''
   const isH3 = /H3|minimax/i.test(lockedVideoLabel)
 
-  // ── 处理已有 storyboards ──
-  if (!keepExisting) {
-    const existingIds = db.select().from(schema.storyboards)
-      .where(eq(schema.storyboards.episodeId, episodeId)).all()
-      .map(sb => sb.id)
-    for (const id of existingIds) {
-      db.delete(schema.storyboardCharacters)
-        .where(eq(schema.storyboardCharacters.storyboardId, id)).run()
-    }
-    db.delete(schema.storyboards).where(eq(schema.storyboards.episodeId, episodeId)).run()
-  }
+  // ★ msg-20261214-002 (AC1/AC3/AC4): 该集的清理【移进落库事务】—— 与首批写入原子,
+  //   中途失败不留『已清空但没写入』的空集 (AC3); 清理只限该集 (AC2) 且连带清角色/道具关联行 (AC4)。
 
   // Phase 2 准备: episode 目标时长
   //   firstInSceneIndices 必须在 P3 stable sort 之后算 (QA ISSUE-008 修, 2026-09-22):
@@ -923,206 +920,209 @@ export async function runGenerateShotPrompts(params: {
   const densityWarnings: Array<{ shot_number: number; density: string; suggestion: string; events: string[] }> = []
   const safetyWarnings: Array<{ shot_number: number; flagged: boolean; notes: any[] }> = []
 
-  for (const [i, sp] of shot_plan.entries()) {
-    validateStoryboardBindings(episodeId, sp.scene_id, sp.character_ids)
-    const scene = sceneMap.get(sp.scene_id)
-    const charRefs = sp.character_ids.map(id => charMap.get(id)).filter((c): c is NonNullable<typeof c> => !!c)
+  // ★ msg-20261214-002 (AC1/AC3/AC4): 清理 + 首批写入【同一事务】(AC3 原子; 只清该集 + 关联行)
+  db.transaction((tx) => {
+    if (!keepExisting) resetEpisodeStoryboards(tx, episodeId)
+    for (const [i, sp] of shot_plan.entries()) {
+      validateStoryboardBindings(episodeId, sp.scene_id, sp.character_ids)
+      const scene = sceneMap.get(sp.scene_id)
+      const charRefs = sp.character_ids.map(id => charMap.get(id)).filter((c): c is NonNullable<typeof c> => !!c)
 
-    // 五因子粒度模型 (Phase 2 msg-20260920-003): 景别 baseline × 密度系数 × 运镜系数
-    //   → dialogueFloor clamp → [VIDEO_MIN, VIDEO_MAX] 安全网
-    //   旧逻辑 (密度 clamp 到区间) 已废弃, 密度现在是 scale 系数不是 range
-    // Step 3.G: 取 scene-classifier 标签 (fallback 'normal' 表示 scene_id 不在 episode 场景表)
-    const sceneTag = sceneTagMap.get(sp.scene_id) ?? 'normal'
-    // ★ msg-20261213-008 (AC4): 走【统一时长入口】—— 与整集拆解 (planner) 同一把尺子。
-    //   ★ 密度来源 = intent_function → INTENTION_TEMPLATES[fn].durationCoefficient (两条路径同源, 不各写一份)。
-    //   ★ 旧口径 computeShotDuration(sp, intentTemplate, sceneTag) 的算法一字未改, 只是入口统一了。
-    const unifiedDuration = resolveShotDurationSec({
-      shot_type: sp.shot_type,
-      movement: sp.movement,
-      dialogue: sp.dialogue,
-      intent_function: sp.intent_function,
-      sceneTag,
-    })
-    let candidate = unifiedDuration.seconds
-    // 场景过渡 bonus (O2)
-    candidate = applySceneTransitionBonus(candidate, firstInSceneIndices.has(i))
-    // [VIDEO_MIN_DURATION, VIDEO_MAX_DURATION] 终极安全网 (video API 硬约束)
-    // ★ msg-20261213-010 (AC1): 这里是【落库前的最后一步】⇒ 在此向上取整到 3 秒的整数倍
-    //   (与 H3 的 3 秒时间轴分段对齐: duration ÷ 3 = 整数, 末段不留半截); 下限 4 → 6。
-    sp.duration = roundUpToSegment(Math.max(VIDEO_MIN_DURATION, Math.min(VIDEO_MAX_DURATION, candidate)))
-
-    // V2 治本 (PM msg-20261010-001): 角色外观兜底 — 拼接源头只读 PERMANENT 列
-    //   字段优先级: appearancePermanent > description > personality > role fallback
-    //   ❌ 不再读 c.appearance (Sprint 1 后被 manual migration DROP/RENAME)
-    //   ❌ 不再读 c.appearancePlotState (V2 治本后从 character 表彻底移除, plot_state 改存 storyboards.image_prompt_plot_state)
-    //   ✅ 物理保险: 即便 LLM 漏填 sp.image_prompt_permanent, code 仍注入 character.appearance_permanent 头标
-    //   ✅ plot_state 来源: sp.image_prompt_plot_state (planner LLM 在 shot JSON 中输出)
-    const charDesc = charRefs.map(c => {
-      const look = c.appearancePermanent ||
-        c.description ||
-        c.personality ||
-        (() => {
-          const roleLower = (c.role || c.name || '').toLowerCase()
-          if (roleLower.includes('男') || roleLower.includes('man') || roleLower.includes('male')) return '男性'
-          if (roleLower.includes('女') || roleLower.includes('woman') || roleLower.includes('female')) return '女性'
-          return '人物'
-        })()
-      // ★ msg-20261208-029: 非人角色豁免 (默认关) —— 标记为非人的角色不注入角色美学正向 token。
-      //   ★ 只作用【镜头图 imagePrompt】这一条链路; 同文件的 videoPrompt (charRoles) 一个字没动。
-      const charAestheticTokens = c.isNonHuman ? '' : characterAestheticTokens
-      return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${charAestheticTokens ? '，' + charAestheticTokens : ''}`
-    }).join('；')
-
-    // 场景参考图
-    const sceneImgRef = scene?.imageUrl ? `参考图:场景[${scene.location} · ${scene.imageUrl}]，` : ''
-    // H3 感知 hint
-    const h3ImageHint = isH3
-      ? '下游视频模型:H3 — 此图为分镜首/尾帧参考；构图需稳定单一主体+半身/全身景别+自然光影+与本集画风一致;避免极端运镜、动作模糊、文字水印、多余人物。'
-      : ''
-    const sceneLight = scene?.prompt
-      ? `场景:${scene.location}${scene.time}，${scene.prompt}`
-      : `地点:${sp.location}，时间:${sp.time}`
-    // V3 治本 (PM msg-20261010-002): imagePrompt 拼接顺序 — 角色永久外貌 + 场景环境 +
-    //   LLM 输出的 5 维 enum 结构化对象 (salvageImagePromptPermanent 清洗 enum 边界外的字符) +
-    //   LLM 输出的 plot_state 段 (V2 free-text string) +
-    //   V3 fallback 时 salvage 移到 plot_state 的内容 (拼到 llmPlotState 后面)
-    const { imagePromptPermanent: cleanedPermanent, plotState: salvagePlotState } =
-      salvageImagePromptPermanent(sp.image_prompt_permanent, { episodeId, shotNumber: sp.shot_number })
-    const llmPermanentText = cleanedPermanent ? permanentToText(cleanedPermanent) : ''
-    const llmPlotState = `${sp.image_prompt_plot_state?.trim() || ''}${salvagePlotState ? (sp.image_prompt_plot_state ? ' | ' : '') + salvagePlotState : ''}`
-    const imagePrompt = `${charDesc}。${sceneImgRef}${sceneLight}。${llmPermanentText}${llmPermanentText ? '。' : ''}${sp.description}。${llmPlotState}${llmPlotState ? '。' : ''}${stylePreset.positiveShotTokens}，${sp.atmosphere || ''}，${h3ImageHint}no text, no watermark`
-
-    // H3 三段式 video_prompt 构造(对齐 backend/src/agents/index.ts storyboard_breaker DEFAULT_PROMPTS):
-    //   1) Integrated multimodal description + 5D(景别/焦距/运镜/景深/视角) + 时间戳 <n>X-Ys</n>(s 缩写)
-    //   2) Overall soundscape — 无 diegetic 音效时显式 'none'
-    //   3) Non-diegetic music — 缺省用 atmosphere 兜底,无则 'none'
-    const escapeXml = (s: string) =>
-      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-
-    const shotTypeEn = H3_SHOT_TYPE_MAP[sp.shot_type] || 'MS'
-    const movementEn = resolveMovementEn(sp.movement)
-    const angleEn = H3_ANGLE_MAP[sp.angle] || 'eye-level'
-    const focal = H3_FOCAL_BY_SHOT[shotTypeEn] || '50mm(中焦)'
-    const depth = H3_DEPTH_BY_SHOT[shotTypeEn] || 'standard f/4'
-
-    const durationSec = sp.duration || 10
-    const segments = Math.ceil(durationSec / 3)
-    const segs = Array.from({ length: segments }, (_, i) => {
-      const start = i * 3
-      const end = Math.min((i + 1) * 3, durationSec)
-      return `<n>${start}-${end}s</n>`  // 修 commit 1f1b944 P1: 秒 → s 缩写
-    }).join('')
-
-
-    const dialogueInline = sp.dialogue ? ` 开口:'${escapeXml(sp.dialogue)}'` : ''
-    const resultInline = sp.result ? ` Ends with ${sp.result}.` : ''
-    // 角色 6 维外貌注入 — 对齐 planner prompt 5 规则「video_prompt 中提到角色时必须复制 6 维描述」,
-    //   之前只 imagePrompt 注入了 ${charDesc}, videoPrompt 漏了, H3 模型只能靠 first_frame 参考图保持一致性 → 换脸/换体型
-    //   修复: integrated 段开头插入 charRoles (角色名 + 外貌), 让 H3 模型在动起来之前明确知道角色长什么样
-    // 注意: 用 escapeXml 转义以防 character.appearance_permanent 里有 < / > / ' 等特殊字符 (V2 治本 msg-20261010-001)
-    // QA ISSUE-003 (msg-20260920-006): charRefs 为空时 charRoles='', integrated 开头会变
-    //   '延续上一镜末帧构图. . ${segs}...', 多一个 '. ', 格式丑但不崩.
-    //   修复: 用 charRolesPrefix 判断, 空时不加这个 '. '
-    // 2026-09-24 PM msg-20260924-002: 镜头图 videoPrompt 拼接 — 永久外貌 (PERMANENT) + 按 sp.intent_function 拼剧情态 (PLOT_STATE)
-    //   字段优先级: appearancePermanent > appearance (deprecated 兼容) > description > personality
-    //   plot_state JSON parse 失败 → fallback 只用 PERMANENT (不影响生图)
-    // V2 治本 (PM msg-20261010-001): 跟 imagePrompt 同源 — 角色外观兜底只读 PERMANENT 列
-    //   不再读 c.appearance / c.appearancePlotState (两列都已 DROP/RENAME)
-    //   plot_state 来源改走 sp.video_prompt_plot_state (planner LLM 输出)
-    const charRoles = charRefs.map(c => {
-      const look = c.appearancePermanent || c.description || c.personality || '人物'
-      return `${escapeXml(c.name)}永久外貌(年龄/脸型/发色/体型/服装,仅参考立绘不重复 plot 道具/高潮动作):${escapeXml(look)}${characterAestheticTokens ? '，' + characterAestheticTokens : ''}`
-    }).join('；')
-    const charRolesPrefix = charRoles ? `${charRoles}. ` : ''
-    // V2 治本: integrated 段在 permanent (LLM 决定) + plot_state (LLM 决定) 之间物理分隔
-    const vidPermanent = sp.video_prompt_permanent?.trim() || ''
-    const vidPlotState = sp.video_prompt_plot_state?.trim() || ''
-    const integrated = `延续上一镜末帧构图. ${charRolesPrefix}${segs}<location>${sp.location}</location>${sp.time}, ${shotTypeEn} ${focal}, ${angleEn}, ${movementEn}, ${depth}. ${vidPermanent}${vidPermanent ? '. ' : ''}${sp.action}${dialogueInline}.${vidPlotState}${vidPlotState ? '. ' : ''}${resultInline}`.replace(/\s+/g, ' ').trim()
-    // H3 官方规范 (skills/storyboard_breaker/h3-official-prompt/fl2va.md):
-    //   - Overall soundscape: 无环境音/音效时显式写 'N/A',不要 'none'
-    //   - Non-diegetic music: 描述必须用配器/速度/节奏/动态变化,
-    //     不能用抽象情绪词 (比如 '情绪铺垫') — atmosphere 不是音乐描述,
-    //     H3 看到抽象词会自由发挥,产生不可控的随机音频
-    // 2026-09-10 fix: 把 'none' 改成 'N/A' (H3 官方关键字),
-    //   music 兜底只允许 'N/A',不允许拿 atmosphere 当音乐描述
-    const soundscape = sp.sound_effect?.trim() || 'N/A'
-    const music = sp.bgm_prompt?.trim() || 'N/A'
-
-    const videoPrompt =
-      `Integrated multimodal description:\n${integrated}\n\n` +
-      `Overall soundscape:\n${soundscape}\n\n` +
-      `Non-diegetic music:\n${music}`
-
-    const cleanedImage = applyQualityChecklist(imagePrompt, 'image').cleaned
-    const cleanedVideo = applyQualityChecklist(videoPrompt, 'video').cleaned
-    // 2026-09-10: 只对 integrated 段做事件密度检查, 避免 soundscape/music 描述里的句号被算成事件
-    const densityInput = cleanedVideo.split(/\n\n(?:Overall|non[\s_-]+diegetic)[\s_-]+(?:soundscape|music)[\s_-]*:/i)[0]
-    const densityResult = validateEventDensity(densityInput)
-    const safetyResult = checkPromptSafety(cleanedImage, 'image')
-
-    const res = db.insert(schema.storyboards).values({
-      episodeId,
-      storyboardNumber: sp.shot_number,
-      title: `镜头#${sp.shot_number}`,
-      shotType: sp.shot_type,
-      angle: sp.angle,
-      movement: sp.movement,
-      location: sp.location,
-      time: sp.time,
-      action: sp.action,
-      dialogue: autoFillSpeakerFromScript(sp.dialogue, scriptContent),
-      description: sp.description,
-      result: sp.result,
-      atmosphere: sp.atmosphere,
-      imagePrompt: safetyResult.cleaned,
-      videoPrompt: cleanedVideo,
-      // V2 治本 (msg-20261010-001): shot 瞬时剧情态单独存, 拼接源头已分 PERMANENT + PLOT_STATE 两段
-      imagePromptPlotState: llmPlotState || null,
-      videoPromptPlotState: vidPlotState || null,
-      // V3 治本 (msg-20261010-002): image_prompt_permanent 列存结构化 5 维 enum JSON
-      //   老 shot NULL 兼容 (V3 起的 shot 才写); 老 column imagePrompt 仍存拼好的 string 向后兼容
-      imagePromptPermanent: cleanedPermanent ? JSON.stringify(cleanedPermanent) : null,
-      bgmPrompt: music,
-      soundEffect: soundscape,
-      sceneId: sp.scene_id,
-      duration: sp.duration || 10,
-      negativePrompt: autoNegativePrompt,
-      eventDensity: densityResult.density,
-      eventList: densityResult.events.length ? JSON.stringify(densityResult.events) : '',
-      promptOriginal: safetyResult.flagged ? imagePrompt : '',
-      safetyFlagged: safetyResult.flagged ? 1 : 0,
-      safetyNotes: safetyResult.notes.length ? JSON.stringify(safetyResult.notes) : '',
-      createdAt: ts, updatedAt: ts,
-    }).run()
-    syncStoryboardCharacters(Number(res.lastInsertRowid), sp.character_ids || [])
-    // V2 治本 (msg-20261010-001): shot prompt 拼接完成 log, hasPlotState 让 QA 排查 plot_state 污染
-    logTaskProgress('StoryboardTool', 'shot-prompt-assembled', {
-      episodeId,
-      shotNumber: sp.shot_number,
-      sceneId: sp.scene_id,
-      characterIds: sp.character_ids || [],
-      promptLength: imagePrompt.length,
-      hasPlotState: !!llmPlotState,
-    })
-    onProgress?.({ shot: sp.shot_number, total: shot_plan.length, status: 'writing' })
-    totalDuration += sp.duration || 10
-    if (densityResult.suggestion) {
-      densityWarnings.push({
-        shot_number: sp.shot_number,
-        density: densityResult.density,
-        suggestion: densityResult.suggestion,
-        events: densityResult.events,
+      // 五因子粒度模型 (Phase 2 msg-20260920-003): 景别 baseline × 密度系数 × 运镜系数
+      //   → dialogueFloor clamp → [VIDEO_MIN, VIDEO_MAX] 安全网
+      //   旧逻辑 (密度 clamp 到区间) 已废弃, 密度现在是 scale 系数不是 range
+      // Step 3.G: 取 scene-classifier 标签 (fallback 'normal' 表示 scene_id 不在 episode 场景表)
+      const sceneTag = sceneTagMap.get(sp.scene_id) ?? 'normal'
+      // ★ msg-20261213-008 (AC4): 走【统一时长入口】—— 与整集拆解 (planner) 同一把尺子。
+      //   ★ 密度来源 = intent_function → INTENTION_TEMPLATES[fn].durationCoefficient (两条路径同源, 不各写一份)。
+      //   ★ 旧口径 computeShotDuration(sp, intentTemplate, sceneTag) 的算法一字未改, 只是入口统一了。
+      const unifiedDuration = resolveShotDurationSec({
+        shot_type: sp.shot_type,
+        movement: sp.movement,
+        dialogue: sp.dialogue,
+        intent_function: sp.intent_function,
+        sceneTag,
       })
-    }
-    if (safetyResult.flagged) {
-      safetyWarnings.push({
-        shot_number: sp.shot_number,
-        flagged: true,
-        notes: safetyResult.notes,
-      })
-    }
-  }
+      let candidate = unifiedDuration.seconds
+      // 场景过渡 bonus (O2)
+      candidate = applySceneTransitionBonus(candidate, firstInSceneIndices.has(i))
+      // [VIDEO_MIN_DURATION, VIDEO_MAX_DURATION] 终极安全网 (video API 硬约束)
+      // ★ msg-20261213-010 (AC1): 这里是【落库前的最后一步】⇒ 在此向上取整到 3 秒的整数倍
+      //   (与 H3 的 3 秒时间轴分段对齐: duration ÷ 3 = 整数, 末段不留半截); 下限 4 → 6。
+      sp.duration = roundUpToSegment(Math.max(VIDEO_MIN_DURATION, Math.min(VIDEO_MAX_DURATION, candidate)))
 
+      // V2 治本 (PM msg-20261010-001): 角色外观兜底 — 拼接源头只读 PERMANENT 列
+      //   字段优先级: appearancePermanent > description > personality > role fallback
+      //   ❌ 不再读 c.appearance (Sprint 1 后被 manual migration DROP/RENAME)
+      //   ❌ 不再读 c.appearancePlotState (V2 治本后从 character 表彻底移除, plot_state 改存 storyboards.image_prompt_plot_state)
+      //   ✅ 物理保险: 即便 LLM 漏填 sp.image_prompt_permanent, code 仍注入 character.appearance_permanent 头标
+      //   ✅ plot_state 来源: sp.image_prompt_plot_state (planner LLM 在 shot JSON 中输出)
+      const charDesc = charRefs.map(c => {
+        const look = c.appearancePermanent ||
+          c.description ||
+          c.personality ||
+          (() => {
+            const roleLower = (c.role || c.name || '').toLowerCase()
+            if (roleLower.includes('男') || roleLower.includes('man') || roleLower.includes('male')) return '男性'
+            if (roleLower.includes('女') || roleLower.includes('woman') || roleLower.includes('female')) return '女性'
+            return '人物'
+          })()
+        // ★ msg-20261208-029: 非人角色豁免 (默认关) —— 标记为非人的角色不注入角色美学正向 token。
+        //   ★ 只作用【镜头图 imagePrompt】这一条链路; 同文件的 videoPrompt (charRoles) 一个字没动。
+        const charAestheticTokens = c.isNonHuman ? '' : characterAestheticTokens
+        return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${charAestheticTokens ? '，' + charAestheticTokens : ''}`
+      }).join('；')
+
+      // 场景参考图
+      const sceneImgRef = scene?.imageUrl ? `参考图:场景[${scene.location} · ${scene.imageUrl}]，` : ''
+      // H3 感知 hint
+      const h3ImageHint = isH3
+        ? '下游视频模型:H3 — 此图为分镜首/尾帧参考；构图需稳定单一主体+半身/全身景别+自然光影+与本集画风一致;避免极端运镜、动作模糊、文字水印、多余人物。'
+        : ''
+      const sceneLight = scene?.prompt
+        ? `场景:${scene.location}${scene.time}，${scene.prompt}`
+        : `地点:${sp.location}，时间:${sp.time}`
+      // V3 治本 (PM msg-20261010-002): imagePrompt 拼接顺序 — 角色永久外貌 + 场景环境 +
+      //   LLM 输出的 5 维 enum 结构化对象 (salvageImagePromptPermanent 清洗 enum 边界外的字符) +
+      //   LLM 输出的 plot_state 段 (V2 free-text string) +
+      //   V3 fallback 时 salvage 移到 plot_state 的内容 (拼到 llmPlotState 后面)
+      const { imagePromptPermanent: cleanedPermanent, plotState: salvagePlotState } =
+        salvageImagePromptPermanent(sp.image_prompt_permanent, { episodeId, shotNumber: sp.shot_number })
+      const llmPermanentText = cleanedPermanent ? permanentToText(cleanedPermanent) : ''
+      const llmPlotState = `${sp.image_prompt_plot_state?.trim() || ''}${salvagePlotState ? (sp.image_prompt_plot_state ? ' | ' : '') + salvagePlotState : ''}`
+      const imagePrompt = `${charDesc}。${sceneImgRef}${sceneLight}。${llmPermanentText}${llmPermanentText ? '。' : ''}${sp.description}。${llmPlotState}${llmPlotState ? '。' : ''}${stylePreset.positiveShotTokens}，${sp.atmosphere || ''}，${h3ImageHint}no text, no watermark`
+
+      // H3 三段式 video_prompt 构造(对齐 backend/src/agents/index.ts storyboard_breaker DEFAULT_PROMPTS):
+      //   1) Integrated multimodal description + 5D(景别/焦距/运镜/景深/视角) + 时间戳 <n>X-Ys</n>(s 缩写)
+      //   2) Overall soundscape — 无 diegetic 音效时显式 'none'
+      //   3) Non-diegetic music — 缺省用 atmosphere 兜底,无则 'none'
+      const escapeXml = (s: string) =>
+        s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+
+      const shotTypeEn = H3_SHOT_TYPE_MAP[sp.shot_type] || 'MS'
+      const movementEn = resolveMovementEn(sp.movement)
+      const angleEn = H3_ANGLE_MAP[sp.angle] || 'eye-level'
+      const focal = H3_FOCAL_BY_SHOT[shotTypeEn] || '50mm(中焦)'
+      const depth = H3_DEPTH_BY_SHOT[shotTypeEn] || 'standard f/4'
+
+      const durationSec = sp.duration || 10
+      const segments = Math.ceil(durationSec / 3)
+      const segs = Array.from({ length: segments }, (_, i) => {
+        const start = i * 3
+        const end = Math.min((i + 1) * 3, durationSec)
+        return `<n>${start}-${end}s</n>`  // 修 commit 1f1b944 P1: 秒 → s 缩写
+      }).join('')
+
+
+      const dialogueInline = sp.dialogue ? ` 开口:'${escapeXml(sp.dialogue)}'` : ''
+      const resultInline = sp.result ? ` Ends with ${sp.result}.` : ''
+      // 角色 6 维外貌注入 — 对齐 planner prompt 5 规则「video_prompt 中提到角色时必须复制 6 维描述」,
+      //   之前只 imagePrompt 注入了 ${charDesc}, videoPrompt 漏了, H3 模型只能靠 first_frame 参考图保持一致性 → 换脸/换体型
+      //   修复: integrated 段开头插入 charRoles (角色名 + 外貌), 让 H3 模型在动起来之前明确知道角色长什么样
+      // 注意: 用 escapeXml 转义以防 character.appearance_permanent 里有 < / > / ' 等特殊字符 (V2 治本 msg-20261010-001)
+      // QA ISSUE-003 (msg-20260920-006): charRefs 为空时 charRoles='', integrated 开头会变
+      //   '延续上一镜末帧构图. . ${segs}...', 多一个 '. ', 格式丑但不崩.
+      //   修复: 用 charRolesPrefix 判断, 空时不加这个 '. '
+      // 2026-09-24 PM msg-20260924-002: 镜头图 videoPrompt 拼接 — 永久外貌 (PERMANENT) + 按 sp.intent_function 拼剧情态 (PLOT_STATE)
+      //   字段优先级: appearancePermanent > appearance (deprecated 兼容) > description > personality
+      //   plot_state JSON parse 失败 → fallback 只用 PERMANENT (不影响生图)
+      // V2 治本 (PM msg-20261010-001): 跟 imagePrompt 同源 — 角色外观兜底只读 PERMANENT 列
+      //   不再读 c.appearance / c.appearancePlotState (两列都已 DROP/RENAME)
+      //   plot_state 来源改走 sp.video_prompt_plot_state (planner LLM 输出)
+      const charRoles = charRefs.map(c => {
+        const look = c.appearancePermanent || c.description || c.personality || '人物'
+        return `${escapeXml(c.name)}永久外貌(年龄/脸型/发色/体型/服装,仅参考立绘不重复 plot 道具/高潮动作):${escapeXml(look)}${characterAestheticTokens ? '，' + characterAestheticTokens : ''}`
+      }).join('；')
+      const charRolesPrefix = charRoles ? `${charRoles}. ` : ''
+      // V2 治本: integrated 段在 permanent (LLM 决定) + plot_state (LLM 决定) 之间物理分隔
+      const vidPermanent = sp.video_prompt_permanent?.trim() || ''
+      const vidPlotState = sp.video_prompt_plot_state?.trim() || ''
+      const integrated = `延续上一镜末帧构图. ${charRolesPrefix}${segs}<location>${sp.location}</location>${sp.time}, ${shotTypeEn} ${focal}, ${angleEn}, ${movementEn}, ${depth}. ${vidPermanent}${vidPermanent ? '. ' : ''}${sp.action}${dialogueInline}.${vidPlotState}${vidPlotState ? '. ' : ''}${resultInline}`.replace(/\s+/g, ' ').trim()
+      // H3 官方规范 (skills/storyboard_breaker/h3-official-prompt/fl2va.md):
+      //   - Overall soundscape: 无环境音/音效时显式写 'N/A',不要 'none'
+      //   - Non-diegetic music: 描述必须用配器/速度/节奏/动态变化,
+      //     不能用抽象情绪词 (比如 '情绪铺垫') — atmosphere 不是音乐描述,
+      //     H3 看到抽象词会自由发挥,产生不可控的随机音频
+      // 2026-09-10 fix: 把 'none' 改成 'N/A' (H3 官方关键字),
+      //   music 兜底只允许 'N/A',不允许拿 atmosphere 当音乐描述
+      const soundscape = sp.sound_effect?.trim() || 'N/A'
+      const music = sp.bgm_prompt?.trim() || 'N/A'
+
+      const videoPrompt =
+        `Integrated multimodal description:\n${integrated}\n\n` +
+        `Overall soundscape:\n${soundscape}\n\n` +
+        `Non-diegetic music:\n${music}`
+
+      const cleanedImage = applyQualityChecklist(imagePrompt, 'image').cleaned
+      const cleanedVideo = applyQualityChecklist(videoPrompt, 'video').cleaned
+      // 2026-09-10: 只对 integrated 段做事件密度检查, 避免 soundscape/music 描述里的句号被算成事件
+      const densityInput = cleanedVideo.split(/\n\n(?:Overall|non[\s_-]+diegetic)[\s_-]+(?:soundscape|music)[\s_-]*:/i)[0]
+      const densityResult = validateEventDensity(densityInput)
+      const safetyResult = checkPromptSafety(cleanedImage, 'image')
+
+      const res = tx.insert(schema.storyboards).values({
+        episodeId,
+        storyboardNumber: sp.shot_number,
+        title: `镜头#${sp.shot_number}`,
+        shotType: sp.shot_type,
+        angle: sp.angle,
+        movement: sp.movement,
+        location: sp.location,
+        time: sp.time,
+        action: sp.action,
+        dialogue: autoFillSpeakerFromScript(sp.dialogue, scriptContent),
+        description: sp.description,
+        result: sp.result,
+        atmosphere: sp.atmosphere,
+        imagePrompt: safetyResult.cleaned,
+        videoPrompt: cleanedVideo,
+        // V2 治本 (msg-20261010-001): shot 瞬时剧情态单独存, 拼接源头已分 PERMANENT + PLOT_STATE 两段
+        imagePromptPlotState: llmPlotState || null,
+        videoPromptPlotState: vidPlotState || null,
+        // V3 治本 (msg-20261010-002): image_prompt_permanent 列存结构化 5 维 enum JSON
+        //   老 shot NULL 兼容 (V3 起的 shot 才写); 老 column imagePrompt 仍存拼好的 string 向后兼容
+        imagePromptPermanent: cleanedPermanent ? JSON.stringify(cleanedPermanent) : null,
+        bgmPrompt: music,
+        soundEffect: soundscape,
+        sceneId: sp.scene_id,
+        duration: sp.duration || 10,
+        negativePrompt: autoNegativePrompt,
+        eventDensity: densityResult.density,
+        eventList: densityResult.events.length ? JSON.stringify(densityResult.events) : '',
+        promptOriginal: safetyResult.flagged ? imagePrompt : '',
+        safetyFlagged: safetyResult.flagged ? 1 : 0,
+        safetyNotes: safetyResult.notes.length ? JSON.stringify(safetyResult.notes) : '',
+        createdAt: ts, updatedAt: ts,
+      }).run()
+      syncStoryboardCharacters(Number(res.lastInsertRowid), sp.character_ids || [], tx)
+      // V2 治本 (msg-20261010-001): shot prompt 拼接完成 log, hasPlotState 让 QA 排查 plot_state 污染
+      logTaskProgress('StoryboardTool', 'shot-prompt-assembled', {
+        episodeId,
+        shotNumber: sp.shot_number,
+        sceneId: sp.scene_id,
+        characterIds: sp.character_ids || [],
+        promptLength: imagePrompt.length,
+        hasPlotState: !!llmPlotState,
+      })
+      onProgress?.({ shot: sp.shot_number, total: shot_plan.length, status: 'writing' })
+      totalDuration += sp.duration || 10
+      if (densityResult.suggestion) {
+        densityWarnings.push({
+          shot_number: sp.shot_number,
+          density: densityResult.density,
+          suggestion: densityResult.suggestion,
+          events: densityResult.events,
+        })
+      }
+      if (safetyResult.flagged) {
+        safetyWarnings.push({
+          shot_number: sp.shot_number,
+          flagged: true,
+          notes: safetyResult.notes,
+        })
+      }
+    }
+  })
   // Σ 收敛 (Phase 2 C): 当 Σ 超过 target × tolerance, 按比例缩放非钩子镜头
   //   注意: 钩子镜 (idx=0, idx=last 且 cliffhanger) 保留时长不被压
   // ★ Sprint 47 T5 (PM msg-20261115-188): 每镜台词 floor (硬下界) —— 缩放不得把某镜压到装不下台词
