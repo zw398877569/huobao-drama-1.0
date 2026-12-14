@@ -270,7 +270,38 @@ export interface PhrasingViolation {
   phrase: string
 }
 
-/** 扫出 AC3 的两类违禁措辞 */
+/**
+ * ★ msg-20261214-004 (AC2): 段头表 —— 用来按【段落类型】判定措辞禁令的适用范围。
+ *   · 音效段（overall_soundscape / 整体音效 / 音效 / 环境音 / 声音）⇒ 其中的
+ *     『continue throughout the shot』是【合法的环境音贯穿全镜】描述 ⇒ 豁免持续性措辞判定;
+ *   · 其余段（subject_definitions / detailed_description / non_diegetic_music / 画面描述 …）
+ *     ⇒ 【人物动作描述】里的持续性措辞仍然判红。
+ *   ★ 没识别出任何段头（中文 general 模板的整段式提示词）⇒ 整段按【非音效段】处理 ⇒ 判定不放松。
+ */
+const SOUND_SECTION_HEADER_RE = /^\s*(?:overall_soundscape|整体音效|音效|环境音|声音)\s*[:：]/i
+const OTHER_SECTION_HEADER_RE = /^\s*(?:subject_definitions|detailed_description|non_diegetic_music|整体描述|画面描述|动作|action)\s*[:：]/i
+
+/**
+ * ★ AC2: 取出【非音效段】的文本（音效段豁免持续性措辞判定）。
+ *   ★ 段头行本身不参与判定；音效段内的所有行都被排除。
+ */
+export function extractNonSoundSections(text: string | null | undefined): string {
+  const lines = String(text || '').split('\n')
+  let inSound = false
+  const kept: string[] = []
+  for (const line of lines) {
+    if (SOUND_SECTION_HEADER_RE.test(line)) { inSound = true; continue }
+    if (OTHER_SECTION_HEADER_RE.test(line)) { inSound = false; kept.push(line); continue }
+    if (!inSound) kept.push(line)
+  }
+  return kept.join('\n')
+}
+
+/**
+ * 扫出 AC3 的两类违禁措辞。
+ * ★ msg-20261214-004 (AC2): 【持续性措辞】只查非音效段（音效段豁免）;
+ *   【遮挡放大措辞】仍然全文判（与段落无关）。
+ */
 export function scanForbiddenPhrasing(text: string | null | undefined): PhrasingViolation[] {
   const s = String(text || '')
   const out: PhrasingViolation[] = []
@@ -278,11 +309,24 @@ export function scanForbiddenPhrasing(text: string | null | undefined): Phrasing
     const m = s.match(re)
     if (m) out.push({ kind: 'occlusion-amplify', phrase: m[0] })
   }
+  const nonSound = extractNonSoundSections(s)
   for (const re of FORCED_CONTINUOUS_PATTERNS) {
-    const m = s.match(re)
+    const m = nonSound.match(re)
     if (m) out.push({ kind: 'forced-continuous', phrase: m[0] })
   }
   return out
+}
+
+/**
+ * ★ msg-20261214-004 (AC1): 本镜地点 —— 优先本镜 location, 空则兜底【本镜所在场景】的 location。
+ *   ★ 为什么: ep42 实测 32/32 镜的 location 字段为空 ⇒ <location> 标记 0/32 ⇒ H3 拿不到地点;
+ *     agent 落库路径本来就有这个兜底 (storyboard-tools.ts), planner 路径补齐同一口径。
+ */
+export function resolveShotLocation(
+  shotLocation: string | null | undefined,
+  sceneLocation: string | null | undefined,
+): string {
+  return String(shotLocation || '').trim() || String(sceneLocation || '').trim()
 }
 
 /**

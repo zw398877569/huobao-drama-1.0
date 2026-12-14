@@ -92,6 +92,8 @@ import { detectUnnamedVisiblePresence } from '../utils/shot-unnamed-presence.js'
 // ★ msg-20261205-016: 过渡镜 permanent 剔人物外貌项 + 拆解链路产镜级道具关联 (都是零 import 纯函数)
 import { stripTransitionPersonAppearanceTraits } from '../utils/transition-permanent-traits.js'
 import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
+// ★ msg-20261214-004 (AC1): 本镜地点兜底（location 空 ⇒ 取本镜所在场景的 location）
+import { resolveShotLocation } from '../utils/video-camera-timeline.js'
 import {
   applyDurationPolicy,
   resolveShotDurationSec,
@@ -1862,8 +1864,13 @@ export async function runStep3(opts: {
     // ── Sprint 19: prompt 组装交给模板 (general 模板 = 重构前的逐字搬家) ──
     //   通用层 (character_ids 恢复 / dialogue 规范化 / 道具时序校验) 在上面算完, 这里只传数据。
     //   Sprint 20 的 H3 模板会在这里换成自己的组装方式, 通用逻辑不用动。
+    // ★ msg-20261214-004 (AC1): <location> 标记要每镜都有 ——
+    //   本镜 location 为空时兜底取【本镜所在场景】的 location（与 agent 落库路径 storyboard-tools.ts 同口径）。
+    //   ep42 实测: 32/32 镜的 location 字段为空 ⇒ <location> 标记 0/32 ⇒ H3 拿不到地点。
+    const sceneLocation = String(ctx.scenes.find((s) => s.id === det.scene_id)?.location || '').trim()
+    const effectiveLocation = resolveShotLocation(det.location, sceneLocation)
     const assembleInput = {
-      shot: det,
+      shot: effectiveLocation === String(det.location || '').trim() ? det : { ...det, location: effectiveLocation },
       prevShot: idx > 0 ? validatedDetails[idx - 1] : null,
       dialogue: dialogueText,
       characters: characterIds
@@ -1924,7 +1931,7 @@ export async function runStep3(opts: {
         shotType: det.shot_type || '',
         angle: det.angle || '',
         movement: det.movement || '',
-        location: det.location || '',
+        location: effectiveLocation,
         time: det.time || '',
         action: det.action || '',
         dialogue: dialogueText,
