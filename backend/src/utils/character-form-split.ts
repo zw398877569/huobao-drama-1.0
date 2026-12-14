@@ -210,3 +210,95 @@ export function scrubSegmentOnlyTraits(
   }
   return { traits: keep, moved }
 }
+
+/** ★ PM 补充口径 (msg-20261214-006): 提取工具交给我们的【原始条目】形态（name 裸 z.string()） */
+export interface CharacterFormInput {
+  name?: string | null
+  role?: string | null
+  description?: string | null
+  personality?: string | null
+  permanent_traits?: Array<{ category: string; value: string }> | null
+  permanent_outfit?: string[] | null
+  form_of?: string | null
+  form_label?: string | null
+  form_switch_evidence?: string | null
+}
+
+/** 生效的角色条目（落库用） */
+export interface EffectiveCharacterEntry {
+  name: string
+  role: string
+  description: string
+  personality: string
+  permanent_traits: Array<{ category: string; value: string }>
+  permanent_outfit: string[]
+  /** 是不是形态条目 */
+  isForm: boolean
+  /** 形态标签（形态条目才有） */
+  formLabel: string | null
+  /** 形态切换点证据（形态条目才有） */
+  formSwitchEvidence: string | null
+}
+
+export interface EffectiveCharacterEntriesResult {
+  /** 生效条目（名字已由代码层拼好） */
+  entries: EffectiveCharacterEntry[]
+  /** 被合并掉的形态条目（附原因） */
+  merged: Array<{ name: string; reason: string }>
+  /** 每个基准实体的判定 */
+  groups: FormSplitGroup[]
+}
+
+/**
+ * ★ 真实链路的映射（提取工具直接用它 ⇒ 断言能跑同一条链路）:
+ *   ① 形态条目的【最终名字由代码层拼】(`<基准名>·<形态标签>`) ⇒ LLM 填的 name 被【忽略】,
+ *      形态后缀不靠 LLM 自觉 (PM 补充口径 ①);
+ *   ② 形态条目的【身份/去重依据】= form_of + form_label ⇒ 与 LLM 是否拼名无关 (PM 补充口径 ②);
+ *   ③ 形态切换证据与形态特征写 description; 『仅某段可见』这类剧情状态从 permanent_traits 挪出 (AC3)。
+ */
+export function buildEffectiveCharacterEntries(input: CharacterFormInput[]): EffectiveCharacterEntriesResult {
+  const list = (input || []).filter(Boolean)
+  const candidates: CharacterFormCandidate[] = list.map((c: any) => ({
+    name: String(c.name || '').trim(),
+    formOf: c.form_of ?? null,
+    formLabel: c.form_label ?? null,
+    formSwitchEvidence: c.form_switch_evidence ?? null,
+    traits: Array.isArray(c.permanent_traits) ? c.permanent_traits : null,
+    description: c.description ?? null,
+  }))
+  const decision = decideCharacterFormSplit(candidates)
+  const entries: EffectiveCharacterEntry[] = []
+  for (const kept of decision.kept) {
+    const src = list.find((c: any) => {
+      const sameForm = isFormVariant(kept)
+        ? String(c.form_of || '').trim() === String(kept.formOf || '').trim()
+          && String(c.form_label || '').trim() === String(kept.formLabel || '').trim()
+        : String(c.name || '').trim() === String(kept.name || '').trim()
+      return sameForm
+    }) || (kept as any)
+    const form = isFormVariant(kept)
+    // ★ 形态条目: 名字【由代码层拼】⇒ LLM 写的 name 被忽略（形态后缀不靠 LLM 自觉）
+    const name = form
+      ? formVariantName(String(kept.formOf || '').trim(), String(kept.formLabel || '').trim())
+      : String(src.name || '').trim()
+    const scrubbed = scrubSegmentOnlyTraits(Array.isArray(src.permanent_traits) ? src.permanent_traits : null)
+    const parts = [String(src.description || '').trim()]
+    if (form) {
+      const ev = String(kept.formSwitchEvidence || '').trim()
+      if (ev) parts.push(`[形态切换]: ${ev}`)
+    }
+    for (const mv of scrubbed.moved) parts.push(`[形态特征·仅本形态]: ${mv}`)
+    entries.push({
+      name,
+      role: String(src.role || ''),
+      description: parts.filter(Boolean).join(' / '),
+      personality: String(src.personality || ''),
+      permanent_traits: scrubbed.traits,
+      permanent_outfit: Array.isArray(src.permanent_outfit) ? src.permanent_outfit : [],
+      isForm: form,
+      formLabel: form ? String(kept.formLabel || '').trim() : null,
+      formSwitchEvidence: form ? String(kept.formSwitchEvidence || '').trim() : null,
+    })
+  }
+  return { entries, merged: decision.merged, groups: decision.groups }
+}

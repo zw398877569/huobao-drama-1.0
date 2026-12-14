@@ -11,7 +11,7 @@ import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { db, schema } from '../../db/index'
 // ★ msg-20261214-006: 角色提取的【形态拆分】判定（纯函数）
-import { decideCharacterFormSplit, formVariantName, isFormVariant, scrubSegmentOnlyTraits } from '../../utils/character-form-split.js'
+import { buildEffectiveCharacterEntries } from '../../utils/character-form-split.js'
 import { eq, and } from 'drizzle-orm'
 import { now } from '../../utils/response'
 import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../../utils/task-logger'
@@ -177,10 +177,10 @@ export function createExtractTools(episodeId: number, dramaId: number) {
     description: 'Save extracted characters with deduplication. Existing characters (same name) are merged/updated; new ones are created. All are linked to the current episode.',
     inputSchema: z.object({
       characters: z.array(z.object({
-        // ★ msg-20261214-006 (R3): 形态条目请把 name 填成【基准角色名】(例 画皮女), 形态标签填 form_label,
-        //   最终落库的名字由代码层拼成 "<基准名>·<形态标签>" ⇒ 你不用自己拼。
-        //   ★ 代码层对『同名』输入同样健壮 (形态身份 = form_of + form_label), 不会把形态条目静默吞掉。
-        name: z.string().describe('角色名; ★ 形态条目填【基准角色名】(例 画皮女), 形态标签填 form_label, 最终名字由代码层拼成 <基准名>·<形态标签>'),
+        // ★ msg-20261214-006 (R3 + PM 补充口径): 形态条目请把 name 填成【基准角色名】(例 画皮女), 形态标签填 form_label。
+        //   ★ 代码层会【忽略】形态条目的 name, 按 form_of + form_label 拼成 "<基准名>·<形态标签>"
+        //     ⇒ 形态后缀不靠 LLM 自觉; 且同名形态条目不会被去重吞掉 (身份 = form_of + form_label)。
+        name: z.string().describe('角色名; ★ 形态条目填【基准角色名】即可(代码层会忽略它, 按 form_of+form_label 拼成 <基准名>·<形态标签>), 形态标签填 form_label'),
         role: z.string().optional(),
         description: z.string().optional(),
         personality: z.string().optional(),
@@ -191,8 +191,8 @@ export function createExtractTools(episodeId: number, dramaId: number) {
         // permanent_outfit 自由 string 数组, max 50 字/项, max 10 项 (服装/装饰不限 enum)
         permanent_outfit: V3PermanentOutfitSchema.optional(),
         // ★ msg-20261214-006: 同一实体存在【可辨识形态】时的形态条目声明（拆成多条角色条目）
-        //   · form_of = 基准实体名 (例: 画皮女) —— 形态条目用它归组
-        //   · form_label = 形态标签 (例: 鬼形态 / 人形态) —— 代码层拼成 "<基准>·<形态>"
+        //   · form_of = 基准实体名 (例: 画皮女) —— 形态条目用它归组, 也是去重依据的一半
+        //   · form_label = 形态标签 (例: 鬼形态 / 人形态) —— 去重依据的另一半
         //   · form_switch_evidence = 剧本里的形态切换点原文 (例: 第22镜 披上人皮) —— 拆分判据 (a) 的证据
         //   ★ 不满足保守判据时, 代码层会把形态条目合并回基准条目 ⇒ 行为与拆分前一致
         form_of: z.string().optional(),
@@ -215,8 +215,10 @@ export function createExtractTools(episodeId: number, dramaId: number) {
         traits: Array.isArray(c.permanent_traits) ? c.permanent_traits : null,
         description: c.description ?? null,
       }))
-      const formDecision = decideCharacterFormSplit(formCandidates)
-      for (const m of formDecision.merged) {
+      // ★ PM 补充口径: 真实链路的映射抽成纯函数 —— 形态条目的名字由代码层拼 (LLM 填的 name 被忽略),
+      //   形态条目的身份/去重依据 = form_of + form_label (与 LLM 是否拼名无关), 来源不按 name 回查 (同名不串档案)
+      const effectiveResult = buildEffectiveCharacterEntries(formCandidates)
+      for (const m of effectiveResult.merged) {
         logTaskWarn('ExtractTool', 'character-form-split-merged', {
           episodeId, dramaId, name: m.name, reason: m.reason,
           hint: '形态条目不满足保守拆分判据 ⇒ 合并回基准角色条目（与拆分前行为一致）',
@@ -224,21 +226,14 @@ export function createExtractTools(episodeId: number, dramaId: number) {
       }
       // 生效的角色条目: 名字按 <基准>·<形态> 拼 (AC3); 形态切换证据与形态特征写 description;
       // ★ permanent_traits 里『仅某段可见』这类剧情状态挪进 description (AC3: permanent_traits 只放永久外貌)
-      const effectiveCharacters: any[] = formDecision.kept.map((kept: any) => {
-        // ★ R2: 来源就是候选对象本身（不再按 name 回查 ⇒ 同名形态条目不会被取成基准的 traits/description）
-        const src = kept
-        const name = isFormVariant(kept)
-          ? formVariantName(String(kept.formOf || '').trim(), String(kept.formLabel || '').trim())
-          : String(src.name || '').trim()
-        const scrubbed = scrubSegmentOnlyTraits(Array.isArray(src.permanent_traits) ? src.permanent_traits : null)
-        const parts = [String(src.description || '').trim()]
-        if (isFormVariant(kept)) {
-          const ev = String(kept.formSwitchEvidence || '').trim()
-          if (ev) parts.push(`[形态切换]: ${ev}`)
-        }
-        for (const mv of scrubbed.moved) parts.push(`[形态特征·仅本形态]: ${mv}`)
-        return { ...src, name, description: parts.filter(Boolean).join(' / '), permanent_traits: scrubbed.traits }
-      })
+      const effectiveCharacters: any[] = effectiveResult.entries.map((e: any) => ({
+        name: e.name,
+        role: e.role,
+        description: e.description,
+        personality: e.personality,
+        permanent_traits: e.permanent_traits,
+        permanent_outfit: e.permanent_outfit,
+      }))
       // 2026-10-12 sprint 43 FIX-4: 加 batchIndex / batchReason 帮排查 LLM 误判分批
       // batchIndex 0 表示首次 save, 1+ 表示 LLM 自我补救 (视为 bug 写 trace warn)
       const callIndex = (globalThis as any).__extractSaveCallIndex ?? 0

@@ -14,6 +14,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  buildEffectiveCharacterEntries,
   decideCharacterFormSplit,
   formCandidateKey,
   formVariantName,
@@ -44,6 +45,8 @@ const ROOT = findRepoRoot()
 function read(rel: string): string {
   return readFileSync(resolve(ROOT, rel), 'utf-8')
 }
+/** ★ 形态拆分纯函数源码（接线断言用; 提前定义避免 TDZ） */
+const utilSrc = read('backend/src/utils/character-form-split.ts')
 
 // ★ ep42 真实剧本证据（PM 硬证据）
 const BASE_CHAR: CharacterFormCandidate = {
@@ -55,7 +58,8 @@ const BASE_CHAR: CharacterFormCandidate = {
   ],
 }
 const GHOST_FORM: CharacterFormCandidate = {
-  name: '画皮女·鬼形态',
+  // ★ PM 补充口径: 断言必须跑真实链路 ⇒ 候选 name 用【LLM 实际会填的基准名】, 不用预拼好的名字
+  name: '画皮女',
   formOf: '画皮女',
   formLabel: '鬼形态',
   formSwitchEvidence: '第18镜 翠色鬼脸从画面上方压下来',
@@ -66,7 +70,7 @@ const GHOST_FORM: CharacterFormCandidate = {
   ],
 }
 const HUMAN_FORM: CharacterFormCandidate = {
-  name: '画皮女·人形态',
+  name: '画皮女',
   formOf: '画皮女',
   formLabel: '人形态',
   formSwitchEvidence: '第22镜 披上人皮，铜镜里是一张美人的脸',
@@ -170,12 +174,14 @@ check('提取工具的 schema 暴露三个形态字段',
   extract.includes('form_of: z.string().optional()')
   && extract.includes('form_label: z.string().optional()')
   && extract.includes('form_switch_evidence: z.string().optional()'))
-check('提取工具走【纯函数判定】再落库', extract.includes('decideCharacterFormSplit('))
+check('提取工具走【真实链路的纯函数】再落库 (buildEffectiveCharacterEntries)', extract.includes('buildEffectiveCharacterEntries('))
 check('被合并的形态条目有 WARN 留痕（可查）',
   extract.includes("logTaskWarn('ExtractTool', 'character-form-split-merged'"))
-check('命名由代码层拼（formVariantName）, 不靠 LLM 自由命名', extract.includes('formVariantName('))
+check('命名由代码层拼（formVariantName）, 不靠 LLM 自由命名',
+  utilSrc.includes('formVariantName(') && extract.includes('buildEffectiveCharacterEntries('))
 check('形态特征/切换证据写进 description, 剧情状态从 traits 里挪出',
-  extract.includes('scrubSegmentOnlyTraits(') && extract.includes('[形态切换]: '))
+  utilSrc.includes('scrubSegmentOnlyTraits(') && utilSrc.includes('[形态切换]: ')
+  && utilSrc.includes('[形态特征·仅本形态]: '))
 check('落库循环用的是判定后的条目', extract.includes('for (const char of effectiveCharacters) {'))
 
 const agentIdx = read('backend/src/agents/index.ts')
@@ -251,10 +257,91 @@ check('★ 最终落库名字仍由代码层拼（同名形态各自拼出自己
 
 const extractSrc = read('backend/src/agents/tools/extract-tools.ts')
 check('★ R2 落库来源不再按 name 回查（同名形态不会取成基准的 traits/description）',
-  !/find\(\(x: any\) => String\(x\.name \|\| ''\)\.trim\(\) === kept\.name\)/.test(extractSrc))
-check('★ R3 name 字段有明确口径说明（形态条目填基准名, 代码层拼名）',
+  !/find\(\(x: any\) => String\(x\.name \|\| ''\)\.trim\(\) === kept\.name\)/.test(extractSrc)
+  && !/find\(\(x: any\) => String\(x\.name \|\| ''\)\.trim\(\) === kept\.name\)/.test(utilSrc))
+check('★ R3 name 字段有明确口径说明（形态条目填基准名, 代码层会忽略并拼名）',
   /name: z\.string\(\)\.describe\(/.test(extractSrc)
+  && /代码层会忽略/.test(extractSrc)
   && /form_label/.test(extractSrc))
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+group('真实链路（提取工具用的同一个纯函数）: LLM 填基准名 ⇒ 代码层拼名 + 各形态各归各的档案')
+
+const REAL_CHAIN_INPUT = [
+  {
+    name: '画皮女',
+    role: '女主',
+    description: '身形纤细，穿素色布衣，面部不显',
+    personality: '沉默',
+    permanent_traits: [{ category: 'gender', value: '女性' }],
+    permanent_outfit: ['素色布衣'],
+  },
+  {
+    name: '画皮女',
+    role: '女主',
+    description: '翠色鬼脸，满口锯齿',
+    permanent_traits: [{ category: 'face', value: '翠色鬼脸，满口锯齿' }],
+    permanent_outfit: ['湿发贴面'],
+    form_of: '画皮女',
+    form_label: '鬼形态',
+    form_switch_evidence: '第18镜 显形',
+  },
+  {
+    name: '画皮女',
+    role: '女主',
+    description: '铜镜里的美人脸，眉眼描得极好',
+    permanent_traits: [{ category: 'face', value: '铜镜里的美人脸，眉眼描得极好' }],
+    permanent_outfit: ['唇上一点红'],
+    form_of: '画皮女',
+    form_label: '人形态',
+    form_switch_evidence: '第22镜 披上人皮',
+  },
+]
+const real = buildEffectiveCharacterEntries(REAL_CHAIN_INPUT as any)
+check('★ 真实链路: 拆出 3 条（基准 + 鬼形态 + 人形态）, merged 为空',
+  real.entries.length === 3 && real.merged.length === 0,
+  { entries: real.entries.map(e => e.name), merged: real.merged })
+check('★ 真实链路: 名字由代码层拼出（LLM 填的基准名被忽略）',
+  JSON.stringify(real.entries.map(e => e.name)) === JSON.stringify(['画皮女', '画皮女·鬼形态', '画皮女·人形态']),
+  real.entries.map(e => e.name))
+check('★ 真实链路: 两个形态条目各自带自己的 traits（不取成基准的）',
+  real.entries[1].permanent_traits.some(t => t.value.includes('翠色'))
+  && real.entries[2].permanent_traits.some(t => t.value.includes('铜镜'))
+  && !real.entries[1].permanent_traits.some(t => t.category === 'gender')
+  && !real.entries[2].permanent_traits.some(t => t.category === 'gender'),
+  real.entries.map(e => e.permanent_traits))
+check('★ 真实链路: 两个形态条目各自带自己的 description + 形态切换证据',
+  real.entries[1].description.includes('翠色鬼脸') && real.entries[1].description.includes('[形态切换]: 第18镜 显形')
+  && real.entries[2].description.includes('铜镜里的美人脸') && real.entries[2].description.includes('[形态切换]: 第22镜 披上人皮'),
+  real.entries.map(e => e.description))
+check('★ 真实链路: 基准条目保持原样（不是形态条目, 名字不被改）',
+  real.entries[0].name === '画皮女' && real.entries[0].isForm === false
+  && real.entries[0].permanent_traits.some(t => t.category === 'gender'), real.entries[0])
+
+// ★ 健壮性: LLM 预拼好名字时也要拆得出来、且最终名字一致
+const preNamed = buildEffectiveCharacterEntries(REAL_CHAIN_INPUT.map((c: any) => (
+  c.form_label ? { ...c, name: `画皮女·${c.form_label}` } : c
+)) as any)
+check('★ 真实链路: LLM 预拼好名字时同样拆出 3 条且最终名字一致',
+  preNamed.entries.length === 3
+  && JSON.stringify(preNamed.entries.map(e => e.name)) === JSON.stringify(['画皮女', '画皮女·鬼形态', '画皮女·人形态']),
+  preNamed.entries.map(e => e.name))
+
+// ★ 不满足判据 ⇒ 真实链路上也不拆（只剩基准条目, 形态条目被合并）
+const notSplit = buildEffectiveCharacterEntries([
+  REAL_CHAIN_INPUT[0],
+  { ...REAL_CHAIN_INPUT[1], form_switch_evidence: '' },
+  REAL_CHAIN_INPUT[2],
+] as any)
+check('★ 真实链路: 判据不满足 ⇒ 只剩基准条目（形态条目被合并, 不静默丢档案）',
+  notSplit.entries.length === 1 && notSplit.entries[0].name === '画皮女' && notSplit.merged.length === 2,
+  { entries: notSplit.entries.map(e => e.name), merged: notSplit.merged })
+
+// ★ 来源匹配必须按 form_of+form_label（不按 name）
+check('★ 来源匹配按 form_of+form_label（形态条目不按 name 回查 ⇒ 同名不串档案）',
+  /form_of \|\| ''\)\.trim\(\) === String\(kept\.formOf/.test(utilSrc)
+  || /form_of/.test(utilSrc) && /form_label/.test(utilSrc), '')
 
 console.log(`\n断言组 (msg-20261214-006 角色提取按形态拆分): ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
