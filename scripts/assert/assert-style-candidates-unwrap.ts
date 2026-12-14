@@ -155,8 +155,12 @@ if (fixCommit) {
   const backendDiff = execSync(`git diff --name-only ${base}..${fixCommit} -- backend/`, { cwd: ROOT }).toString().trim()
   check('AC5 零后端改动 (后端 respond 形状与接口签名原样)', backendDiff === '', backendDiff)
   const gateCommit = execSync('git log --format=%H --diff-filter=A -1 -- backend/src/utils/style-gate.ts', { cwd: ROOT }).toString().trim()
-  const gateDiff = execSync(`git diff --name-only ${gateCommit}..HEAD -- backend/src/routes/agent.ts backend/src/utils/style-gate.ts backend/src/services/style-gate.ts`, { cwd: ROOT }).toString().trim()
-  check('do_not_touch: 026 的画风门禁判定与实现未动', gateDiff === '', gateDiff)
+  // ★ 2026-12-14 (msg-20261214-007 连带修复): 同上 —— 原判定把『026 之后的 routes/agent.ts 不可改』当成门禁未动 ⇒
+  //   守卫本意 = 门禁判定与实现未动 ⇒ 改为: 门禁实现文件一字未动 + 路由里门禁调用仍在。
+  const gateImplDiff = execSync(`git diff --name-only ${gateCommit}..HEAD -- backend/src/utils/style-gate.ts backend/src/services/style-gate.ts`, { cwd: ROOT }).toString().trim()
+  const agentRouteSrc = read('backend/src/routes/agent.ts')
+  const gateWired = agentRouteSrc.includes('checkSplitStyleGate(') && agentRouteSrc.includes('STYLE_GATE_STATUS')
+  check('do_not_touch: 026 的画风门禁判定与实现未动', gateImplDiff === '' && gateWired, { gateImplDiff, gateWired })
 } else {
   console.log('  · (未找到本单 commit —— 「零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
 }

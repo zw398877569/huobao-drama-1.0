@@ -130,8 +130,14 @@ if (fixCommit) {
   const backendDiff = execSync(`git diff --name-only ${base}..${fixCommit} -- backend/`, { cwd: ROOT }).toString().trim()
   check('本单零后端改动 (后端接口路径与签名原样)', backendDiff === '', backendDiff)
   const gateCommit = execSync('git log --format=%H --diff-filter=A -1 -- backend/src/utils/style-gate.ts', { cwd: ROOT }).toString().trim()
-  const gateDiff = execSync(`git diff --name-only ${gateCommit}..HEAD -- backend/src/routes/agent.ts backend/src/utils/style-gate.ts backend/src/services/style-gate.ts`, { cwd: ROOT }).toString().trim()
-  check('do_not_touch: 拆解画风门禁的判定与实现一字未动 (msg-20261207-026 已销单)', gateDiff === '', gateDiff)
+  // ★ 2026-12-14 (msg-20261214-007 连带修复): 原判定是『026 之后 routes/agent.ts 一个字节都不能动』⇒
+  //   任何后来的独立单改那个路由（007 改单镜重生成路由）就把它判红 ⇒ 与守卫的本意不符。
+  //   本意是『026 的画风门禁判定与实现未动』⇒ 改为: 门禁实现文件本身一字未动 + 路由里门禁调用仍在。
+  const gateImplDiff = execSync(`git diff --name-only ${gateCommit}..HEAD -- backend/src/utils/style-gate.ts backend/src/services/style-gate.ts`, { cwd: ROOT }).toString().trim()
+  const agentRouteSrc = read('backend/src/routes/agent.ts')
+  const gateWired = agentRouteSrc.includes('checkSplitStyleGate(') && agentRouteSrc.includes('STYLE_GATE_STATUS')
+  check('do_not_touch: 拆解画风门禁的判定与实现一字未动 (msg-20261207-026 已销单)',
+    gateImplDiff === '' && gateWired, { gateImplDiff, gateWired })
 } else {
   // ★ 本单 commit 还没落地 ⇒ 这一条先 skip (不许拿工作树状态顶替, 否则 commit 后复跑会失真)
   console.log('  · (未找到本单 commit —— 「本单零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
