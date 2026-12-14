@@ -302,3 +302,23 @@ export function buildEffectiveCharacterEntries(input: CharacterFormInput[]): Eff
   }
   return { entries, merged: decision.merged, groups: decision.groups }
 }
+
+/** ★ msg-20261214-008: 形态拆分的【结局分类】—— 让"没产出候选"与"被判据合并掉"两件事可区分、可查。 */
+export type FormSplitOutcome =
+  | 'no-candidates'          // ★ LLM 压根没提形态候选（提取阶段就没拆）
+  | 'merged-not-qualifying'   // ★ 候选提了，但没通过保守判据 ⇒ 被合并回基准条目
+  | 'split'                  // ★ 拆成了多个形态条目
+
+export interface FormSplitOutcomeInput {
+  groups?: FormSplitGroup[]
+  merged?: Array<{ name: string; reason: string }>
+  entries?: unknown[]
+}
+
+/** 按判定结果分类（AC2/AC3: 定位必须能分辨是哪一层丢了形态条目） */
+export function classifyFormSplitOutcome(input: FormSplitOutcomeInput): FormSplitOutcome {
+  const hasFormGroup = (input.groups || []).some(g => (g.names || []).length > 1)
+  if (!hasFormGroup) return 'no-candidates'
+  if ((input.merged || []).length > 0) return 'merged-not-qualifying'
+  return 'split'
+}

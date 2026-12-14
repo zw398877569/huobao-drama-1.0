@@ -11,7 +11,7 @@ import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { db, schema } from '../../db/index'
 // ★ msg-20261214-006: 角色提取的【形态拆分】判定（纯函数）
-import { buildEffectiveCharacterEntries } from '../../utils/character-form-split.js'
+import { buildEffectiveCharacterEntries, classifyFormSplitOutcome } from '../../utils/character-form-split.js'
 import { eq, and } from 'drizzle-orm'
 import { now } from '../../utils/response'
 import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../../utils/task-logger'
@@ -195,9 +195,14 @@ export function createExtractTools(episodeId: number, dramaId: number) {
         //   · form_label = 形态标签 (例: 鬼形态 / 人形态) —— 去重依据的另一半
         //   · form_switch_evidence = 剧本里的形态切换点原文 (例: 第22镜 披上人皮) —— 拆分判据 (a) 的证据
         //   ★ 不满足保守判据时, 代码层会把形态条目合并回基准条目 ⇒ 行为与拆分前一致
-        form_of: z.string().optional(),
-        form_label: z.string().optional(),
-        form_switch_evidence: z.string().optional(),
+        // ★ msg-20261214-008: 字段说明写清【怎么填】+【例子】—— LLM 只看 schema 也会照着填
+        form_of: z.string().optional().describe(
+          '★ 只有【同一实体有可辨识的多种形态】时才填: 基准角色名(例 画皮女)。同一形态只出现一次 ⇒ 不要填。'
+          + '★ 填了就等于告诉代码层"这个条目是某个角色的某个形态", 最终名字会由代码层拼成 <基准名>·<形态标签>。'),
+        form_label: z.string().optional().describe(
+          '★ 形态的短标签(例 鬼形态 / 人形态)。★ name 仍填基准角色名, 不要自己拼后缀。'),
+        form_switch_evidence: z.string().optional().describe(
+          '★ 剧本里【形态切换点】的原文片段(例: 第22镜 铜镜里是一张美人的脸)。★ 必填: 填了它代码层才认为该形态是"剧本里真的切换过"。'),
       })),
     }),
     execute: async ({ characters }) => {
@@ -218,6 +223,21 @@ export function createExtractTools(episodeId: number, dramaId: number) {
       // ★ PM 补充口径: 真实链路的映射抽成纯函数 —— 形态条目的名字由代码层拼 (LLM 填的 name 被忽略),
       //   形态条目的身份/去重依据 = form_of + form_label (与 LLM 是否拼名无关), 来源不按 name 回查 (同名不串档案)
       const effectiveResult = buildEffectiveCharacterEntries(formCandidates)
+      // ★ msg-20261214-008 (AC2): 结局可观测 —— 区分『LLM 没提形态候选』与『候选被判据合并掉』,
+      //   下次排查直接看这条日志, 不用再去翻 LLM 原始输出。
+      const formOutcome = classifyFormSplitOutcome(effectiveResult)
+      if (formOutcome !== 'split') {
+        logTaskWarn('ExtractTool', 'character-form-split-outcome', {
+          episodeId,
+          dramaId,
+          outcome: formOutcome,
+          groups: effectiveResult.groups.map(g => ({ base: g.base, split: g.split, reason: g.reason })),
+          merged: effectiveResult.merged.map(m => ({ name: m.name, reason: m.reason })),
+          hint: formOutcome === 'no-candidates'
+            ? '★ 本次提取【没有产出任何形态候选】⇒ 形态拆分没发生（剧本里没写清形态切换点, 或提示词没让 LLM 提 form_of/form_label）'
+            : '★ 形态候选产出了但没通过保守判据 ⇒ 被合并回基准条目（看 merged 里的 reason）',
+        })
+      }
       for (const m of effectiveResult.merged) {
         logTaskWarn('ExtractTool', 'character-form-split-merged', {
           episodeId, dramaId, name: m.name, reason: m.reason,
