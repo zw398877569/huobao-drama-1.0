@@ -1302,7 +1302,19 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
   return provider.chat(modelName)
 }
 
-export function createAgent(type: string, episodeId: number, dramaId: number, options?: { toolsMode?: 'full' | 'incremental'; textConfigId?: number; modelOverride?: string; voiceCharacterIds?: number[] }): Agent | null {
+export function createAgent(
+  type: string,
+  episodeId: number,
+  dramaId: number,
+  options?: {
+    toolsMode?: 'full' | 'incremental'
+    /** ★ msg-20261214-007: 单镜重生成的目标镜 id ⇒ 工具层限定【只能改这一镜】 */
+    singleShotStoryboardId?: number | null
+    textConfigId?: number
+    modelOverride?: string
+    voiceCharacterIds?: number[]
+  },
+): Agent | null {
   const defaults = DEFAULT_PROMPTS[type]
   if (!defaults) return null
 
@@ -1340,7 +1352,10 @@ export function createAgent(type: string, episodeId: number, dramaId: number, op
     case 'extractor': tools = createExtractTools(episodeId, dramaId); break
     case 'scene_intention': tools = createSceneIntentionTools(episodeId, dramaId); break
     case 'storyboard_breaker': {
-      const allStoryboardTools = createStoryboardTools(episodeId, dramaId)
+      // ★ msg-20261214-007: 增量模式 ⇒ 把目标镜 id 传进工具 ⇒ 只能改被点的那一镜
+      const allStoryboardTools = createStoryboardTools(episodeId, dramaId, {
+        singleShotTargetId: options?.toolsMode === 'incremental' ? (options?.singleShotStoryboardId ?? null) : null,
+      })
       if (options?.toolsMode === 'incremental') {
         // 单镜头增量模式:只保留读上下文 + 单镜头 update,防止 agent 误调 saveStoryboards 全量覆盖
         tools = {

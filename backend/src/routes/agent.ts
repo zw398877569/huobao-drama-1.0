@@ -16,6 +16,8 @@ import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuc
 import { db, schema } from '../db/index.js'
 import { checkSplitStyleGate, STYLE_GATE_STATUS } from '../services/style-gate.js'
 import { eq } from 'drizzle-orm'
+// ★ msg-20261214-007: 单镜重生成的身份判定（纯函数）
+import { resolveSingleShotIdentity } from '../utils/single-shot-regen.js'
 // Sprint 19 (PM msg-20261025-082) Task C: prompt 模板选择
 import {
   getEpisodeTemplateId,
@@ -108,15 +110,31 @@ app.post('/storyboard_breaker/storyboard/:id', async (c) => {
   })
 
   // incremental 模式:createAgent 只暴露 readStoryboardContext + updateStoryboard,防止 agent 误调 saveStoryboards 全量覆盖
-  const agent = createAgent('storyboard_breaker', episode_id, drama_id, { toolsMode: 'incremental' })
+  // ★ msg-20261214-007 (AC1): 把【被点的那一镜】传进 agent ⇒ 工具层限定只能改这一镜
+  const agent = createAgent('storyboard_breaker', episode_id, drama_id, {
+    toolsMode: 'incremental',
+    singleShotStoryboardId: storyboardId,
+  })
   if (!agent) {
     return badRequest(c, 'Agent not found')
   }
+
+  // ★ msg-20261214-007 (AC2): 该镜的身份 —— 拆解层新增的镜(无对应剧本镜号)必须保持身份与位置,
+  //   不得用"剧本第 N 镜"的内容顶替 ⇒ 提示里要写清【以它现有的 description 为依据重生成】。
+  const [targetShot] = db.select().from(schema.storyboards)
+    .where(eq(schema.storyboards.id, storyboardId)).all()
+  const identity = resolveSingleShotIdentity(targetShot)
+  const identityClause = identity.hasScriptCounterpart
+    ? `- 该镜对应剧本第 ${identity.scriptShotNumber} 镜 ⇒ 保持它讲的那一件事(不要换成别的事件)`
+    : `- ★ 该镜是【拆解层新增的镜】(无对应剧本镜号) ⇒ 保持它的身份与位置, 不得用"剧本第 N 镜"的内容顶替;
+       请以它现有的 description 为依据重生成: ${identity.basisDescription || '(空)'}`
 
   const message = `请重新生成本镜头(id=${storyboardId})的所有 17 字段(标题、景别、机位、运镜、地点、时间、动作、结果、氛围、image_prompt、video_prompt、bgm_prompt、sound_effect、description、dialogue、duration、character_ids)。
 
 注意:
 - 这是单镜头增量更新,只能调 update_storyboard 修改 storyboard_id=${storyboardId},不要触碰其他任何镜头
+  (★ 改成别的 storyboard_id 会被工具层直接拒绝)
+${identityClause}
 - 不要凭空创造新的 scene_id,只能从 read_storyboard_context 返回的 scenes 中选
 - character_ids 只能从 read_storyboard_context 返回的角色中选
 - video_prompt 必须把 dialogue 字段所有对白按时间顺序嵌入对应时间段

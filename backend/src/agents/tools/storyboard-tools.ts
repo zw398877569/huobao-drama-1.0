@@ -5,13 +5,15 @@
 import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { db, schema } from '../../db/index'
+// ★ msg-20261214-007: 单镜重生成的作用域/重复内容判定（纯函数）
+import { findDuplicateShotId, resolveSingleShotUpdateScope } from '../../utils/single-shot-regen.js'
 // ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）
 import { positivizeVideoText } from '../../utils/prompt-positivize.js'
 // ★ msg-20261214-002: 重跑整集先清该集旧分镜 (replace_existing 语义) —— 清理只限该集 + 连带清关联行
 import { resetEpisodeStoryboards } from '../../services/episode-storyboard-reset'
 import { eq, and, isNull } from 'drizzle-orm'
 import { now } from '../../utils/response'
-import { logTaskProgress, logTaskSuccess } from '../../utils/task-logger'
+import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../../utils/task-logger'
 import { getPresetByStyle, getStylePreset } from '../../services/negative-prompt-presets'
 import { getCharacterAestheticTokens } from '../../constants/character-aesthetics'
 // Import scene intention analysis function and templates
@@ -139,7 +141,13 @@ function validateStoryboardBindings(episodeId: number, sceneId: number | null | 
 }
 
 
-export function createStoryboardTools(episodeId: number, dramaId: number) {
+export function createStoryboardTools(
+  episodeId: number,
+  dramaId: number,
+  // ★ msg-20261214-007: 单镜重生成模式 ⇒ 限定【只能改被点的那一镜】(防 LLM 改到别的镜上 ⇒ 重复镜/镜序错位)
+  options?: { singleShotTargetId?: number | null },
+) {
+  const singleShotTargetId = options?.singleShotTargetId ?? null
   // 预计算自动反词：按 drama.style 匹配一次，整个会话复用
   // 2026-09-23 PM msg-20260923-002 fix #2: 同时取 drama.characterAesthetic (角色美学独立维度)
   const [drama] = db.select({ style: schema.dramas.style, characterAesthetic: schema.dramas.characterAesthetic })
@@ -459,6 +467,25 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
       duration: z.number().optional(),
     }),
     execute: async ({ storyboard_id, ...fields }) => {
+      // ★ msg-20261214-007 (AC1): 作用域闸门 —— 增量(单镜重生成)模式下只允许改【被点的那一镜】。
+      //   ★ 旧实现只限制了"暴露哪些工具", 没限制"能改哪一镜" ⇒ LLM 能把别的镜内容写进来 ⇒ 重复镜 + 镜序错位。
+      if (singleShotTargetId) {
+        const scope = resolveSingleShotUpdateScope({
+          mode: 'incremental',
+          targetStoryboardId: singleShotTargetId,
+          requestedStoryboardId: storyboard_id,
+        })
+        if (!scope.allowed) {
+          logTaskWarn('StoryboardTool', 'single-shot-update-out-of-scope', {
+            episodeId,
+            targetStoryboardId: singleShotTargetId,
+            requestedStoryboardId: storyboard_id,
+            reason: scope.reason,
+            hint: '★ 单镜重生成只能改被点的那一镜 ⇒ 其它镜一律拒绝 (防重复镜/镜序错位)',
+          })
+          return { error: scope.reason }
+        }
+      }
       // 兜底 clamp duration (同 save_storyboards)
       if (fields.duration != null) {
         fields.duration = Math.max(4, Math.min(15, Math.floor(fields.duration)))
@@ -535,7 +562,33 @@ export function createStoryboardTools(episodeId: number, dramaId: number) {
       }
       if ('bgm_prompt' in fields) updates.bgmPrompt = fields.bgm_prompt
       if ('sound_effect' in fields) updates.soundEffect = fields.sound_effect
-      if ('description' in fields) updates.description = fields.description
+      if ('description' in fields) {
+        // ★ msg-20261214-007 (AC1/AC2): 新内容不得与【别的镜】重复 ⇒ 重复则不写描述(保留原内容)并告警。
+        //   ★ 覆盖场景: 拆解新增镜(无对应剧本镜号)被"剧本第 N 镜"的内容顶替 ⇒ 那段内容正属于别的镜。
+        if (singleShotTargetId) {
+          const epShots = db.select({
+            id: schema.storyboards.id,
+            description: schema.storyboards.description,
+          }).from(schema.storyboards).where(eq(schema.storyboards.episodeId, episodeId)).all()
+          const dupOf = findDuplicateShotId({
+            shots: epShots.map((r: any) => ({ id: Number(r.id), description: r.description })),
+            targetStoryboardId: storyboard_id,
+            description: fields.description,
+          })
+          if (dupOf) {
+            logTaskWarn('StoryboardTool', 'single-shot-duplicate-content', {
+              episodeId,
+              storyboardId: storyboard_id,
+              duplicateOfStoryboardId: dupOf,
+              hint: '★ 新内容与本集另一镜重复 ⇒ 不写入描述(保留原内容), 不引入重复镜',
+            })
+          } else {
+            updates.description = fields.description
+          }
+        } else {
+          updates.description = fields.description
+        }
+      }
       if ('dialogue' in fields) updates.dialogue = autoFillSpeakerFromScript(fields.dialogue, scriptContent)
       if ('scene_id' in fields) updates.sceneId = fields.scene_id
       if ('duration' in fields) updates.duration = fields.duration
