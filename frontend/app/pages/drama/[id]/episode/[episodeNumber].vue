@@ -1301,6 +1301,9 @@
                 <div class="asset-prompt-row">
                   <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('character', c.id, c.name, 'view')">查看 prompt</button>
                   <button class="btn btn-sm btn-ghost" @click.stop="openPromptModal('character', c.id, c.name, 'edit')">编辑 prompt</button>
+                  <!-- ★ msg-20261214-012 (AC1): 删除角色入口（软删: 只写 deleted_at, 数据保留可恢复）
+                       · 011 落地了『新增角色条目』但界面没有删除入口 ⇒ 用户建错/不满意时没有自救手段。 -->
+                  <button class="btn btn-sm btn-ghost" style="margin-left:auto" @click.stop="askDeleteChar(c)">删除</button>
                 </div>
               </div>
             </div>
@@ -3190,6 +3193,8 @@ import {
   Users, MapPin, Video, ImageIcon, Layers, Mic2, FileText, FolderKanban, Clapperboard, Download, Package, Loader2,
 } from 'lucide-vue-next'
 import { dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propsAPI, imageAPI, videoAPI, composeAPI, mergeAPI, mediaLibraryAPI, gridAPI, aiConfigAPI, voicesAPI, agentAPI, downloadBinaryFile, autodlResolutionAPI, promptOverrideAPI } from '~/composables/useApi'
+// ★ msg-20261214-012: 人工新建条目标记（sort_order = -1）⇒ 删除提示分两类
+import { isManuallyCreatedCharacter } from '~/utils/manual-character-flag'
 // ★ Sprint 41 追加单 177: 视频卡片懒加载 (默认只挂封面图, 点了才挂 <video>)
 import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
@@ -3319,6 +3324,38 @@ function addNewCharTrait() {
 function removeNewCharTrait(idx: number) {
   if (idx >= 0 && idx < newCharForm.traits.length) newCharForm.traits.splice(idx, 1)
 }
+// ★ msg-20261214-012 (AC1/AC2): 删除角色 —— 二次确认 + 两类条目不同提示
+const deletingCharId = ref<number | null>(null)
+/** ★ AC2: 确认文案区分两类条目 —— ①人工新建（sort_order = -1 标记）②拆解自动产出 */
+function charDeleteConfirmText(c: any): string {
+  const name = String(c?.name || '')
+  if (isManuallyCreatedCharacter(c)) {
+    return `确定删除角色条目「${name}」吗？\n\n· 删除后不再出现，重拆不会自动重建（它不是拆解自动产出的）\n· 只是软删（数据保留，可由技术手段恢复）`
+  }
+  return `确定删除角色「${name}」吗？\n\n· 该角色由拆解自动生成，重跑整集拆解后可能再次出现\n· 只是软删（数据保留，可由技术手段恢复）`
+}
+async function askDeleteChar(c: any) {
+  const ok = window.confirm(charDeleteConfirmText(c))
+  if (!ok) return
+  const id = Number(c?.id)
+  if (!id) return
+  deletingCharId.value = id
+  try {
+    await characterAPI.remove(id)
+    toast.success(`已删除角色「${c?.name}」`)
+    // ★ AC1: 刷新本集角色列表 ⇒ 卡片立即消失, 页头『需生成形象角色』计数与批量生成清单同步更新
+    //   （计数/清单复用 msg-20261214-003 的 canGenCharImages 口径, 这里只需重新取列表）
+    if (episode.value?.id) {
+      const list: any = await episodeAPI.characters(episode.value.id)
+      chars.value = list || []
+    }
+  } catch (err: any) {
+    toast.error(err?.message || '删除角色失败')
+  } finally {
+    deletingCharId.value = null
+  }
+}
+
 async function saveNewChar() {
   const name = (newCharForm.name || '').trim()
   if (!name) { toast.error('角色名称必填'); return }

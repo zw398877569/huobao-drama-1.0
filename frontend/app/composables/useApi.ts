@@ -121,6 +121,8 @@ export const characterAPI = {
   update: (id: number, data: any) => api.put(`/characters/${id}`, data),
   // ★ msg-20261214-011 (AC1): 人工创建角色条目（角色行 + 绑本集）—— 同名冲突由后端返回 409 + 明确说明
   create: (data: any) => api.post('/characters', data),
+  // ★ msg-20261214-012 (AC1): 删除角色（软删: 只写 deleted_at, 数据保留可恢复）
+  remove: (id: number) => api.del(`/characters/${id}`),
   // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰)
   //   GET → { params (已存), derived (按角色特征自动推导的建议值) }
   voiceParams: (id: number) => api.get(`/characters/${id}/voice-params`),
