@@ -81,7 +81,7 @@ const CORRECTED_NEGATIONS: Array<{ id: number; text: string }> = [
   { id: 1450, text: 'her old cloth shoes meet the slick pavement, the dust lying undisturbed.' },
   { id: 1452, text: 'The shoe stays clean, its surface free of soil and damp grit.' },
   { id: 1452, text: 'It presses down gently, then lifts and advances so that the second shoe repeats the motion farther across the stone.' },
-  { id: 1452, text: 'The loose dust stays smooth and level, the neighboring stone seams keeping their original contours, and the shoes pass over the stone, the layer of dust unbroken.' },
+  { id: 1452, text: 'The loose dust stays smooth and level, the neighboring stone seams keep their edges crisp and clean, and the shoes pass over the stone, the layer of dust unbroken.' },
   { id: 1449, text: '旧布鞋踩过潮湿石面，石面浮灰依旧平滑，长发与布袋随步子轻微晃动。' },
 ]
 
@@ -166,6 +166,38 @@ const mixedHits = scanDisallowedNegations(mixed)
 check('白名单子句 + 白名单外子句同现 ⇒ 仍然命中白名单外那半句', mixedHits.length === 1, { mixedHits })
 check('命中的是不含运镜白名单的那半句', mixedHits[0]?.clause.includes('without raising dust') === true, { mixedHits })
 check('切分是子句级（逗号也切）', splitClauses(mixed).length >= 2, { clauses: splitClauses(mixed) })
+
+group('R1~R3 漏检补齐（QA 遗留观察项② · PM 2026-12-15 追加返工）')
+
+// ── R1: 英文 never + 人物行为动词 ──
+check('R1 命中: "She never looks back."（本剧镜4 的真实病句）',
+  scanDisallowedNegations('She never looks back.').length >= 1,
+  { hits: scanDisallowedNegations('She never looks back.') })
+check('R1 不误伤: never + 非人物动词（The dust never settles…）',
+  scanDisallowedNegations('The dust never settles on the stones.').length === 0)
+check('R1 不误伤: 运镜稳定性类仍在白名单（The camera never cuts or shifts…）',
+  scanDisallowedNegations('The camera never cuts or shifts, allowing the motionless shadow to stay.').length === 0)
+
+// ── R2: 英文 keep ... original outline 一类"保持原样"变体 ──
+check('R2 命中: "the neighboring stone seams keep their original outline"',
+  scanDisallowedNegations('the neighboring stone seams keep their original outline').length >= 1,
+  { hits: scanDisallowedNegations('the neighboring stone seams keep their original outline') })
+check('R2 命中: "the shoe keeps its original contours"',
+  scanDisallowedNegations('the shoe keeps its original contours').length >= 1)
+check('R2 不误伤: 运镜的 "holds its fixed position"（没有 original）',
+  scanDisallowedNegations('The camera holds its fixed position throughout.').length === 0)
+
+// ── R3: 灯具归属 watchman + light（无 lantern）──
+check('R3 命中: "the watchman\'s light sweeps across the wet flagstones"',
+  scanVoiceOnlyLampAttribution("the watchman's light sweeps across the wet flagstones").length >= 1,
+  { hits: scanVoiceOnlyLampAttribution("the watchman's light sweeps across the wet flagstones") })
+check('R3 命中: "the watchman\'s lamp swings at the far end of the lane"',
+  scanVoiceOnlyLampAttribution("the watchman's lamp swings at the far end of the lane").length >= 1)
+check('R3 不误伤: 灯与画外声角色不在同一子句（灯是场景灯, 不是角色的）',
+  scanVoiceOnlyLampAttribution('the watchman speaks off-screen; a lamp glows at the alley mouth').length === 0)
+check('★ 白名单未扩（仍只有运镜稳定性 + 画外声声明两类；R1/R2/R3 只进 DISALLOWED / LAMP 表）',
+  WHITELIST_CAMERA_NEGATION.every(re => /camera|without|no camera/i.test(re.source))
+  && WHITELIST_VOICE_ONLY_NEGATION.every(re => /voice|reaction/i.test(re.source)))
 
 group('F AC6 边界: 规则注入到位 / 未碰生图·绑定·时长·schema·扣费')
 

@@ -46,6 +46,10 @@ export const DISALLOWED_NEGATION: RegExp[] = [
   /没有反应/,
   /毫无(?:扰动|反应)/,
   /没有走开/,
+  // ── ★ msg-20261214-009 (R1, QA 遗留观察项②): 英文 never + 人物行为动词 ──
+  //   ★ 病句实例: "She never looks back."（本剧镜4 的真实病句）—— 属【否定人物行为】⇒ 必须判出来。
+  //   ★ 只收【人物行为动词】; 运镜类（never cuts / never pans）由白名单①豁免, 不进这张表。
+  /\bnever\s+(?:look|turn|move|step|leave|react|flinch|blink|smile|laugh|cry|speak|talk|raise|reach|lower|open|close|glance|stir)\w*\b/i,
   // ── 否定物理现象 ──
   /\bno\s+visible\s+(?:soil|dust|grit|reaction|movement|footprint|trace|depression)\b/i,
   /\bcarries\s+no\s+/i,
@@ -54,6 +58,9 @@ export const DISALLOWED_NEGATION: RegExp[] = [
   /\balmost\s+no\s+(?:disturbance|movement|sound)\b/i,
   /\bwithout\s+leaving\s+(?:depressions?|tracks?|marks?|prints?|footprints?)\b/i,
   /\bretains?\s+their\s+original\s+contours?\b/i,
+  // ★ msg-20261214-009 (R2, QA 遗留观察项②): "保持原样" 的其它说法（keep/keeps/keeping/maintains/holds … original outline）
+  //   ★ 必须带 original（运镜的 "holds its fixed position" 不带 original ⇒ 不误伤）。
+  /\b(?:keep|keeps|keeping|kept|maintain|maintains|maintaining|preserve|preserves|preserving|hold|holds|holding)\s+(?:its|their|the|his|her)\s+original\s+(?:outline|outlines|contour|contours|shape|shapes|profile|profiles|form|forms)\b/i,
   // ── 中文源同类（中文是源, 英文是译文 ⇒ 中文也必须治）──
   /不扬(?:起)?(?:灰|尘)/,
   /没有扬起(?:灰|尘)/,
@@ -67,6 +74,9 @@ export const LAMP_WORDS: RegExp[] = [
   /更灯/,            // ★ 更夫的那盏灯（角色归属的写法）
   /更夫[^。；;，,]{0,8}灯/,
   /watchman[^.;]{0,20}lantern/i,
+  // ★ msg-20261214-009 (R3, QA 遗留观察项②): watchman + light/lamp/torch（没有 lantern 也要判）
+  //   ⇒ 把光源绑定到画外声角色身上 ⇒ 同一样本用别的灯词写也跑不掉。
+  /watchman[^.;]{0,24}\b(?:lantern|lamp|torch|light)\b/i,
   /lantern|油灯|提灯|灯笼/,
 ]
 
