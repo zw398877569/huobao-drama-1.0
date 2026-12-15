@@ -14,6 +14,8 @@
 import { positivizeVideoText, POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则（纯函数）
 import { NEGATION_RULES_ZH } from '../utils/prompt-negation-policy.js'
+// ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
+import { ORIENTATION_RULES_ZH, buildBackFacingConstraintZh, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
 import { ensureH3ThreePartPrompt } from '../utils/h3-prompt.js'
 import { embedDialogueInline } from '../utils/dialogue-timeline.js'
 import { cleanupVideoPrompt } from '../utils/prompt-cleanup.js'
@@ -303,6 +305,21 @@ function assembleGeneral(input: AssembleInput): AssembleOutput {
     videoPromptText = insertIntoIntegratedSection(videoPromptText, injectedBlocks)
   }
 
+  // ★ msg-20261214-009 (AC8): 不露脸的角色 ⇒ 该镜视频提示词必须带明确的背面/不露正脸朝向约束。
+  //   判定按【逐角色可见度档】(msg-20261211-002 同源): back_side_partial / silhouette ⇒ 需要;
+  //   face_visible（露脸）⇒ 不限构图, 不写; prop_only / unknown（角色不在画面 / 判不出）⇒ 不适用。
+  //   ★ LLM 自己写了朝向 ⇒ 原样保留; 没写 ⇒ 代码兜底补一句（措辞只约束【脸】, 不要求画面里多出背影）。
+  const orientation = resolveBackFacingRequirement({
+    shotType: shot.shot_type,
+    description: shot.description,
+    action: shot.action,
+    characterNames: (characters || []).map(c => c.name),
+  })
+  if (orientation.required && !hasBackFacingConstraint(videoPromptText)) {
+    const phrase = buildBackFacingConstraintZh(orientation.backFacingNames, orientation.strong)
+    videoPromptText = insertIntoIntegratedSection(videoPromptText, phrase)
+  }
+
   return {
     imagePrompt,
     videoPrompt: embedDialogueInline(videoPromptText, dialogue),
@@ -322,7 +339,7 @@ export const generalTemplate: PromptTemplate = {
   step2: {
     // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
     // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则
-    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH + '\n\n' + NEGATION_RULES_ZH,
+    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH + '\n\n' + NEGATION_RULES_ZH + '\n\n' + ORIENTATION_RULES_ZH,
     schema: Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 跟重构前逐字等价 (就是同一个 schema 对象), general 零回归。
     itemSchema: ShotDetailsItemSchema,

@@ -2,6 +2,8 @@
 import { POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则（纯函数）
 import { NEGATION_RULES_ZH } from '../utils/prompt-negation-policy.js'
+// ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则（纯函数）
+import { ORIENTATION_RULES_ZH } from '../utils/prompt-orientation-policy.js'
 import { Agent } from '@mastra/core/agent'
 import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
@@ -1355,6 +1357,8 @@ export function createAgent(
   instructions = instructions + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH
   // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则（白名单只有运镜稳定性 + 画外声声明两类）
   instructions = instructions + '\n\n' + NEGATION_RULES_ZH
+  // ★ msg-20261214-009 (AC8): 注入【不露脸的镜必须写明朝向】规则
+  instructions = instructions + '\n\n' + ORIENTATION_RULES_ZH
   }
   const name = dbConfig?.name || defaults.name
 

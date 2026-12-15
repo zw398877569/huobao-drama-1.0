@@ -42,6 +42,8 @@ import {
 import { positivizeVideoText, scanAbsenceNegations, scanNarrativeIntent, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则 + 机械判定（纯函数）
 import { NEGATION_RULES_EN, scanDisallowedNegations, scanVoiceOnlyLampAttribution } from '../utils/prompt-negation-policy.js'
+// ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
+import { ORIENTATION_RULES_EN, buildBackFacingConstraintEn, buildBackFacingConstraintZh, ensureBackFacingConstraint, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
 import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
@@ -404,6 +406,18 @@ const EMPTY_SHOT_SUBJECT_DEFINITION_FALLBACK =
 
 function assembleH3(input: AssembleInput): AssembleOutput {
   const { shot, cleanedPermanent } = input
+  // ★ msg-20261214-009 (AC8): 不露脸的角色 ⇒ 该镜视频提示词必须带明确的背面/不露正脸朝向约束。
+  //   判定按【逐角色可见度档】(msg-20261211-002 同源, 本单不新增机制): back_side_partial / silhouette ⇒ 需要;
+  //   face_visible（露脸）⇒ 不限构图, 不写; prop_only / unknown ⇒ 不适用（角色不在画面 / 判不出）。
+  //   ★ 只约束【脸】, 不要求画面里多出背影 ⇒ 局部/特写镜不会被撑成背影镜头。
+  const orientation = resolveBackFacingRequirement({
+    shotType: shot.shot_type,
+    description: shot.description,
+    action: shot.action,
+    characterNames: (input.characters || []).map(c => c.name),
+  })
+  const enPhrase = buildBackFacingConstraintEn(orientation.strong)
+  const zhPhrase = buildBackFacingConstraintZh(orientation.backFacingNames, orientation.strong)
   // ★ Sprint 33 T5 (PM msg-20261103-140): character_entry 类过渡镜 → 画面里【没有人】→
   //   把 permanent 里的【角色外貌】剔掉 (只留场景氛围/景别/机位)。
   //   ★ permanent 列本身【不改】(只改拼进 image_prompt 的那份) → 角色档案信息不丢。
@@ -449,9 +463,12 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   const detailedDescription = positivizeVideoText(
     stripNarrativeRestatement(shot.detailed_description || '', dialogueBodies).text,
   ).text.trim()
-  const detailedDescriptionZh = positivizeVideoText(
+  const detailedDescriptionZhBase = positivizeVideoText(
     stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text,
   ).text.trim()
+  const detailedDescriptionZh = orientation.required
+    ? ensureBackFacingConstraint(detailedDescriptionZhBase, zhPhrase).text
+    : detailedDescriptionZhBase
 
   // ★ msg-20261213-008 (AC1/AC5): 给【详细描述段】注入分段式运镜时间轴。
   //   背景: 整集拆解产出的 video_prompt 里, 运镜只是一句从句修饰 (如『the camera slowly pushes toward…』),
@@ -483,9 +500,13 @@ function assembleH3(input: AssembleInput): AssembleOutput {
     : ''
   //   ★ 原描述【只出现一次】—— 它的内容已被切分挂到各时间轴段上, 不再整段追加 (否则会重复三遍)。
   //   ★ 切不出内容时 (描述为空) ⇒ 只保留时间轴骨架。
-  const detailedDescriptionWithTimeline = cameraTimelineBlock
+  const timelineText = cameraTimelineBlock
     ? (segmentContents.length ? cameraTimelineBlock : cameraTimelineBlock)
     : detailedDescription
+  // ★ msg-20261214-009 (AC8): 朝向约束追加在【时间轴之后】⇒ 不打乱分段式运镜的切分
+  const detailedDescriptionWithTimeline = orientation.required
+    ? ensureBackFacingConstraint(timelineText, enPhrase).text
+    : timelineText
 
   const videoPrompt = [
     `subject_definitions:\n${subjectDefinitions}`,
@@ -616,6 +637,18 @@ export function validateShotCameraTimeline(
   for (const hit of scanVoiceOnlyLampAttribution(prompt)) {
     violations.push({ kind: 'voice-only-lamp-attribution', phrase: hit.clause })
     issues.push(`[voice-only-lamp-attribution] 画外声角色的灯不得写成画面光源（改成无角色归属的灯, 声音仍可画外）: ${hit.clause}`)
+  }
+
+  // ★ msg-20261214-009 (AC8): 不露脸的角色缺背面朝向约束 ⇒ 只 WARN 不拦落库（assemble 已兜底补, 这里只留痕）
+  const orientation = resolveBackFacingRequirement({
+    shotType: String(shot.shot_type || ''),
+    description: String(shot.description || ''),
+    action: String(shot.action || ''),
+    characterNames: (input.characters || []).map(c => c.name),
+  })
+  if (orientation.required && !hasBackFacingConstraint(prompt)) {
+    violations.push({ kind: 'back-facing-constraint-missing', phrase: orientation.backFacingNames.join(',') })
+    issues.push(`[back-facing-constraint-missing] 不露脸的角色（${orientation.backFacingNames.join(',')}）缺背面/不露正脸朝向约束`)
   }
 
   // AC3: 静物镜 ⇒ 须写明道具不与主体接触
@@ -919,7 +952,7 @@ export const minimaxH3Template: PromptTemplate = {
   step2: {
     // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
     // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则
-    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN + '\n\n' + NEGATION_RULES_EN,
+    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN + '\n\n' + NEGATION_RULES_EN + '\n\n' + ORIENTATION_RULES_EN,
     schema: H3Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 否则 zod 会把 H3 的 4 个专有字段 strip 掉。
     itemSchema: H3ShotDetailsItemSchema,
