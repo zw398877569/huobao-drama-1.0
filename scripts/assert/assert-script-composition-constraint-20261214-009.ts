@@ -135,10 +135,17 @@ const comp = read('backend/src/utils/script-composition-constraint.ts')
 check('general 模板 step2 注入了构图约束规则（中文）', general.includes('COMPOSITION_RULES_ZH'))
 check('H3 模板 step2 注入了构图约束规则（英文）', h3.includes('COMPOSITION_RULES_EN'))
 check('拆解 agent 指令注入了构图约束规则（中文）', agents.includes('COMPOSITION_RULES_ZH'))
-check('step2 闸门在位（丢约束 ⇒ WARN + 回喂 LLM 重跑）',
-  planner.includes('step2-composition-constraint-dropped') && planner.includes('checkCompositionConstraintsPreserved'))
-check('★ step2 闸门不抛错（告警层不是拦截层 ⇒ 不让整集拆解失败）',
-  planner.includes("reason: 'composition-constraint-dropped'") && !/composition-constraint-dropped[\s\S]{0,400}throw new Error/.test(planner))
+// ★ msg-20261214-013 (PM 方向收紧): 纠正机制从【回喂 LLM 重跑】改成【代码层写回】（实测 3 次重跑仍全丢）
+//   ⇒ 009 的【口径】不变（约束必须保留并正向化），变的是【怎么让它真的生效】。
+check('step2 闸门在位（丢约束 ⇒ WARN + 【代码层写回】+ 仍有缺失则阻断）',
+  planner.includes('enforceCompositionConstraints(') && planner.includes('applyEnforcedConstraints(')
+  && planner.includes('step2-composition-constraint-enforced')
+  && planner.includes('checkCompositionConstraintsPreserved'))
+// ★ msg-20261214-013 (AC3): PM 立场 —— 『宁可拆解失败/阻断, 也不许看起来成功、实际约束全丢』⇒ 闸门改成显式阻断。
+check('★ step2 闸门按 013 的口径【显式阻断】（约束写不回 ⇒ 中止拆解, 不以 DONE 静默落库）',
+  planner.includes('step2-composition-constraint-missing')
+  && /已中止拆解（宁可失败, 也不静默落库）/.test(planner)
+  && !planner.includes("reason: 'composition-constraint-dropped'"))
 check('正向化规则在【正向化器】里（不许删这类句）',
   positivize.includes('COMPOSITION_CONSTRAINT_REWRITES') && positivize.includes('positivized'))
 check('★ 白名单第③类 = 剧本显式构图约束（允许保留但须正向化）已写进提示词规则',

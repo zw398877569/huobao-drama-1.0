@@ -96,6 +96,9 @@ import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-
 import { resolveShotLocation } from '../utils/video-camera-timeline.js'
 // ★ msg-20261214-009 (AC9): 剧本显式构图/出场约束的保留与正向化判定（纯函数）
 import { checkCompositionConstraintsPreserved } from '../utils/script-composition-constraint.js'
+// ★ msg-20261214-013: 剧本显式构图约束的【代码层后补/注入】（纯函数）+ step2 分批生成（AC4）
+import { enforceCompositionConstraints, applyEnforcedConstraints } from '../utils/composition-constraint-enforce.js'
+import { buildStep2Chunks, buildStep2ChunkPrompt, mergeChunkDetails, MAX_SHOTS_PER_STEP2_CALL } from './step2-chunked.js'
 // ★ msg-20261214-010: 一镜多形态时, image_prompt 只拼【实体出镜】形态的 traits（纯函数判定）
 import { selectPhysicalForms, decideTraitPlan } from '../utils/shot-physical-forms.js'
 import {
@@ -693,6 +696,10 @@ export async function runStep2(opts: {
   let localScope: Step2LocalRetryScope | null = null
   // 首轮 (整包) 的全部镜头 —— 局部重生成的结果要合并回它
   let fullDetails: any[] = []
+  // ★ msg-20261214-013 (AC4): 单次输出体量不得越限 —— 整集镜头多时【分批生成】（每批 ≤ MAX_SHOTS_PER_STEP2_CALL 镜）
+  //   ep42 实测: 36 镜单次输出 rawLen=80686 已顶到解析上限（json-parse-failed, 疑为尾部截断）
+  //   ⇒ 分批后单次输出体量受控; 某批失败 ⇒ 只重跑那批（已完成批次的产出保留在 fullDetails ⇒ 进度不丢）。
+  const chunkQueue = buildStep2Chunks(plan, MAX_SHOTS_PER_STEP2_CALL)
 
   for (;;) {
     // ★ qa-20261130-002: 局部重生成时只带【问题镜 + 相关台词行】, 不再把整包镜头重生成一遍
@@ -706,19 +713,37 @@ export async function runStep2(opts: {
         appearancePermanent: c.appearancePermanent.slice(0, 300),
       })),
     }
-    const attemptPrompt = localScope
+    // ★ msg-20261214-013 (AC4): 分批生成 —— 只让模型输出本批这几镜（整集级校验等全部批次完成后统一跑）
+    const chunk = (!localScope && !feedback && chunkQueue.length > 0) ? chunkQueue[0] : null
+    const attemptPrompt = chunk
       ? JSON.stringify(
-          isStep2DurationScope(localScope)
-            ? buildStep2DurationLocalRetryPrompt(localScope, localParts)
-            : buildStep2LocalRetryPrompt(localScope, localParts),
+          buildStep2ChunkPrompt(chunk, {
+            plan,
+            scenes: ctx.scenes,
+            characters: ctx.characters.map((c: any) => ({
+              id: c.id, name: c.name, role: c.role,
+              appearancePermanent: c.appearancePermanent.slice(0, 300),
+            })),
+            script: ctx.script,
+            script_dialogue: scriptDialogueLines,
+          }),
           null, 2,
         )
-      : JSON.stringify(
-          feedback ? { ...userPromptObj, previous_issues: feedback } : userPromptObj,
+      : (localScope
+        ? JSON.stringify(
+            isStep2DurationScope(localScope)
+              ? buildStep2DurationLocalRetryPrompt(localScope, localParts)
+              : buildStep2LocalRetryPrompt(localScope, localParts),
+            null, 2,
+          )
+        : JSON.stringify(
+            feedback ? { ...userPromptObj, previous_issues: feedback } : userPromptObj,
           null, 2,
-        )
+        ))
 
-    const llmResult = await callLLMJson(finalConfig, systemPrompt, attemptPrompt, tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>, {
+    let llmResult: any
+    try {
+    llmResult = await callLLMJson(finalConfig, systemPrompt, attemptPrompt, tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>, {
       ctx: {
         dramaId, episodeId, step: 'step2', attempt: attempt + 1,
         ...(localScope ? {
@@ -771,6 +796,21 @@ export async function runStep2(opts: {
         return { ...obj, shot_details: salvagedDetails }
       },
     })
+    } catch (callErr: any) {
+      // ★ msg-20261214-013 (AC4): 某批失败 ⇒ 只重跑这一批（已完成批次的产出仍在 fullDetails ⇒ 进度不丢）
+      if (chunk && attempt < MAX_STEP2_VALIDATION_RETRIES) {
+        logTaskWarn('StoryboardPlanner', 'step2-chunk-failed-retry', {
+          episodeId, attempt: attempt + 1,
+          chunkShotNumbers: chunk.shotNumbers,
+          keptShots: fullDetails.length,
+          error: callErr?.message || String(callErr),
+          hint: '★ 这一批生成失败（多半是单次输出过长被截断）⇒ 只重跑这一批, 已完成的批次进度保留',
+        })
+        attempt++
+        continue
+      }
+      throw callErr
+    }
 
     // ★ qa-20261130-002: 局部重生成的结果合并回整集 —— 合规镜 (不在 scope 里的) 一个字都不动
     if (localScope) {
@@ -801,6 +841,21 @@ export async function runStep2(opts: {
           hint: '这一轮没有返回这几镜 → 保留旧内容; 整集重新校验后可能再触发一次局部重试',
         })
       }
+    } else if (chunk) {
+      // ★ msg-20261214-013 (AC4): 分批结果合并回整集（只收本批的镜; 其余批次原样保留）
+      fullDetails = mergeChunkDetails(fullDetails, llmResult.shot_details as any[], chunk)
+      chunkQueue.shift()
+      logTaskProgress('StoryboardPlanner', 'step2-chunk-merged', {
+        episodeId, attempt: attempt + 1,
+        chunkShotNumbers: chunk.shotNumbers,
+        returned: (llmResult.shot_details as any[]).length,
+        totalSoFar: fullDetails.length,
+        remainingChunks: chunkQueue.length,
+        hint: '★ 分批生成: 这一批已合并回整集（单次输出体量受控 ⇒ 不撞解析上限）',
+      })
+      attempt++
+      if (chunkQueue.length > 0) continue   // 还有下一批 ⇒ 继续（整集级校验等全部批次完成后统一跑）
+      result = { ...(llmResult as any), shot_details: fullDetails }
     } else {
       result = llmResult
       fullDetails = llmResult.shot_details as any[]
@@ -1151,12 +1206,46 @@ export async function runStep2(opts: {
       throw new Error(`[拆解] 有 ${verbatim.hardCount} 句台词不是剧本原句 (保留率 ${(verbatim.keepRate * 100).toFixed(1)}%): ${detail} (重试 ${attempt + 1} 次仍不合规)`)
     }
 
-    // ── ③ ★ msg-20261214-009 (AC9): 剧本里的【显式构图/出场约束】有没有在拆解产物里活下来 ──
-    //   ★ 现象 (ep42 镜30 id=1476): 剧本第24镜明写「画面里没有人」⇒ 拆解两次都把这条约束丢了
-    //     ⇒ 生图把"窗纸上的鬼脸"当实体人物画出来 ⇒ 首帧出现两个画皮女（巷中鬼形态实体 + 窗内人形态）。
-    //   ★ 判定口径: 剧本里的约束条数 vs 产出描述里保留住的条数（条数口径 —— 一镜可能拆成两镜/两镜并成一镜, 按句对齐不可靠）。
-    //   ★ 缺 ⇒ 回喂给 LLM 重跑 step2（和台词覆盖闸门同一条路）⇒ LLM 手里有 ctx.script ⇒ 它能把这条约束写回去。
-    //   ★ 不抛错（008 的纪律: 校验是告警层不是拦截层）⇒ 重试用尽也只留告警, 不让整集拆解失败。
+    // ── ③ ★ msg-20261214-013: 剧本里的【显式构图约束】必须【真的写回】, 不许只靠回喂 LLM 重跑 ──
+    //   ★ 背景 (ep42 实测): 检测连中三次 scriptCount=22 / keptCount=0 / missingCount=22 ——
+    //     每次「回喂给 LLM 重跑 step2」后 LLM 依然全丢 ⇒ 检测准、纠正压不住 ⇒ 最终 DONE 静默带过。
+    //   ★ PM 方向 (AC8): 不再用"把约束喂回 LLM 让它重写"（3 次重跑仍全丢; 还会加长输入输出、撞 80KB 解析上限、
+    //     每次重跑多烧一次全量 LLM 费用）⇒ 职责划分: LLM 只写画面内容, 【代码负责把约束兜底写进提示词】。
+    //   ★ 落法: 按【拆解镜 ↔ 剧本镜】(step2 产出里的 source_shot) 映射 ⇒ 把该镜的约束句（正向化版本）
+    //     追加进画面描述段 —— image_prompt 链路的 description + video_prompt 链路的 detailed_description(_zh)
+    //     （★ 镜30 的多余人物在【视频】里也出现过 ⇒ 两条链路都必须带上同一句约束）。
+    //   ★ AC3: 写回之后仍有缺失 ⇒ 显式失败（宁可拆解失败, 也不许"看起来成功、实际约束全丢"）。
+    const shotsForConstraints = result.shot_details as any[]
+    const enforcement = enforceCompositionConstraints({
+      script: scriptText,
+      shots: shotsForConstraints.map((d: any, i: number) => ({
+        index: i,
+        shot_number: d?.shot_number,
+        source_shot: d?.source_shot ?? null,
+        description: d?.description,
+        action: d?.action,
+        detailed_description: d?.detailed_description,
+        detailed_description_zh: d?.detailed_description_zh,
+      })),
+    })
+    if (enforcement.enforced.length > 0) {
+      const applied = applyEnforcedConstraints(shotsForConstraints, enforcement.enforced)
+      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-enforced', {
+        episodeId,
+        attempt: attempt + 1,
+        scriptConstraintCount: enforcement.constraintCount,
+        enforcedCount: applied.applied.length,
+        alreadyPresent: applied.skipped.length,
+        unmappedCount: enforcement.unmapped.length,
+        enforced: applied.applied.map((e) => ({
+          shot: e.shotNumber ?? e.shotIndex + 1,
+          scriptShot: e.scriptShotNumber,
+          kind: e.kind,
+          text: e.text,
+        })),
+        hint: '★ 剧本里的显式构图约束已由【代码层】写回对应镜的画面描述（不再只靠回喂 LLM 重跑）⇒ 两条提示词链路（首尾帧图 / 视频）都带上',
+      })
+    }
     const compositionCheck = checkCompositionConstraintsPreserved({
       script: scriptText,
       descriptions: (result.shot_details as any[])
@@ -1165,29 +1254,16 @@ export async function runStep2(opts: {
     })
     if (compositionCheck.missing.length > 0) {
       const detail = compositionCheck.missing.map((m) => `「${m.text}」`).join('; ')
-      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-dropped', {
+      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-missing', {
         episodeId,
         scriptCount: compositionCheck.scriptCount,
         keptCount: compositionCheck.keptCount,
         missingCount: compositionCheck.missing.length,
+        unmapped: enforcement.unmapped.map((m) => m.text),
         detail,
-        hint: '剧本里的显式构图约束（画面里没有人 / 只出现一个人 / 没有别的动静）在画面描述里丢了 ⇒ 生图会画出被约束的元素 ⇒ 回喂给 LLM 重跑 step2',
+        hint: '★ 剧本里的显式构图约束没能写回任何镜的画面描述 ⇒ 拆解失败（AC3: 不许以 DONE 静默落库 —— 约束全丢 ⇒ 生图会把被约束的元素画出来）',
       })
-      const fb = [
-        `【上一次输出的问题】剧本里作者显式给出的构图/出场约束没有出现在任何一镜的画面描述里: ${detail}`,
-        '→ 请把这些约束【保留】下来, 并改写为正向可执行的画面表述（先写画面里有什么, 再补有界否定）。',
-        '  例: 剧本「画面里没有人」⇒ 写「画面中只有窗纸上的人影, 不出现第二个人物」。',
-        '→ 若剧本写明某人只有声音、其形象不入画 ⇒ 该镜画面里就不该有她的实体（声音可画外写）。',
-      ].join('\n')
-      if (attempt < MAX_STEP2_VALIDATION_RETRIES) {
-        logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
-          episodeId, attempt: attempt + 1, reason: 'composition-constraint-dropped', detail,
-        })
-        feedback = fb
-        localScope = null
-        attempt++
-        continue
-      }
+      throw new Error(`[拆解] 剧本里的 ${compositionCheck.missing.length} 处显式构图约束没能写回画面描述（${detail}）⇒ 已中止拆解（宁可失败, 也不静默落库）`)
     }
 
     // ── ③ 【同一句台词被分配到多个镜】的独立检查 (msg-20261203-002) ──────────
