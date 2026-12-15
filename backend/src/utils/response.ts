@@ -13,6 +13,14 @@ export function badRequest(c: Context, message = 'bad request') {
 }
 
 /**
+ * ★ msg-20261214-011: 冲突（如人工新建角色时【同名】）⇒ 409 + 明确说明
+ *   ★ 不静默覆盖/合并（AC4）—— 前端直接把 message 弹给用户。
+ */
+export function conflict(c: Context, message = 'conflict') {
+  return c.json({ code: 409, message }, 409)
+}
+
+/**
  * ★ Sprint 57 T3 (PM msg-20261123-225): 构建时间戳 → 显示格式 'MM-DD HH:mm' (统一 UTC)
  *   ★ 统一 UTC 的原因: 后端容器时区不一定跟浏览器一致 → 两边都按 UTC 格式化, 显示出来【逐字相同】,
  *     才不会出现"页面 11-23 15:12 / 服务 11-23 07:12"这种看着不一致的假警报。

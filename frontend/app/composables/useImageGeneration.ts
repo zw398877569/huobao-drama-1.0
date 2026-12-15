@@ -49,6 +49,8 @@ import {
 import { shotSceneId } from '~/utils/shot-scene-ref'
 // ★ msg-20261210-043: 角色【本集出镜 / 脸可见】判定 (与后端同语义)
 import { characterCanGenerateImages } from '~/utils/character-episode-appearance'
+// ★ msg-20261214-011: 人工新建的角色条目标记（sort_order = -1; 不改 DB schema）
+import { isManuallyCreatedCharacter } from '~/utils/manual-character-flag'
 // ★ msg-20261210-046: 参考图名额 —— 旧帧不进参考 + 挂脸图时道具图最多留 1 张 (纯函数)
 import {
   shouldUseSameShotFrame,
@@ -981,6 +983,10 @@ export function useImageGeneration(deps: Deps) {
     const archive = `${(c as any)?.appearance_permanent || (c as any)?.appearancePermanent || ''} ${(c as any)?.description || ''}`
     // ★ msg-20261213-006: 后端按既有 shot-visibility 口径算好的【本集是否可见】⇒ 与界面标记/清单/计数同源
     const visibleInAnyShot = (c as any)?.visible_in_any_shot ?? (c as any)?.visibleInAnyShot
+    // ★ msg-20261214-011 (AC3): 人工新建的角色条目（sort_order = -1 标记）⇒ 计入【需生成形象角色】与批量清单
+    //   （它在本集还没绑到任何一镜 ⇒ 关联数 = 0 ⇒ 003 的『本集不出镜』保护会把它挡掉 ⇒ 用户手工建的条目永远排不进待生成清单）;
+    //   ★ 其余角色仍走 003 的既有口径, 一个字未动（更夫这类本集不出镜的角色照旧被排除）。
+    if (isManuallyCreatedCharacter(c)) return true
     return characterCanGenerateImages({
       linkedStoryboardCount: charEpisodeLinkedCount(c),
       archiveText: archive,

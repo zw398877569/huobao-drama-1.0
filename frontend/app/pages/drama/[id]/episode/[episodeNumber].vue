@@ -1154,6 +1154,11 @@
               <!-- ★ msg-20261213-006: 计数与【批量待生成清单】/卡片入口同源（canGenCharImages）
                    ⇒ 本集不出镜的角色不计入『需生成形象角色』（原来只排除旁白 ⇒ 更夫这类画外声角色被算进去） -->
               <span class="dim" style="font-size:12px">{{  (visualChars || []).filter((c: any) => canGenCharImages(c)).length  }} 个需生成形象角色</span>
+              <!-- ★ msg-20261214-011 (AC2): 人工新增角色条目（形态条目）入口 —— 不用改剧本 + 等整集重拆 -->
+              <button class="btn btn-sm" @click="openNewCharForm" title="手工新增一条角色条目并加入本集（保存后即可出图）">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                + 新增角色条目
+              </button>
               <button class="btn btn-sm model-btn" @click="modelPopoverTab = modelPopoverTab === 'chars' ? null : 'chars'" :title="'切换图片模型: ' + currentModelLabel">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                 {{ currentModelLabel }}
@@ -1171,6 +1176,66 @@
                 </button>
               </div>
             </div>
+            <!-- ★ msg-20261214-011 (AC2): 新增角色条目（人工创建 + 绑本集）-->
+            <div v-if="newCharOpen" class="modal-overlay" @click.self="newCharOpen = false">
+              <div class="modal" style="max-width:560px">
+                <div class="modal-head">
+                  <div class="modal-title">新增角色条目</div>
+                </div>
+                <div class="modal-body">
+                  <div class="dim" style="font-size:12px;margin-bottom:10px">
+                    手工补一条角色条目（如某个形态）并加入本集 —— 保存后立即出现在本集角色列表里, 可点『重新生成』/『重新生成面部三视图』出图。
+                    (形象描述只写该形态的固定外貌, 不写剧情状态)
+                  </div>
+                  <div class="field">
+                    <label>名称（必填）</label>
+                    <input v-model="newCharForm.name" placeholder="例: 画皮女·人形态" />
+                  </div>
+                  <div class="field">
+                    <label>定位 / role</label>
+                    <input v-model="newCharForm.role" placeholder="例: 反派" />
+                  </div>
+                  <div class="field">
+                    <label>形象描述（只写该形态的固定外貌，不写剧情状态）</label>
+                    <textarea v-model="newCharForm.description" rows="3" placeholder="例: 眉眼精致, 唇上一点红, 眼尾上挑; 肤色肉色"></textarea>
+                  </div>
+                  <div class="field">
+                    <label>固定外貌维度（6 维: gender / age / face / hair / body / outfit）</label>
+                    <div v-for="(t, ti) in newCharForm.traits" :key="ti" style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
+                      <select v-model="t.category" style="min-width:110px">
+                        <option v-for="cat in NEW_CHAR_TRAIT_CATEGORIES" :key="cat" :value="cat">{{ cat }}</option>
+                      </select>
+                      <input v-model="t.value" style="flex:1" placeholder="例: 美人面, 眉眼精致, 眼尾上挑" />
+                      <button class="btn btn-sm" @click="removeNewCharTrait(ti)">×</button>
+                    </div>
+                    <button class="btn btn-sm" @click="addNewCharTrait()">+ 加一个维度</button>
+                  </div>
+                  <div class="field">
+                    <label>服装（permanent_outfit, 一行一项）</label>
+                    <textarea v-model="newCharForm.outfitText" rows="2" placeholder="例: 绘成五官的完整人皮壳&#10;古旧深色宽袖长袍"></textarea>
+                  </div>
+                  <div class="field">
+                    <label>性格 / 气质</label>
+                    <input v-model="newCharForm.personality" />
+                  </div>
+                  <div class="field">
+                    <label>音色（voice_style, 可空）</label>
+                    <input v-model="newCharForm.voiceStyle" />
+                  </div>
+                  <label style="display:flex;gap:6px;align-items:center;margin-top:6px">
+                    <input type="checkbox" v-model="newCharForm.isNonHuman" />
+                    <span>是否非人角色</span>
+                  </label>
+                </div>
+                <div class="modal-foot">
+                  <button class="btn" @click="newCharOpen = false">取消</button>
+                  <button class="btn btn-primary" :disabled="!newCharForm.name || savingNewChar" @click="saveNewChar">
+                    {{ savingNewChar ? '保存中…' : '保存并加入本集' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div class="asset-grid" :class="{ 'is-portrait': isPortraitPreview }">
               <!-- ★ msg-20261214-003: 本集不出镜且无图的占位卡不显示 (AC2) -->
               <div v-for="c in portraitChars" :key="c.id" class="card asset-card">
@@ -3221,6 +3286,70 @@ const {
 // ★ Sprint 30 Task B/D (PM msg-20261029-132): 道具↔分镜 手动关联
 //   入口在【镜头图片】页 (道具图只在生图时被消费, 放视频生成页会让用户以为对视频生效)
 const propAssignOpen = ref(false)
+
+// ★ msg-20261214-011 (AC2): 人工新增角色条目（创建 + 绑本集 + 出图入口）
+const newCharOpen = ref(false)
+const savingNewChar = ref(false)
+// ★ 6 维枚举（与后端 permanent_traits 的 6 维口径一致）
+const NEW_CHAR_TRAIT_CATEGORIES = ['gender', 'age', 'face', 'hair', 'body', 'outfit']
+const newCharForm = reactive({
+  name: '',
+  role: '',
+  description: '',
+  personality: '',
+  voiceStyle: '',
+  isNonHuman: false,
+  outfitText: '',
+  traits: [] as Array<{ category: string; value: string }>,
+})
+function openNewCharForm() {
+  newCharForm.name = ''
+  newCharForm.role = ''
+  newCharForm.description = ''
+  newCharForm.personality = ''
+  newCharForm.voiceStyle = ''
+  newCharForm.isNonHuman = false
+  newCharForm.outfitText = ''
+  newCharForm.traits = [{ category: 'face', value: '' }]
+  newCharOpen.value = true
+}
+function addNewCharTrait() {
+  newCharForm.traits.push({ category: 'face', value: '' })
+}
+function removeNewCharTrait(idx: number) {
+  if (idx >= 0 && idx < newCharForm.traits.length) newCharForm.traits.splice(idx, 1)
+}
+async function saveNewChar() {
+  const name = (newCharForm.name || '').trim()
+  if (!name) { toast.error('角色名称必填'); return }
+  savingNewChar.value = true
+  try {
+    await characterAPI.create({
+      episode_id: episode.value?.id ?? epId.value,
+      name,
+      role: newCharForm.role,
+      description: newCharForm.description,
+      personality: newCharForm.personality,
+      voice_style: newCharForm.voiceStyle,
+      is_non_human: newCharForm.isNonHuman,
+      permanent_traits: newCharForm.traits
+        .filter((t: any) => (t.value || '').trim())
+        .map((t: any) => ({ category: t.category, value: (t.value || '').trim() })),
+      permanent_outfit: (newCharForm.outfitText || '').split('\n').map((s: string) => s.trim()).filter(Boolean),
+    })
+    newCharOpen.value = false
+    toast.success(`已新增角色条目「${name}」, 可点『重新生成』/『重新生成面部三视图』出图`)
+    // ★ 刷新本集角色列表 ⇒ 新条目立刻出现, 并计入页头『需生成形象角色』与批量清单（AC3）
+    if (episode.value?.id) {
+      const list: any = await episodeAPI.characters(episode.value.id)
+      chars.value = list || []
+    }
+  } catch (err: any) {
+    toast.error(err?.message || '新增角色条目失败')
+  } finally {
+    savingNewChar.value = false
+  }
+}
 const propAssignShot = ref<any>(null)
 const propAssignSelected = ref<number[]>([])
 const propAssignSaving = ref(false)

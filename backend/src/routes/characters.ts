@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, and } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
-import { success, badRequest, notFound, now } from '../utils/response.js'
+import { success, created, badRequest, notFound, conflict, now } from '../utils/response.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰)
 import {
   parseVoiceParams, clampVoiceParams, serializeVoiceParams,
@@ -27,6 +27,10 @@ import { getAgeAnchorTokens } from '../constants/age-anchor.js'
 import { selectForCodeSide, logFewshotSelection } from '../services/face-archive-service.js'
 // ★ msg-20261208-031: 角色别名 (说话人 → 角色 匹配用; 纯函数 ⇒ 可离线断言)
 import { parseAliases, serializeAliases } from '../utils/character-alias.js'
+// ★ msg-20261214-011: 人工创建角色条目的判定（纯函数: 同名冲突 + 字段归一）
+import { decideCharacterCreate } from '../utils/character-create-policy.js'
+// ★ msg-20261214-011: 人工新建条目的标记（sort_order = -1; 不改 DB schema）
+import { MANUAL_CHARACTER_SORT_ORDER, isManuallyCreatedCharacter } from '../utils/manual-character-flag.js'
 
 const app = new Hono()
 
@@ -49,6 +53,74 @@ function buildCharacterDetail(char: any): string {
   }
   return text
 }
+
+// ★ msg-20261214-011 (AC1/AC4): POST /characters —— 人工创建角色条目（形态条目）+ 绑本集
+//   ★ 为什么: 角色原来【只能由拆解的提取规则产生】⇒ 用户想手工补一条形态条目（如"画皮女·人形态"并给它出图）
+//     只能改剧本 + 等整集重拆（ep42 实测重拆会连带改写全部镜: 32→30 镜、id 全换）。
+//   ★ 零扣费: 本端点【只落库】, 不触发生图 —— 出图由用户点『重新生成』/『重新生成面部三视图』主动触发。
+//   ★ AC4: 同名冲突 ⇒ 409 明确提示, 不静默覆盖/合并（判定在 character-create-policy 的纯函数里, 可离线断言）。
+//   ★ 不动提取规则(006/008) / 绑定闸门(007) / video_prompt(009) / image_prompt 组装(010) / 生图模型参数 / schema / 扣费入口。
+app.post('/', async (c) => {
+  const body = await c.req.json().catch(() => ({} as any))
+  const episodeId = Number(body.episode_id ?? body.episodeId ?? 0)
+  if (!episodeId) return badRequest(c, '缺少 episode_id')
+  const ep = db.select({ id: schema.episodes.id, dramaId: schema.episodes.dramaId })
+    .from(schema.episodes).where(eq(schema.episodes.id, episodeId)).get()
+  if (!ep) return notFound(c, '集不存在')
+  const dramaId = Number(ep.dramaId)
+  // ★ AC4: 同名判定 = 同一剧集内已有的（软删除的不算）
+  const existing = db.select({ id: schema.characters.id, name: schema.characters.name, deletedAt: schema.characters.deletedAt })
+    .from(schema.characters).where(eq(schema.characters.dramaId, dramaId)).all()
+    .filter(x => !x.deletedAt)
+  const decision = decideCharacterCreate({
+    dramaId,
+    existing: existing.map(x => ({ id: x.id, name: x.name })),
+    input: {
+      name: body.name,
+      role: body.role,
+      description: body.description,
+      personality: body.personality,
+      voiceStyle: body.voice_style ?? body.voiceStyle,
+      isNonHuman: body.is_non_human ?? body.isNonHuman,
+      traits: body.permanent_traits ?? body.permanentTraits,
+      outfit: body.permanent_outfit ?? body.permanentOutfit,
+    },
+  })
+  if (!decision.ok) {
+    if (decision.code === 'name_conflict') return conflict(c, decision.message)
+    return badRequest(c, decision.message)
+  }
+  const f = decision.fields
+  const ts = now()
+  const res = db.insert(schema.characters).values({
+    name: f.name,
+    role: f.role,
+    description: f.description,
+    permanentTraits: f.traits.length ? JSON.stringify(f.traits) : null,
+    permanentOutfit: f.outfit.length ? JSON.stringify(f.outfit) : null,
+    appearancePermanent: f.appearancePermanent,
+    personality: f.personality,
+    voiceStyle: f.voiceStyle || null,
+    isNonHuman: f.isNonHuman === 1,   // ★ 该列是 drizzle boolean mode ⇒ 落库用布尔（SQLite 存 0/1）
+    // ★ msg-20261214-011: 标记这条是【人工新建】的条目（sort_order = -1; 该列原本没人用, 前后端也不靠它排序）
+    //   ⇒ 之后它就能出图（AC2）且计入【需生成形象角色】与批量清单（AC3）; 提取产出的条目该列仍是 NULL。
+    sortOrder: MANUAL_CHARACTER_SORT_ORDER,
+    dramaId,
+    createdAt: ts,
+    updatedAt: ts,
+  }).run()
+  const characterId = Number(res.lastInsertRowid)
+  // ★ 绑本集（episode_characters; 幂等 —— 已绑过就不重复插）
+  const linked = db.select().from(schema.episodeCharacters)
+    .where(and(eq(schema.episodeCharacters.episodeId, episodeId), eq(schema.episodeCharacters.characterId, characterId))).get()
+  if (!linked) {
+    db.insert(schema.episodeCharacters).values({ episodeId, characterId, createdAt: ts }).run()
+  }
+  logTaskSuccess('CharacterCreate', 'character-created', {
+    episodeId, dramaId, characterId, name: f.name, traits: f.traits.length, outfit: f.outfit.length,
+  })
+  return created(c, { id: characterId, name: f.name, drama_id: dramaId, episode_id: episodeId })
+})
 
 // GET /characters/:id — fetch single character (2026-09-24 PM msg-20260924-002 task_D)
 app.get('/:id', async (c) => {
@@ -208,7 +280,9 @@ app.post('/:id/generate-image', async (c) => {
   const linked = episodeLinkedCount(id, ep.id)
   // ★ msg-20261213-006: 本集【所有镜里都只有声音形态/未入画】⇒ 本集不出镜 ⇒ 同样不提供生图入口
   const visibleInAnyShot = episodeCharacterVisibility(ep.id).get(id) ?? true
-  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
+  // ★ msg-20261214-011 (AC2/AC3): 人工新建的角色条目（sort_order = -1 标记）⇒ 允许出图
+  //   （它在本集还没绑到任何一镜 ⇒ 关联数 = 0 ⇒ 003/043 的『本集不出镜』保护会把它挡掉 ⇒ 用户建的条目永远出不了图）
+  if (!isManuallyCreatedCharacter(char) && !characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
     return badRequest(c, linked <= 0
       ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
       : (visibleInAnyShot === false
@@ -359,7 +433,9 @@ app.post('/:id/generate-face-sheet', async (c) => {
   // ★ msg-20261210-043: 本集不出镜 / 脸不可见 ⇒ 不提供面部三视图入口
   const linked = episodeLinkedCount(id, ep.id)
   const visibleInAnyShot = episodeCharacterVisibility(ep.id).get(id) ?? true
-  if (!characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
+  // ★ msg-20261214-011 (AC2/AC3): 人工新建的角色条目（sort_order = -1 标记）⇒ 允许出图
+  //   （它在本集还没绑到任何一镜 ⇒ 关联数 = 0 ⇒ 003/043 的『本集不出镜』保护会把它挡掉 ⇒ 用户建的条目永远出不了图）
+  if (!isManuallyCreatedCharacter(char) && !characterCanGenerateImages({ linkedStoryboardCount: linked, archiveText: characterArchiveText(char), visibleInAnyShot })) {
     return badRequest(c, linked <= 0
       ? '该角色本集不出镜（storyboard 关联数 = 0）⇒ 不提供生成角色图 / 面部三视图入口'
       : '该角色档案明写脸不可见 ⇒ 不提供生成角色图 / 面部三视图入口')
@@ -446,7 +522,10 @@ app.post('/batch-generate-images', async (c) => {
     const batchLinked = episodeLinkedCount(cid, ep.id)
     // ★ msg-20261213-006: 批量入口同样跳过【本集所有镜都只有声音形态/未入画】的角色
     const batchVisible = episodeCharacterVisibility(ep.id).get(cid) ?? true
-    if (!characterCanGenerateImages({ linkedStoryboardCount: batchLinked, archiveText: characterArchiveText(char), visibleInAnyShot: batchVisible })) continue
+    if (!characterCanGenerateImages({ linkedStoryboardCount: batchLinked, archiveText: characterArchiveText(char), visibleInAnyShot: batchVisible })) {
+      if (!isManuallyCreatedCharacter(char)) continue
+      // ★ msg-20261214-011 (AC3): 人工新建的角色条目（sort_order = -1 标记）不算『本集不出镜』⇒ 批量清单里也要带上它
+    }
     // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列), 不再 fallback deprecated appearance 列 (已被 RENAME)
   const charDetail = buildCharacterDetail(char)   // Sprint 36: 剥掉混进档案的剧情道具
     const personality = char.personality || ''
