@@ -252,8 +252,14 @@ group('AC6 零扣费 / 零 DB schema 变更 / 不改角色档案 / 不改 step1 
   //   ★ 只查【后端源码路径】—— scripts/assert/ 下的同名断言脚本不算"改了切镜纯规则"
   check('未改切镜纯规则文件 (后端 storyboard-split-rules.ts)',
     !files.some((f) => f.startsWith('backend/src/') && f.includes('storyboard-split-rules')))
-  check('未改角色档案内容 (未改 characters 路由 / 角色档案字段)',
-    !files.some((f) => f.includes('backend/src/routes/characters.ts')))
+  //   ★ msg-20261214-011: 011 按 PM 要求给 characters 路由【新增了创建角色端点】+ 人工条目的生图放行
+  //     ⇒ 本守卫从"改动清单里没有 characters 路由"改成【按内容核对】: 角色档案的【写入口径】必须没变
+  //       （PUT 的可写字段白名单 + 提取链路的 permanentTraits 落库字段）—— 011 改的是【新增入口 + 放行人工条目】, 不碰档案字段。
+  const charRouteSrc = readSrc('backend/src/routes/characters.ts')
+  const extractToolsSrc = readSrc('backend/src/agents/tools/extract-tools.ts')
+  check('未改角色档案内容 (角色档案写入口径未动: PUT 可写字段白名单 + 提取链路 permanentTraits 落库)',
+    /for \(const key of \['name', 'role', 'description', 'appearancePermanent', 'personality', 'voiceStyle', 'voiceProvider', 'imageUrl', 'faceImageUrl', 'localPath'\]\)/.test(charRouteSrc)
+    && /permanentTraits: cleanTraits\.length \? JSON\.stringify\(cleanTraits\) : null/.test(extractToolsSrc))
   check('未改扣费 / 批量生成入口 (未改 images / batch 路由)',
     !files.some((f) => /backend\/src\/routes\/(images|batch)/.test(f)))
 }
