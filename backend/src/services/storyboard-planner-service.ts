@@ -96,6 +96,8 @@ import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-
 import { resolveShotLocation } from '../utils/video-camera-timeline.js'
 // ★ msg-20261214-009 (AC9): 剧本显式构图/出场约束的保留与正向化判定（纯函数）
 import { checkCompositionConstraintsPreserved } from '../utils/script-composition-constraint.js'
+// ★ msg-20261214-010: 一镜多形态时, image_prompt 只拼【实体出镜】形态的 traits（纯函数判定）
+import { selectPhysicalForms, decideTraitPlan } from '../utils/shot-physical-forms.js'
 import {
   applyDurationPolicy,
   resolveShotDurationSec,
@@ -1910,6 +1912,45 @@ export async function runStep3(opts: {
     //   ep42 实测: 32/32 镜的 location 字段为空 ⇒ <location> 标记 0/32 ⇒ H3 拿不到地点。
     const sceneLocation = String(ctx.scenes.find((s) => s.id === det.scene_id)?.location || '').trim()
     const effectiveLocation = resolveShotLocation(det.location, sceneLocation)
+    // ── ★ msg-20261214-010 (AC1/AC7): 一镜多形态 ⇒ image_prompt 只拼【实体出镜】形态的 traits ──
+    //   背景: ep42 镜30 (id=1476) 首帧出现两个画皮女 —— 同一镜的 image_prompt 开头把两个条目的 traits
+    //     【无差别并列拼接】⇒ 模型据此画出两个人。★ 绑定本身是对的（窗内=实体人形态、窗纸上=鬼脸投影）。
+    //   ★ 判定: 同一实体的多个形态 ⇒ 只留【实体出镜】的那一套; 非实体呈现（投影/剪影/倒影）不拼。
+    //   ★ 判不准 ⇒ 兜底只留一套（宁可少给, 不得双给）; 每次丢弃都带 reason 留痕（AC7 不许静默丢弃）。
+    //   ★ 被丢那套外貌仍由 description 承载（相邻镜/尾帧会补上）。
+    const formCharactersForShot = characterIds
+      .map((cid) => ctx.characters.find((c) => c.id === cid))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .map((c) => ({ id: c.id, name: c.name, appearance: c.appearancePermanent }))
+    const physicalFormSelection = selectPhysicalForms({
+      characters: formCharactersForShot,
+      description: det.description,
+      action: det.action,
+      shotType: det.shot_type,
+    })
+    const traitPlan = decideTraitPlan({
+      characters: formCharactersForShot,
+      traits: trimmedPermanent?.character_traits || [],
+      selection: physicalFormSelection,
+    })
+    const permanentForImagePrompt = trimmedPermanent
+      ? {
+        ...trimmedPermanent,
+        character_traits: traitPlan.rebuiltTraits
+          ?? (trimmedPermanent.character_traits || []).filter((_, i) => traitPlan.keepIndexes.includes(i)),
+      }
+      : trimmedPermanent
+    if (physicalFormSelection.dropped.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'image-prompt-traits-dropped', {
+        episodeId,
+        shotNumber: det.shot_number,
+        kept: physicalFormSelection.keptIds,
+        dropped: physicalFormSelection.dropped,
+        mode: physicalFormSelection.mode,
+        rebuilt: !!traitPlan.rebuiltTraits,
+        hint: '★ 一镜多形态: 非实体呈现/判不准的形态已从 image_prompt 的 traits 里剔除（宁可少给, 不得双给）; 被丢那套外貌仍由 description 承载',
+      })
+    }
     const assembleInput = {
       shot: effectiveLocation === String(det.location || '').trim() ? det : { ...det, location: effectiveLocation },
       prevShot: idx > 0 ? validatedDetails[idx - 1] : null,
@@ -1924,7 +1965,7 @@ export async function runStep3(opts: {
           personality: c.personality,
           role: c.role,
         })),
-      cleanedPermanent: { ...cleaned, imagePromptPermanent: trimmedPermanent },
+      cleanedPermanent: { ...cleaned, imagePromptPermanent: permanentForImagePrompt },
       // ★ Sprint 33 T5: 过渡镜标记 → assemble 据此决定要不要剔掉 permanent 里的角色外貌
       isTransition: (det as any).__specIsTransition === true,
       transitionKind: (det as any).__specTransitionKind ?? null,

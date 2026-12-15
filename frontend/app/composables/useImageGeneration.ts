@@ -57,6 +57,8 @@ import {
   planCharacterReferences,
   detectExplicitlyOffFrameCharacters,
 } from '~/utils/shot-ref-slot'
+// ★ msg-20261214-010: 一镜多形态时, 非实体呈现的形态不挂立绘与面部三视图（纯函数判定）
+import { selectPhysicalForms } from '~/utils/shot-physical-forms'
 // ★ msg-20261210-042: 【面部三视图】的挂载判定与用途说明 (纯函数)
 import {
   shouldAttachFaceSheet,
@@ -502,7 +504,22 @@ export function useImageGeneration(deps: Deps) {
       `${sb?.description || ''} ${sb?.action || ''}`,
       shotCharacterNames,
     )
+    // ★ msg-20261214-010 (AC2): 一镜多形态 ⇒ 只给【实体出镜】的形态挂参考图（立绘 + 面部三视图）。
+    //   背景: ep42 镜30 (id=1476) 首帧两个画皮女 —— 两个形态的正面立绘都挂上了 ⇒ 模型画出两个人。
+    //   ★ 判不准 ⇒ 兜底只挂一套（宁可少给, 不得双给）; 丢弃明细在后端组装层留痕（AC7）。
+    const physicalFormSelection = selectPhysicalForms({
+      characters: charIds
+        .map(id => ctx.chars.value.find(item => item.id === id))
+        .filter((c): c is NonNullable<typeof c> => !!c)
+        .map(c => ({ id: c.id, name: c.name })),
+      description: sb?.description,
+      action: sb?.action,
+      shotType: sb?.shot_type,
+    })
+    const droppedRefCharacterIds = new Set(physicalFormSelection.dropped.map(d => d.id))
     for (const charId of (skipCharacterRefs || isPresentationStyle ? [] : charIds)) {
+      // ★ msg-20261214-010 (AC2): 非实体呈现（纸面投影/剪影/倒影）的形态 ⇒ 不挂立绘与面部三视图
+      if (droppedRefCharacterIds.has(charId)) continue
       const char = ctx.chars.value.find(item => item.id === charId)
       const path = char?.image_url || char?.imageUrl
       if (!path) continue

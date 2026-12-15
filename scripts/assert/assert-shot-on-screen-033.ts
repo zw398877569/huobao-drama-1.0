@@ -164,8 +164,11 @@ check('planner: 非过渡镜的 mentionText 仍含台词 (既有行为不变)',
   /mentionText: isSpecTransition[\s\S]{0,400}det\.dialogue/.test(PLANNER_SRC))
 check('planner: space 类过渡镜【画面里有人】时 permanent 保留外貌项',
   /transitionKind === 'space' \? characterIds\.length === 0 : true/.test(PLANNER_SRC))
+// ★ msg-20261214-010: planner 的 assemble 输入换成了 permanentForImagePrompt
+//   （= trimmedPermanent 再按【一镜多形态 ⇒ 只拼实体出镜形态的 traits】筛一遍, msg-20261214-010 AC1）
+//   ⇒ 本守卫的口径（assemble 必须用【裁过的】permanent, 不是原始 cleaned）一字未动, 只是把变量名放宽。
 check('planner: assemble 的输入用裁过的 permanent (image_prompt 跟着改)',
-  /cleanedPermanent: \{ \.\.\.cleaned, imagePromptPermanent: trimmedPermanent \}/.test(PLANNER_SRC))
+  /cleanedPermanent: \{ \.\.\.cleaned, imagePromptPermanent: (trimmedPermanent|permanentForImagePrompt) \}/.test(PLANNER_SRC))
 check('storyboard-rules: 新增 allowRecoverWithoutTraits 且默认行为不变',
   /allowRecoverWithoutTraits\?: boolean/.test(RULES_SRC)
   && /opts\.traitCount <= 0 && opts\.allowRecoverWithoutTraits !== true/.test(RULES_SRC))
