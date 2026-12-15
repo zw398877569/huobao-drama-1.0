@@ -109,6 +109,12 @@ export interface BackFacingRequirement {
 }
 
 /**
+ * ★ PM 2026-12-15 裁决【不扩 007 口径】: 可见度档【只依据中文 description + action】,
+ *   英文 detailed_description 不参与判定 ——
+ *   · 避免"中途转身露脸"的镜被误判成背影、从而被强制写"不露正脸"（把戏写死）;
+ *   · 避免翻译产物成为第二个事实源（中文源与英文译文口径打架）。
+ *   ⇒ 朝向信息由【拆解层写进中文 description】来体现; 本模块不改 007 的判据、也不扩它的输入。
+ *
  * ★ 按【逐角色可见度档】判本镜是否需要背面朝向约束（AC8 的判定入口）。
  *   ★ 与 msg-20261211-002 同源（同一套 resolveCharacterVisibilityTier）⇒ 不新增机制、不改 007 的口径。
  *   ★ 判不出（unknown）/ 角色不在画面（prop_only）⇒ 不适用, 不写约束（保守, 与 007 同向）。
