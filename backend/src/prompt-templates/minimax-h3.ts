@@ -40,6 +40,8 @@ import {
 } from '../utils/video-camera-timeline.js'
 // ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）+ 正向化规则
 import { positivizeVideoText, scanAbsenceNegations, scanNarrativeIntent, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
+// ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则 + 机械判定（纯函数）
+import { NEGATION_RULES_EN, scanDisallowedNegations, scanVoiceOnlyLampAttribution } from '../utils/prompt-negation-policy.js'
 import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
@@ -605,6 +607,17 @@ export function validateShotCameraTimeline(
     issues.push(`[voice-only-prop-in-picture] 画外声角色的灯具/光源/手持道具不得入画: ${hit}`)
   }
 
+  // ★ msg-20261214-009 (AC1/AC2/AC4): 否定句白名单 + 画外声角色的灯 —— 只 WARN 不拦落库
+  //   白名单外只有两类可保留: ①运镜稳定性 ②画外声角色声明; 其余否定一律改正向（模型会反向演绎出被否定的动作/现象）
+  for (const hit of scanDisallowedNegations(prompt)) {
+    violations.push({ kind: 'negation-outside-whitelist', phrase: hit.clause })
+    issues.push(`[negation-outside-whitelist] 白名单外的否定句（视频模型会反向演绎出被否定的动作/现象）: ${hit.clause}`)
+  }
+  for (const hit of scanVoiceOnlyLampAttribution(prompt)) {
+    violations.push({ kind: 'voice-only-lamp-attribution', phrase: hit.clause })
+    issues.push(`[voice-only-lamp-attribution] 画外声角色的灯不得写成画面光源（改成无角色归属的灯, 声音仍可画外）: ${hit.clause}`)
+  }
+
   // AC3: 静物镜 ⇒ 须写明道具不与主体接触
   const characterIds = Array.isArray(input.characterIds) ? input.characterIds : []
   if (requiresPropNonContact({ characterIds, prompt })) {
@@ -905,7 +918,8 @@ export const minimaxH3Template: PromptTemplate = {
   step1: generalTemplate.step1,
   step2: {
     // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
-    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN,
+    // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则
+    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN + '\n\n' + NEGATION_RULES_EN,
     schema: H3Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 否则 zod 会把 H3 的 4 个专有字段 strip 掉。
     itemSchema: H3ShotDetailsItemSchema,
