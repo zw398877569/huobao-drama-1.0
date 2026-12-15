@@ -44,6 +44,8 @@ import { positivizeVideoText, scanAbsenceNegations, scanNarrativeIntent, scanVoi
 import { NEGATION_RULES_EN, scanDisallowedNegations, scanVoiceOnlyLampAttribution } from '../utils/prompt-negation-policy.js'
 // ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
 import { ORIENTATION_RULES_EN, buildBackFacingConstraintEn, buildBackFacingConstraintZh, ensureBackFacingConstraint, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
+// ★ msg-20261214-009 (AC9): 剧本显式构图约束的保留与正向化规则（纯函数）
+import { COMPOSITION_RULES_EN } from '../utils/script-composition-constraint.js'
 import { characterVoiceOnlyInShot } from '../utils/shot-voice-only.js'
 import { V3ImagePromptPermanentSchema, permanentToText } from '../services/llm-schema-validator.js'
 import { generalTemplate } from './general.js'
@@ -952,7 +954,7 @@ export const minimaxH3Template: PromptTemplate = {
   step2: {
     // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
     // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则
-    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN + '\n\n' + NEGATION_RULES_EN + '\n\n' + ORIENTATION_RULES_EN,
+    systemPrompt: H3_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_EN + '\n\n' + NEGATION_RULES_EN + '\n\n' + ORIENTATION_RULES_EN + '\n\n' + COMPOSITION_RULES_EN,
     schema: H3Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 否则 zod 会把 H3 的 4 个专有字段 strip 掉。
     itemSchema: H3ShotDetailsItemSchema,

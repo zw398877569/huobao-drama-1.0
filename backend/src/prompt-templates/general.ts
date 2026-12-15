@@ -16,6 +16,8 @@ import { positivizeVideoText, POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt
 import { NEGATION_RULES_ZH } from '../utils/prompt-negation-policy.js'
 // ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
 import { ORIENTATION_RULES_ZH, buildBackFacingConstraintZh, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
+// ★ msg-20261214-009 (AC9): 剧本显式构图约束的保留与正向化规则（纯函数）
+import { COMPOSITION_RULES_ZH } from '../utils/script-composition-constraint.js'
 import { ensureH3ThreePartPrompt } from '../utils/h3-prompt.js'
 import { embedDialogueInline } from '../utils/dialogue-timeline.js'
 import { cleanupVideoPrompt } from '../utils/prompt-cleanup.js'
@@ -339,7 +341,7 @@ export const generalTemplate: PromptTemplate = {
   step2: {
     // ★ msg-20261214-005: 注入【只写存在的元素】的正向化规则（主修法）
     // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则
-    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH + '\n\n' + NEGATION_RULES_ZH + '\n\n' + ORIENTATION_RULES_ZH,
+    systemPrompt: GENERAL_STEP2_SYSTEM_PROMPT + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH + '\n\n' + NEGATION_RULES_ZH + '\n\n' + ORIENTATION_RULES_ZH + '\n\n' + COMPOSITION_RULES_ZH,
     schema: Step2Schema,
     // ★ Sprint 23 fix_1: step3 revalidate 用这个 —— 跟重构前逐字等价 (就是同一个 schema 对象), general 零回归。
     itemSchema: ShotDetailsItemSchema,

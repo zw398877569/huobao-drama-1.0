@@ -89,11 +89,19 @@ group('B AC1/AC2 机械正向化（删得掉的删掉, 删不掉的留原样 ⇒
 const p1 = positivizeVideoText(EP42_SHOT5_SUBJECT)
 check('AC2: 空镜 subject_definitions 的否定整句被删（留下正向的环境描述）',
   p1.text === 'the opening frame defines an empty shadowed section of the old-city alley.', p1)
+// ★ msg-20261214-009 (AC9): 白名单第③类 = 剧本显式构图约束（允许保留但须正向化）——
+//   ⇒ 这两类【不再删掉】（删掉 = 约束丢失 ⇒ 生图会把被约束的元素画出来 ⇒ 实机出现过"首帧两个画皮女"）
+//   ⇒ 改成【正向化后保留】。其余 005 的断言逐字未动。
 const p2 = positivizeVideoText(EP42_SHOT5_DETAIL)
-check('AC1: 句尾 "with no one present" 被删（句子仍完整）',
-  p2.text.startsWith('The camera remains fixed at the base of a wall in a deep alley.') && !p2.text.includes('no one present'), p2)
+check('AC9: 句尾 "with no one present" 不再被删（正向化后保留 ⇒ 约束不丢）',
+  p2.text.startsWith('The camera remains fixed at the base of a wall in a deep alley')
+  && !p2.text.includes('no one present')
+  && p2.text.includes('no physical figure in frame')
+  && p2.positivized.includes('with no one present'), p2)
 const p3 = positivizeVideoText('镜头固定在深巷墙根，空无一人。')
-check('AC1: 中文"空无一人"被删（句号保留）', p3.text === '镜头固定在深巷墙根。', p3)
+check('AC9: 中文"空无一人"不再被删（正向化后保留 ⇒ 约束不丢）',
+  p3.text === '镜头固定在深巷墙根，画面中只有已描述的画面元素，不出现人物实体。'
+  && p3.positivized.includes('空无一人') && !p3.removed.includes('空无一人'), p3)
 const p4 = positivizeVideoText('The frame contains only shadows, wet flagstones, and brick walls.')
 check('零回归: 没有否定句的文本【一个字都不改】', p4.text === 'The frame contains only shadows, wet flagstones, and brick walls.' && p4.removed.length === 0, p4)
 const p5 = positivizeVideoText('the dim yellowish light of the watchman\'s lantern sweeps across the wet flagstones')

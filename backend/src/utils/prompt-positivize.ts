@@ -69,15 +69,42 @@ const DROPPABLE_CLAUSES: Array<{ re: RegExp; label: string }> = [
   { re: /^\s*No character subject appears in this shot[.;]?\s*/i, label: 'No character subject appears in this shot' },
   { re: /^\s*No character subject is present[.;]?\s*/i, label: 'No character subject is present' },
   // ★ AC1: 句尾的 "…, with no one present" 之类
-  { re: /,?\s*with no one present\b/i, label: 'with no one present' },
-  { re: /,?\s*with no (?:identifiable\s+)?(?:figures?|persons?|characters?|people)\s+(?:are\s+)?(?:present|visible|shown|form\w*)\b/i, label: 'with no figures present' },
+  // ★ msg-20261214-009 (AC9): 上面两类【剧本显式构图约束】(with no one present / with no figures present)
+  //   ⇒ 【不许删掉】(删掉 = 约束丢失 ⇒ 生图会把被约束的元素画出来) ⇒ 改走下面的 COMPOSITION_CONSTRAINT_REWRITES 正向化保留。
   { re: /,?\s*with no footprints? (?:is|are) impressed\b/i, label: 'with no footprints impressed' },
   { re: /,?\s*with no objects? moves\b/i, label: 'with no object moves' },
   { re: /,?\s*with nothing enters\b/i, label: 'with nothing enters' },
-  { re: /,?\s*with no (?:person|people|figure|character|face|hand|limb|silhouette|artist|body) (?:is|are) (?:present|visible|shown)\b/i, label: 'with no <element> present' },
-  // 中文: 句尾的"，空无一人"之类
-  { re: /[，,]\s*(?:空无一人|没有任何人|没有一个人)/, label: '空无一人' },
-  { re: /[，,]\s*(?:画面中没有人|没有人出现在画面里)/, label: '画面中没有人' },
+  { re: /,?\s*with no (?:face|hand|limb) (?:is|are) (?:present|visible|shown)\b/i, label: 'with no <body part> present' },
+]
+
+/**
+ * ★ msg-20261214-009 (AC9)【剧本显式构图/出场约束句】—— 允许保留但须正向化（AC3 白名单第③类）。
+ *
+ * 【为什么不能删】(PM 单 AC9 + 用户实机现象)
+ *   ep42 镜30 (id=1476) 的剧本原文明写「画面里没有人」⇒ 拆解两次都把这条约束丢了
+ *   ⇒ 生图把"窗纸上的鬼脸"当实体人物画出来 ⇒ 首帧出现两个画皮女。
+ *   ★ 删掉 = 约束丢失 ⇒ 这类句【不许删】, 但也不能原样留着否定句喂给模型（模型会反向演绎）⇒ 正向化后保留。
+ *
+ * 【正向化的形态】先写画面里【有什么】, 再补有界否定（"不出现第二个人物"）——
+ *   这正是 PM 给的正例: 剧本「画面里没有人」⇒「画面中只有窗内的人影, 不出现第二个人物」。
+ */
+export const COMPOSITION_CONSTRAINT_REWRITES: Array<{ re: RegExp; to: string; label: string }> = [
+  // 中文: 画面里没有人 / 画面中没有人 / 没有人出现在画面里
+  { re: /[，,；;]?\s*(?:画面|镜头|画面中|画面里)[^。；;]{0,6}没有(?:任何)?(?:人|人物|人影)(?=[。；;]|$)/g,
+    to: '，画面中只有已描述的画面元素，不出现人物实体', label: '画面中没有人' },
+  { re: /[，,；;]?\s*(?:空无一人|没有任何人|没有一个人)/g,
+    to: '，画面中只有已描述的画面元素，不出现人物实体', label: '空无一人' },
+  // 中文: 没有别的动静
+  { re: /[，,；;]?\s*没有别的(?:动静|声音|响动)/g,
+    to: '，画面中只有已描述的画面元素，其余部分保持静止', label: '没有别的动静' },
+  // 中文: 只出现一个人 / 只有她一个人
+  { re: /[，,；;]?\s*(?:只(?:出现|剩下|剩有)(?:了)?(?:一|1)(?:个)?人|只有[^。；;]{0,6}(?:一|1)(?:个)?人)/g,
+    to: '，画面中只有已描述的这一位人物，不出现第二个人物', label: '只出现一个人' },
+  // 英文: with no one present / with no figures present
+  { re: /,?\s*with no one present\b/gi,
+    to: ', with only the already described elements and no physical figure in frame', label: 'with no one present' },
+  { re: /,?\s*with no (?:identifiable\s+)?(?:figures?|persons?|characters?|people|silhouette|body)\s+(?:is|are)\s+(?:present|visible|shown|form\w*)\b/gi,
+    to: ', with only the already described elements and no physical figure in frame', label: 'with no figures present' },
 ]
 
 export interface PositivizeResult {
@@ -85,6 +112,8 @@ export interface PositivizeResult {
   text: string
   /** 实际删掉的否定小句标签 */
   removed: string[]
+  /** ★ msg-20261214-009 (AC9): 被【正向化后保留】的构图约束标签（不是删掉 ⇒ 约束不丢） */
+  positivized: string[]
 }
 
 /**
@@ -94,13 +123,21 @@ export interface PositivizeResult {
 export function positivizeVideoText(text: string | null | undefined): PositivizeResult {
   let out = String(text || '')
   const removed: string[] = []
+  const positivized: string[] = []
+  // ★ msg-20261214-009 (AC9): 剧本显式构图约束 ⇒ 正向化后【保留】（先做, 别被后面的删句规则吃掉）
+  for (const c of COMPOSITION_CONSTRAINT_REWRITES) {
+    if (c.re.test(out)) {
+      out = out.replace(c.re, c.to)
+      positivized.push(c.label)
+    }
+  }
   for (const c of DROPPABLE_CLAUSES) {
     if (c.re.test(out)) {
       out = out.replace(c.re, '')
       removed.push(c.label)
     }
   }
-  return { text: out.trim(), removed }
+  return { text: out.trim(), removed, positivized }
 }
 
 /** AC1/AC4: 扫出文本里的违规（缺席式否定 / 将来动作） */

@@ -94,6 +94,8 @@ import { stripTransitionPersonAppearanceTraits } from '../utils/transition-perma
 import { associatePropsToShots, buildShotVisualText } from '../utils/storyboard-prop-association.js'
 // ★ msg-20261214-004 (AC1): 本镜地点兜底（location 空 ⇒ 取本镜所在场景的 location）
 import { resolveShotLocation } from '../utils/video-camera-timeline.js'
+// ★ msg-20261214-009 (AC9): 剧本显式构图/出场约束的保留与正向化判定（纯函数）
+import { checkCompositionConstraintsPreserved } from '../utils/script-composition-constraint.js'
 import {
   applyDurationPolicy,
   resolveShotDurationSec,
@@ -1145,6 +1147,45 @@ export async function runStep2(opts: {
         continue
       }
       throw new Error(`[拆解] 有 ${verbatim.hardCount} 句台词不是剧本原句 (保留率 ${(verbatim.keepRate * 100).toFixed(1)}%): ${detail} (重试 ${attempt + 1} 次仍不合规)`)
+    }
+
+    // ── ③ ★ msg-20261214-009 (AC9): 剧本里的【显式构图/出场约束】有没有在拆解产物里活下来 ──
+    //   ★ 现象 (ep42 镜30 id=1476): 剧本第24镜明写「画面里没有人」⇒ 拆解两次都把这条约束丢了
+    //     ⇒ 生图把"窗纸上的鬼脸"当实体人物画出来 ⇒ 首帧出现两个画皮女（巷中鬼形态实体 + 窗内人形态）。
+    //   ★ 判定口径: 剧本里的约束条数 vs 产出描述里保留住的条数（条数口径 —— 一镜可能拆成两镜/两镜并成一镜, 按句对齐不可靠）。
+    //   ★ 缺 ⇒ 回喂给 LLM 重跑 step2（和台词覆盖闸门同一条路）⇒ LLM 手里有 ctx.script ⇒ 它能把这条约束写回去。
+    //   ★ 不抛错（008 的纪律: 校验是告警层不是拦截层）⇒ 重试用尽也只留告警, 不让整集拆解失败。
+    const compositionCheck = checkCompositionConstraintsPreserved({
+      script: scriptText,
+      descriptions: (result.shot_details as any[])
+        .map((d: any) => [d?.description, d?.detailed_description_zh].filter(Boolean).join('\n'))
+        .join('\n'),
+    })
+    if (compositionCheck.missing.length > 0) {
+      const detail = compositionCheck.missing.map((m) => `「${m.text}」`).join('; ')
+      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-dropped', {
+        episodeId,
+        scriptCount: compositionCheck.scriptCount,
+        keptCount: compositionCheck.keptCount,
+        missingCount: compositionCheck.missing.length,
+        detail,
+        hint: '剧本里的显式构图约束（画面里没有人 / 只出现一个人 / 没有别的动静）在画面描述里丢了 ⇒ 生图会画出被约束的元素 ⇒ 回喂给 LLM 重跑 step2',
+      })
+      const fb = [
+        `【上一次输出的问题】剧本里作者显式给出的构图/出场约束没有出现在任何一镜的画面描述里: ${detail}`,
+        '→ 请把这些约束【保留】下来, 并改写为正向可执行的画面表述（先写画面里有什么, 再补有界否定）。',
+        '  例: 剧本「画面里没有人」⇒ 写「画面中只有窗纸上的人影, 不出现第二个人物」。',
+        '→ 若剧本写明某人只有声音、其形象不入画 ⇒ 该镜画面里就不该有她的实体（声音可画外写）。',
+      ].join('\n')
+      if (attempt < MAX_STEP2_VALIDATION_RETRIES) {
+        logTaskProgress('StoryboardPlanner', 'step2-validation-retry', {
+          episodeId, attempt: attempt + 1, reason: 'composition-constraint-dropped', detail,
+        })
+        feedback = fb
+        localScope = null
+        attempt++
+        continue
+      }
     }
 
     // ── ③ 【同一句台词被分配到多个镜】的独立检查 (msg-20261203-002) ──────────

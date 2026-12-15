@@ -4,6 +4,8 @@ import { POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 import { NEGATION_RULES_ZH } from '../utils/prompt-negation-policy.js'
 // ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则（纯函数）
 import { ORIENTATION_RULES_ZH } from '../utils/prompt-orientation-policy.js'
+// ★ msg-20261214-009 (AC9): 剧本显式构图约束的保留与正向化规则（纯函数）
+import { COMPOSITION_RULES_ZH } from '../utils/script-composition-constraint.js'
 import { Agent } from '@mastra/core/agent'
 import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
@@ -1359,6 +1361,8 @@ export function createAgent(
   instructions = instructions + '\n\n' + NEGATION_RULES_ZH
   // ★ msg-20261214-009 (AC8): 注入【不露脸的镜必须写明朝向】规则
   instructions = instructions + '\n\n' + ORIENTATION_RULES_ZH
+  // ★ msg-20261214-009 (AC9): 注入【剧本显式构图约束必须保留并正向化】规则
+  instructions = instructions + '\n\n' + COMPOSITION_RULES_ZH
   }
   const name = dbConfig?.name || defaults.name
 

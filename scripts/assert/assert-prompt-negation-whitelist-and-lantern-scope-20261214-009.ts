@@ -189,8 +189,26 @@ check('DB schema 未被本单触碰（不新增表/列）',
   !read('backend/src/db/schema.ts').includes('prompt-negation-policy'))
 check('静镜判据模块未被本单改动（009 的范围）',
   !read('backend/src/utils/static-shot-policy.ts').includes('msg-20261214-009'))
-check('005 的正向化模块未被本单改动（不互相覆盖口径）',
-  !read('backend/src/utils/prompt-positivize.ts').includes('msg-20261214-009'))
+// ★ msg-20261214-009 (AC9): 005 的正向化模块在本单里【被有意改动】—— 剧本显式构图约束不许再被删掉
+//   ⇒ 守卫改成【005 的核心口径仍在】(缺席式否定的扫描词表 / 空镜整句删除 / 将来动作词表逐字未动),
+//     AC9 只新增了 COMPOSITION_CONSTRAINT_REWRITES 这一块。
+const positivizeSrc = read('backend/src/utils/prompt-positivize.ts')
+check('005 的正向化核心口径仍在（缺席式否定词表 / 空镜整句删除 / 将来动作词表）',
+  positivizeSrc.includes('export const ABSENCE_NEGATION_PATTERNS')
+  && positivizeSrc.includes("label: 'No character subject appears in this shot'")
+  && positivizeSrc.includes('export const FUTURE_ACTION_PATTERNS')
+  && positivizeSrc.includes('export const NARRATIVE_INTENT_PATTERNS'))
+//   ↓ 只看 005 的【删除规则表】那一段（COMPOSITION_CONSTRAINT_REWRITES 之前）⇒ 那两类不该还留在里面
+const droppableSection = positivizeSrc.slice(
+  positivizeSrc.indexOf('const DROPPABLE_CLAUSES'),
+  positivizeSrc.indexOf('export const COMPOSITION_CONSTRAINT_REWRITES'),
+)
+check('AC9 只新增【构图约束正向化重写】这一块（005 的删除规则表里不再有那两类）',
+  positivizeSrc.includes('export const COMPOSITION_CONSTRAINT_REWRITES')
+  && droppableSection.length > 0
+  && !droppableSection.includes("label: '空无一人'")
+  && !droppableSection.includes("label: 'with no one present'")
+  && !droppableSection.includes("label: '画面中没有人'"))
 check('时长模型与取整口径未被本单触碰',
   !/roundUpToSegment|shot-duration-rules/i.test(policy))
 check('角色绑定闸门未被本单触碰',
