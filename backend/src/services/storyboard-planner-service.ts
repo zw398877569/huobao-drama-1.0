@@ -1252,18 +1252,45 @@ export async function runStep2(opts: {
         .map((d: any) => [d?.description, d?.detailed_description_zh].filter(Boolean).join('\n'))
         .join('\n'),
     })
-    if (compositionCheck.missing.length > 0) {
-      const detail = compositionCheck.missing.map((m) => `「${m.text}」`).join('; ')
-      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-missing', {
+    // ★ msg-20261214-013 (QA R2): 缺失分【硬/软】两档（PM 拍板）——
+    //   硬 = 角色在场/构图（no_person / only_one_person）⇒ 缺失 ⇒ 阻断落库 + 给出「哪一镜缺哪条」清单;
+    //   软 = 灯具归属/否定句措辞（no_other_motion / other）+ source_shot 判不出的分镜 ⇒ 兜底 + 告警放行。
+    //   ★ 一律静默 DONE 或一律阻断 ⇒ 都视为未达 ⇒ 必须按类分级。
+    const hardMissing = [
+      ...enforcement.missing.filter(m => m.tier === 'hard').map(m => m.detail),
+      ...compositionCheck.missing.filter(m => m.kind === 'no_person' || m.kind === 'only_one_person').map(m => `剧本里「${m.text}」没能写回`),
+    ]
+    const softMissing = [
+      ...enforcement.missing.filter(m => m.tier === 'soft').map(m => m.detail),
+      ...compositionCheck.missing.filter(m => !(m.kind === 'no_person' || m.kind === 'only_one_person')).map(m => `剧本里「${m.text}」没能写回`),
+    ]
+    if (softMissing.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-missing-soft', {
+        episodeId,
+        missingCount: softMissing.length,
+        missing: softMissing,
+        hint: '★ 软档缺失（灯具归属/否定句措辞/source_shot 判不出）⇒ 兜底 + 告警放行, 不阻断整集拆解（PM: 不为一句话卡住整集）',
+      })
+    }
+    if (hardMissing.length > 0) {
+      const detail = hardMissing.join('; ')
+      logTaskWarn('StoryboardPlanner', 'step2-composition-constraint-missing-hard', {
         episodeId,
         scriptCount: compositionCheck.scriptCount,
         keptCount: compositionCheck.keptCount,
-        missingCount: compositionCheck.missing.length,
-        unmapped: enforcement.unmapped.map((m) => m.text),
+        missingCount: hardMissing.length,
         detail,
-        hint: '★ 剧本里的显式构图约束没能写回任何镜的画面描述 ⇒ 拆解失败（AC3: 不许以 DONE 静默落库 —— 约束全丢 ⇒ 生图会把被约束的元素画出来）',
+        softMissingCount: softMissing.length,
+        softMissing,
+        unmapped: enforcement.unmapped.map((m) => `剧本第${m.scriptShotNumber}镜「${m.text}」`),
+        nullSourceShotCount: enforcement.nullSourceShotCount,
+        hint: '★ 硬档缺失（角色在场/构图）⇒ 阻断落库（宁可失败, 也不静默落库）',
       })
-      throw new Error(`[拆解] 剧本里的 ${compositionCheck.missing.length} 处显式构图约束没能写回画面描述（${detail}）⇒ 已中止拆解（宁可失败, 也不静默落库）`)
+      throw new Error(
+        `[拆解] 剧本里的 ${hardMissing.length} 处显式构图约束没能写回画面描述（${detail}）`
+        + `；其中 source_shot 为 NULL（判不出来源剧本镜）的分镜: ${enforcement.nullSourceShotCount} 个`
+        + ` ⇒ 已中止拆解（宁可失败, 也不静默落库）`,
+      )
     }
 
     // ── ③ 【同一句台词被分配到多个镜】的独立检查 (msg-20261203-002) ──────────

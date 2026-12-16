@@ -13,7 +13,7 @@
  */
 import { positivizeVideoText, POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则（纯函数）
-import { NEGATION_RULES_ZH } from '../utils/prompt-negation-policy.js'
+import { NEGATION_RULES_ZH, buildPresenceSentence, ensureNoDisallowedNegation, ensureOwnerlessLamp } from '../utils/prompt-negation-policy.js'
 // ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
 import { ORIENTATION_RULES_ZH, buildBackFacingConstraintZh, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
 // ★ msg-20261214-009 (AC9): 剧本显式构图约束的保留与正向化规则（纯函数）
@@ -321,6 +321,16 @@ function assembleGeneral(input: AssembleInput): AssembleOutput {
     const phrase = buildBackFacingConstraintZh(orientation.backFacingNames, orientation.strong)
     videoPromptText = insertIntoIntegratedSection(videoPromptText, phrase)
   }
+  // ★ msg-20261214-014 (AC1/AC2/AC4): 【否定句】与【画外声角色的灯】的代码兜底（软档: 兜底 + 告警放行）
+  //   · AC2 灯 ⇒ 改成无角色归属的灯（声音仍可画外）; AC1 否定句 ⇒ 追加正向 presence 句（不改写原文）
+  //   · AC4 presence 句由本镜 character_ids 推导
+  const presenceSentence = buildPresenceSentence({
+    characterIds: input.characterIds,
+    characterNames: (characters || []).map((c: any) => c.name),
+  })
+  const lampFixed = ensureOwnerlessLamp(videoPromptText)
+  const negationFixed = ensureNoDisallowedNegation(lampFixed.text, presenceSentence)
+  videoPromptText = negationFixed.text
 
   return {
     imagePrompt,

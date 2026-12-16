@@ -96,11 +96,12 @@ const p2 = positivizeVideoText(EP42_SHOT5_DETAIL)
 check('AC9: 句尾 "with no one present" 不再被删（正向化后保留 ⇒ 约束不丢）',
   p2.text.startsWith('The camera remains fixed at the base of a wall in a deep alley')
   && !p2.text.includes('no one present')
-  && p2.text.includes('no physical figure in frame')
+  && p2.text.includes('with only the already described elements in frame')
+  && !p2.text.includes('no physical figure')
   && p2.positivized.includes('with no one present'), p2)
 const p3 = positivizeVideoText('镜头固定在深巷墙根，空无一人。')
 check('AC9: 中文"空无一人"不再被删（正向化后保留 ⇒ 约束不丢）',
-  p3.text === '镜头固定在深巷墙根，画面中只有已描述的画面元素，不出现人物实体。'
+  p3.text === '镜头固定在深巷墙根，画面中只有已描述的画面元素。'
   && p3.positivized.includes('空无一人') && !p3.removed.includes('空无一人'), p3)
 const p4 = positivizeVideoText('The frame contains only shadows, wet flagstones, and brick walls.')
 check('零回归: 没有否定句的文本【一个字都不改】', p4.text === 'The frame contains only shadows, wet flagstones, and brick walls.' && p4.removed.length === 0, p4)

@@ -11,7 +11,8 @@
  * 【口径】(PM 2026-12-14/15 拍定 ⇒ AC3 白名单第③类)
  *   白名单第③类 = 剧本显式构图约束: 【允许保留, 但须正向化】。
  *   ⇒ 既不能因为"否定式缺席表述被禁"把它整条丢掉（AC9 的硬要求）, 也不能原样留着否定句喂给模型。
- *   ⇒ 正向化的形态: 先写画面里【有什么】, 再补有界否定（例: "画面中只有窗内的人影, 不出现第二个人物"）。
+ *   ⇒ 正向化的形态: ★ 必须是【纯正向】句（QA msg-20261214-013 R1: 含否定 + 含"人/人物/figure"对扩散模型反向演绎）
+ *     ⇒ 例: "画面中只有已描述的画面元素"。
  *
  * 【判定粒度】按【子句】(clause) 判, 和 009 的否定句白名单同一口径。
  */
@@ -41,7 +42,7 @@ export const PRESERVED_COMPOSITION_CONSTRAINT_PATTERNS: RegExp[] = [
   /(?:只(?:出现|剩下|剩有)(?:了)?(?:一|1)(?:个)?人)/,
   /没有别的(?:动静|声音|响动)/,
   /with no one present/i,
-  // ★ 正向化形态（"画面中只有X" / "不出现第二个人物" 这类 —— 白名单第③类的合法形态）
+  // ★ 正向化形态（"画面中只有X" 这类 —— 白名单第③类的合法形态; ★ 纯正向, 不带"不出现XX人物"）
   /(?:画面|镜头)[^。；;]{0,10}(?:只|仅有)[^。；;]{0,12}(?:一|1)(?:个|位)?(?:人|人物|人影|身影|角色)/,
   /不出现第[二两]个人?物?/,
   /只有[^。；;]{0,10}(?:一位|一个|一名)?(?:人|人物|人影|身影)/,
@@ -148,11 +149,11 @@ export function extractPreservedConstraints(text: string | null | undefined): Co
 
 /** ★ 注入拆解提示词的规则（中英各一份） */
 export const COMPOSITION_RULES_ZH = `★ msg-20261214-009 (AC9)【剧本显式构图约束必须保留并正向化】
-  · 剧本原文里作者显式给出的【构图/出场约束句】(画面里没有人 / 画面中只有她一个人 / 没有别的动静 / 只出现一个人 / 屋里只有声音传出 等) 在拆解后【必须保留】, 并改写为【正向可执行】的画面表述 (例: 剧本"画面里没有人" ⇒ 写"画面中只有窗纸上的人影, 不出现第二个人物")。
-  · ★ 这类句【允许保留但须正向化】(白名单第③类) —— 不要因为"否定式缺席表述被禁"把它整条丢掉; 先写画面里【有什么】, 再补有界否定 (不出现第二个人物)。
+  · 剧本原文里作者显式给出的【构图/出场约束句】(画面里没有人 / 画面中只有她一个人 / 没有别的动静 / 只出现一个人 / 屋里只有声音传出 等) 在拆解后【必须保留】, 并改写为【纯正向可执行】的画面表述 (例: 剧本"画面里没有人" ⇒ 写"画面中只有已描述的画面元素")。★ 不要补"不出现XX人物"这类否定句（对扩散模型反向演绎）。
+  · ★ 这类句【允许保留但须正向化】(白名单第③类) —— 不要因为"否定式缺席表述被禁"把它整条丢掉; ★ 改写成【纯正向】的画面表述 (先写画面里【有什么】), 不要补"不出现XX人物"这类否定句 (对扩散模型反向演绎)。
   · ★ 若剧本写明某人只有声音、其形象不入画 ⇒ 该镜画面里就不该有她的实体 (她的声音可以画外写, 画面里不出现她)。`
 
 export const COMPOSITION_RULES_EN = `★ msg-20261214-009 (AC9) [script composition constraints must survive, in positive form]
-  · When the script itself states a composition/cast constraint (nobody in frame / only her alone / no other movement / a single figure / the voice comes from inside the room), that constraint MUST survive the breakdown, rewritten as a POSITIVE, executable picture statement (e.g. script "nobody is in the frame" ⇒ write "only the shadow on the window paper is visible, no second figure appears").
+  · When the script itself states a composition/cast constraint (nobody in frame / only her alone / no other movement / a single figure / the voice comes from inside the room), that constraint MUST survive the breakdown, rewritten as a PURELY POSITIVE, executable picture statement (e.g. script "nobody is in the frame" ⇒ write "only the elements already described are visible"). ★ Do NOT add a bounded negation such as "no second figure appears" — a sentence that negates a person is a reverse-deduction risk for diffusion models.
   · ★ Such statements are allowed to remain (whitelist category 3) but must be positive: state what IS in frame first, then add a bounded negation (no second figure).
   · ★ If the script says a character is only a voice with no physical presence, that character must NOT be drawn in this shot (the voice may still be off-screen).`

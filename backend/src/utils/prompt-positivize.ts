@@ -85,26 +85,27 @@ const DROPPABLE_CLAUSES: Array<{ re: RegExp; label: string }> = [
  *   ⇒ 生图把"窗纸上的鬼脸"当实体人物画出来 ⇒ 首帧出现两个画皮女。
  *   ★ 删掉 = 约束丢失 ⇒ 这类句【不许删】, 但也不能原样留着否定句喂给模型（模型会反向演绎）⇒ 正向化后保留。
  *
- * 【正向化的形态】先写画面里【有什么】, 再补有界否定（"不出现第二个人物"）——
- *   这正是 PM 给的正例: 剧本「画面里没有人」⇒「画面中只有窗内的人影, 不出现第二个人物」。
+ * 【正向化的形态】★ 必须是【纯正向】句（QA msg-20261214-013 R1）——
+ *   含否定、且含"人/人物/figure"字样的句子对扩散模型是反向演绎风险 ⇒ 不得再补"不出现XX人物"这类有界否定。
+ *   ⇒ 剧本「画面里没有人」⇒「画面中只有已描述的画面元素」。
  */
 export const COMPOSITION_CONSTRAINT_REWRITES: Array<{ re: RegExp; to: string; label: string }> = [
   // 中文: 画面里没有人 / 画面中没有人 / 没有人出现在画面里
   { re: /[，,；;]?\s*(?:画面|镜头|画面中|画面里)[^。；;]{0,6}没有(?:任何)?(?:人|人物|人影)(?=[。；;]|$)/g,
-    to: '，画面中只有已描述的画面元素，不出现人物实体', label: '画面中没有人' },
+    to: '，画面中只有已描述的画面元素', label: '画面中没有人' },
   { re: /[，,；;]?\s*(?:空无一人|没有任何人|没有一个人)/g,
-    to: '，画面中只有已描述的画面元素，不出现人物实体', label: '空无一人' },
+    to: '，画面中只有已描述的画面元素', label: '空无一人' },
   // 中文: 没有别的动静
   { re: /[，,；;]?\s*没有别的(?:动静|声音|响动)/g,
     to: '，画面中只有已描述的画面元素，其余部分保持静止', label: '没有别的动静' },
   // 中文: 只出现一个人 / 只有她一个人
   { re: /[，,；;]?\s*(?:只(?:出现|剩下|剩有)(?:了)?(?:一|1)(?:个)?人|只有[^。；;]{0,6}(?:一|1)(?:个)?人)/g,
-    to: '，画面中只有已描述的这一位人物，不出现第二个人物', label: '只出现一个人' },
+    to: '，画面中只有已描述的这一位角色', label: '只出现一个人' },
   // 英文: with no one present / with no figures present
   { re: /,?\s*with no one present\b/gi,
-    to: ', with only the already described elements and no physical figure in frame', label: 'with no one present' },
+    to: ', with only the already described elements in frame', label: 'with no one present' },
   { re: /,?\s*with no (?:identifiable\s+)?(?:figures?|persons?|characters?|people|silhouette|body)\s+(?:is|are)\s+(?:present|visible|shown|form\w*)\b/gi,
-    to: ', with only the already described elements and no physical figure in frame', label: 'with no figures present' },
+    to: ', with only the already described elements in frame', label: 'with no figures present' },
 ]
 
 export interface PositivizeResult {

@@ -41,7 +41,7 @@ import {
 // ★ msg-20261214-005: 视频提示词的【缺席式否定】正向化（纯函数）+ 正向化规则
 import { positivizeVideoText, scanAbsenceNegations, scanNarrativeIntent, scanVoiceOnlyProps, POSITIVIZE_PROMPT_RULES_EN } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则 + 机械判定（纯函数）
-import { NEGATION_RULES_EN, scanDisallowedNegations, scanVoiceOnlyLampAttribution } from '../utils/prompt-negation-policy.js'
+import { NEGATION_RULES_EN, scanDisallowedNegations, scanVoiceOnlyLampAttribution, buildPresenceSentence, ensureNoDisallowedNegation, ensureOwnerlessLamp } from '../utils/prompt-negation-policy.js'
 // ★ msg-20261214-009 (AC8): 不露脸镜的【朝向约束】规则 + 判定（纯函数）
 import { ORIENTATION_RULES_EN, buildBackFacingConstraintEn, buildBackFacingConstraintZh, ensureBackFacingConstraint, hasBackFacingConstraint, resolveBackFacingRequirement } from '../utils/prompt-orientation-policy.js'
 // ★ msg-20261214-009 (AC9): 剧本显式构图约束的保留与正向化规则（纯函数）
@@ -468,9 +468,21 @@ function assembleH3(input: AssembleInput): AssembleOutput {
   const detailedDescriptionZhBase = positivizeVideoText(
     stripNarrativeRestatement(shot.detailed_description_zh || '', dialogueBodies).text,
   ).text.trim()
-  const detailedDescriptionZh = orientation.required
+  const detailedDescriptionZhOriented = orientation.required
     ? ensureBackFacingConstraint(detailedDescriptionZhBase, zhPhrase).text
     : detailedDescriptionZhBase
+  // ★ msg-20261214-014 (AC1/AC2/AC4): 【否定句】与【画外声角色的灯】的代码兜底（软档）
+  //   · AC2 灯: 命中"画外声角色 + 灯" ⇒ 改成【无角色归属】的灯（声音仍可留在画外声景里）
+  //   · AC1 否定句: 命中白名单外否定句 ⇒ 追加一句【正向 presence 句】（不改写 LLM 原文, 不把否定句翻到末尾）
+  //   · AC4 presence 句由本镜 character_ids 推导（空 ⇒ 只有场景与光影; 非空 ⇒ 画面中的人物只有这些）
+  //   ★ 档位 = 软（措辞类）: 兜底 + 告警放行, 不为一句话卡住整集拆解（PM AC3）
+  const presenceSentence = buildPresenceSentence({
+    characterIds: input.characterIds,
+    characterNames: (input.characters || []).map((c: any) => c.name),
+  })
+  const zhLamp = ensureOwnerlessLamp(detailedDescriptionZhOriented)
+  const zhNegation = ensureNoDisallowedNegation(zhLamp.text, presenceSentence)
+  const detailedDescriptionZh = zhNegation.text
 
   // ★ msg-20261213-008 (AC1/AC5): 给【详细描述段】注入分段式运镜时间轴。
   //   背景: 整集拆解产出的 video_prompt 里, 运镜只是一句从句修饰 (如『the camera slowly pushes toward…』),
@@ -506,9 +518,13 @@ function assembleH3(input: AssembleInput): AssembleOutput {
     ? (segmentContents.length ? cameraTimelineBlock : cameraTimelineBlock)
     : detailedDescription
   // ★ msg-20261214-009 (AC8): 朝向约束追加在【时间轴之后】⇒ 不打乱分段式运镜的切分
-  const detailedDescriptionWithTimeline = orientation.required
+  const detailedDescriptionOriented = orientation.required
     ? ensureBackFacingConstraint(timelineText, enPhrase).text
     : timelineText
+  // ★ msg-20261214-014 (AC1/AC2): 英文段同款兜底（画外声角色的灯 → 无角色归属的灯; 否定句 → 追加正向 presence 句）
+  const enLamp = ensureOwnerlessLamp(detailedDescriptionOriented)
+  const enNegation = ensureNoDisallowedNegation(enLamp.text, presenceSentence)
+  const detailedDescriptionWithTimeline = enNegation.text
 
   const videoPrompt = [
     `subject_definitions:\n${subjectDefinitions}`,

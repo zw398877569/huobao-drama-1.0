@@ -135,6 +135,80 @@ export function scanVoiceOnlyLampAttribution(text: string | null | undefined): N
   return hits
 }
 
+/**
+ * ★ msg-20261214-014 (AC4): 按本镜【character_ids】推导【正向 presence 句】。
+ *
+ * 【为什么要正向】(PM 口径说明)
+ *   『画面里没人』含"人"字 ⇒ 直接塞进提示词对扩散模型反向失效 ⇒ 必须转成正向的"画面中唯一人物是…"。
+ *   ⇒ 本函数只产出**正向**表述（写明画面里有谁 / 只有什么），不产任何"没有人"式的否定句。
+ *   ★ character_ids 为空 ⇒ 画面里没有角色 ⇒ 表述为"只有场景与光影"（同样不出现"人物"二字）。
+ */
+export function buildPresenceSentence(opts: {
+  characterIds?: number[] | null | undefined
+  characterNames?: string[] | null | undefined
+}): string {
+  const ids = (opts.characterIds || []).map(n => Number(n)).filter(n => Number.isFinite(n))
+  const names = (opts.characterNames || []).map(n => String(n || '').trim()).filter(Boolean)
+  // ★ character_ids 是【在场角色】的单一事实源 ⇒ ids 为空 ⇒ 画面里没有角色 ⇒ 不用 names
+  const use = ids.length > 0 ? names : []
+  if (!use.length) return '画面中只有场景与光影。'
+  if (use.length === 1) return `画面中唯一的人物是${use[0]}。`
+  return `画面中的人物只有${use.join('、')}。`
+}
+
+/**
+ * ★ msg-20261214-014 (AC1): 【否定句的代码兜底】—— 仿 ensureBackFacingConstraint 的范本。
+ *
+ * 【规则】(PM AC1)
+ *   · 命中白名单外否定句 ⇒ 由【代码】追加一句【正向 presence 句】;
+ *   · ★ 不改写 LLM 原文（原文保留在原位）;
+ *   · ★ 不把否定句"翻到末尾"（那对扩散模型无效 —— 含"人"字的否定句仍会被反向演绎）。
+ *
+ * 【档位】软档（措辞类）: 兜底 + 告警放行 ⇒ 不为一句话卡住整集拆解（PM AC3）。
+ */
+export function ensureNoDisallowedNegation(
+  text: string | null | undefined,
+  presenceSentence: string,
+): { text: string; applied: boolean; hits: NegationHit[] } {
+  const s = String(text || '')
+  const hits = scanDisallowedNegations(s)
+  if (!hits.length) return { text: s, applied: false, hits }
+  const p = String(presenceSentence || '').trim()
+  if (!p || s.includes(p)) return { text: s, applied: false, hits }
+  if (!s.trim()) return { text: p, applied: true, hits }
+  return { text: `${s.trimEnd()}\n${p}`, applied: true, hits }
+}
+
+/**
+ * ★ msg-20261214-014 (AC2): 【画外声角色的灯 ⇒ 改写成无角色归属的灯】。
+ *
+ * 【规则】(PM AC2)
+ *   命中"画外声角色 + 灯/光源" ⇒ 把灯的归属去掉（更灯/更夫的灯/watchman's lantern ⇒ 巷口一盏旧灯 / an old lamp）;
+ *   ★ 该角色的【声音】仍可留在画外声景里（只改灯, 不改声音）。
+ *   【档位】软档: 兜底 + 告警放行（PM AC3）。
+ */
+export function ensureOwnerlessLamp(
+  text: string | null | undefined,
+): { text: string; applied: boolean; rewrites: Array<{ from: string; to: string }> } {
+  let s = String(text || '')
+  const rewrites: Array<{ from: string; to: string }> = []
+  const RULES: Array<{ re: RegExp; to: string }> = [
+    { re: /更夫的灯/g, to: '巷口一盏旧灯' },
+    { re: /更夫[^。；;，,]{0,4}?(?:灯笼|油灯|提灯|灯)/g, to: '巷口一盏旧灯' },
+    { re: /更灯/g, to: '巷口一盏旧灯' },
+    { re: /the\s+watchman'?s?\s+(?:lantern|lamp|torch|light)/gi, to: 'an old lamp' },
+    { re: /watchman[^.;]{0,12}?(?:lantern|lamp|torch|light)/gi, to: 'an old lamp' },
+  ]
+  for (const rule of RULES) {
+    s = s.replace(rule.re, (...args) => {
+      const from = args[0]
+      rewrites.push({ from, to: rule.to })
+      return rule.to
+    })
+  }
+  return { text: s, applied: rewrites.length > 0, rewrites }
+}
+
 /** ★ 注入拆解提示词的规则（中英各一份） */
 export const NEGATION_RULES_ZH = `★ msg-20261214-009【否定句白名单 + 画外声角色的灯】
   · 允许保留的否定【只有两类】: ①运镜稳定性类 (镜头不摇/不切/保持固定机位/不改变机位/不打断动作…); ②画外声角色声明类 (voice-only 角色没有实体在场/画面里看不到反应…)。其余一律改正向。

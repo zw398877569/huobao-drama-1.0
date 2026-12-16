@@ -336,9 +336,18 @@ export function createExtractTools(episodeId: number, dramaId: number) {
         }
       }
 
+      // ★ msg-20261214-014 (AC7): 形态退化【对用户可见】—— 之前只进后端日志 (ep42 曾出现 0 形态而用户以为成功)
+      //   ⇒ 工具回执的 message + 结构化字段都带上（前端/回执侧直接可读, 不必翻日志）。
+      const formOutcomeNotice = formOutcome === 'split'
+        ? ''
+        : (formOutcome === 'no-candidates'
+          ? '。★ 本次【未拆出形态条目】（没有产出任何形态候选）—— 剧本里没写清形态切换点, 或提取没提 form_of/form_label'
+          : '。★ 本次【未拆出形态条目】（形态候选没通过保守判据, 已合并回基准角色条目）')
       const payload = {
-        message: `角色保存完成：新增 ${results.created}，合并更新 ${results.merged}`,
+        message: `角色保存完成：新增 ${results.created}，合并更新 ${results.merged}${formOutcomeNotice}`,
         ...results,
+        form_split_outcome: formOutcome,
+        form_split_notice: formOutcome === 'split' ? '' : '本次未拆出形态条目',
       }
       logTaskSuccess('ExtractTool', 'save-characters-complete', { episodeId, ...results })
       return payload

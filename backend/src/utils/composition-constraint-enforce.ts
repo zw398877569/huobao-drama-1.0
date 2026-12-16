@@ -43,6 +43,18 @@ export interface ConstraintOccurrence {
   scriptShotNumber: number
 }
 
+/**
+ * ★ msg-20261214-013 (QA R2): 缺失分【硬/软】两档（PM 拍板）——
+ *   硬 = 角色在场/构图（no_person / only_one_person）⇒ 缺失 ⇒ 阻断落库 + 给出「哪一镜缺哪条」清单;
+ *   软 = 灯具归属 / 否定句措辞（no_other_motion / other）⇒ 代码兜底 + 告警放行, 不为一句话卡住整集。
+ *   ★ 一律静默 DONE 或一律阻断 ⇒ 都视为未达。
+ */
+export type ConstraintTier = 'hard' | 'soft'
+
+export function constraintTierOf(kind: ConstraintKind): ConstraintTier {
+  return (kind === 'no_person' || kind === 'only_one_person') ? 'hard' : 'soft'
+}
+
 export interface ScriptShot {
   shotNumber: number
   text: string
@@ -74,27 +86,57 @@ export interface EnforcedConstraint {
   score: number
 }
 
+/**
+ * ★ QA R2/R3: 缺失清单项 —— 每条都要说清【哪一镜缺哪条】+ 判定原因 + 硬软档位。
+ */
+export interface MissingConstraint {
+  kind: ConstraintKind
+  tier: ConstraintTier
+  /** 命中的原文 */
+  text: string
+  /** 来源剧本镜号（0 = 与剧本镜号无关, 例如 source_shot 判不出的分镜） */
+  scriptShotNumber: number
+  /** 归属的分镜号（判不出 ⇒ null） */
+  targetShotNumber: number | null
+  /** 人可读说明 */
+  detail: string
+  reason: '映射不到分镜' | 'source_shot 判不出'
+}
+
 export interface EnforcementResult {
   /** 已写回的约束 */
   enforced: EnforcedConstraint[]
   /** 有约束、但没有任何分镜对应的剧本镜（⇒ 上层必须显式阻断, 不许静默落库） */
   unmapped: ConstraintOccurrence[]
+  /** ★ 缺失清单（硬/软分级; 含 source_shot 判不出的分镜 ⇒ 不许只体现在计数里） */
+  missing: MissingConstraint[]
   /** 剧本镜数 */
   scriptShotCount: number
   /** 剧本里的约束总条数 */
   constraintCount: number
+  /**
+   * ★ msg-20261214-014 (AC5): 本镜里【source_shot 为 NULL】（判不出来源剧本镜）的分镜数。
+   *   schema.ts:214 注明 source_shot 可为 NULL ⇒ 任何按它做映射的地方都必须有 NULL 兜底:
+   *   这些分镜【不会】被当成某个剧本镜的归属 ⇒ 对应剧本镜的约束就映射不到 ⇒ 必须显式报出来（不许静默丢）。
+   */
+  nullSourceShotCount: number
 }
 
+/**
+ * ★ msg-20261214-013 (QA R1): 注入句必须是【纯正向 presence 句】——
+ *   含否定、且含"人/人物/figure"字样的句子对扩散模型是【反向演绎风险】
+ *   （"画面里没有人"会把人画出来; "不出现第二个人物"同理）⇒ 一律改成纯正向的表述。
+ */
 const POSITIVE_ZH: Record<ConstraintKind, string> = {
-  no_person: '画面中只有已描述的画面元素，不出现人物实体。',
-  only_one_person: '画面中只有已描述的这一位人物，不出现第二个人物。',
+  no_person: '画面中只有已描述的画面元素。',
+  only_one_person: '画面中只有已描述的这一位角色。',
   no_other_motion: '画面中只有已描述的画面元素，其余部分保持静止。',
   other: '画面中只有已描述的画面元素。',
 }
 
 const POSITIVE_EN: Record<ConstraintKind, string> = {
-  no_person: 'Only the already described elements are visible; no physical figure appears.',
-  only_one_person: 'Only the single already described character is visible; no second figure appears.',
+  no_person: 'Only the already described elements are visible.',
+  only_one_person: 'The only visible character is the one already described.',
   no_other_motion: 'Only the already described elements are visible; everything else stays still.',
   other: 'Only the already described elements are visible.',
 }
@@ -217,11 +259,36 @@ export function enforceCompositionConstraints(opts: {
     }
   }
 
+  const nullSourceShots = (opts.shots || []).filter(s => s?.source_shot === null || s?.source_shot === undefined)
+  const nullSourceShotCount = nullSourceShots.length
+  // ★ 缺失清单: ①映射不到分镜的约束（带硬软档位）②source_shot 判不出的分镜（QA R3: 要单独列出来, 不许只体现在计数里）
+  const missing: MissingConstraint[] = [
+    ...unmapped.map(occ => ({
+      kind: occ.kind,
+      tier: constraintTierOf(occ.kind),
+      text: occ.text,
+      scriptShotNumber: occ.scriptShotNumber,
+      targetShotNumber: null,
+      detail: `剧本第${occ.scriptShotNumber}镜的「${occ.text}」找不到对应分镜（source_shot 映射不到）`,
+      reason: '映射不到分镜' as const,
+    })),
+    ...nullSourceShots.map(s => ({
+      kind: 'other' as ConstraintKind,
+      tier: 'soft' as ConstraintTier,
+      text: 'source_shot 判不出',
+      scriptShotNumber: 0,
+      targetShotNumber: s?.shot_number ?? null,
+      detail: `分镜#${s?.shot_number ?? '?'} 的 source_shot 判不出 ⇒ 未映射约束`,
+      reason: 'source_shot 判不出' as const,
+    })),
+  ]
   return {
     enforced,
     unmapped,
+    missing,
     scriptShotCount: scriptShots.length,
     constraintCount: scriptShots.reduce((n, s) => n + s.constraints.length, 0),
+    nullSourceShotCount,
   }
 }
 

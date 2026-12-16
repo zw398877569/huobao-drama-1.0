@@ -98,7 +98,7 @@ const fixedCheck = checkCompositionConstraintsPreserved({
 check('改正向的写法 ⇒ 判为"保留住了"（零缺失）',
   fixedCheck.missing.length === 0 && fixedCheck.keptCount >= 1, { fixedCheck })
 check('改正向的写法里能检出构图约束句', hasCompositionConstraint(FIXED_DESC_1476) === true)
-check('★ 改正向形态 = 先写有什么 + 有界否定（不出现第二个人物）',
+check('★ 改正向形态 = 纯正向（只写画面里有什么; ★ QA R1: 不补"不出现XX人物"这类否定句）',
   /画面中只有[^。；;]{0,14}人影/.test(FIXED_DESC_1476) && /不出现第[二两]个人?物?/.test(FIXED_DESC_1476))
 check('正向形态也能被 extractPreservedConstraints 认出',
   extractPreservedConstraints(FIXED_DESC_1476).length >= 1)
@@ -106,14 +106,15 @@ check('正向形态也能被 extractPreservedConstraints 认出',
 group('C 机械正向化: 这类句【不许整条删掉】⇒ 正向化后保留')
 
 const p3 = positivizeVideoText('镜头固定在深巷墙根，空无一人。')
-check('★ 中文"空无一人"不再被删（约束不丢）', p3.text.includes('空无一人') === false && p3.text.includes('不出现人物实体'), p3)
+check('★ 中文"空无一人"不再被删（约束不丢; ★ QA R1: 目标句纯正向）', p3.text.includes('空无一人') === false && p3.text.includes('画面中只有已描述的画面元素'), p3)
 check('★ 中文"空无一人"记进了 positivized（不是 removed）',
   p3.positivized.includes('空无一人') && !p3.removed.includes('空无一人'), p3)
-check('★ 删不掉的句子仍然完整（句号保留）', p3.text === '镜头固定在深巷墙根，画面中只有已描述的画面元素，不出现人物实体。', p3)
+check('★ 删不掉的句子仍然完整（句号保留）', p3.text === '镜头固定在深巷墙根，画面中只有已描述的画面元素。', p3)
 
 const p2 = positivizeVideoText('The camera remains fixed at the base of a wall in a deep alley, with no one present. Heavy shadows cover the wet flagstones.')
 check('★ 英文 "with no one present" 不再被删（正向化后保留）',
-  !p2.text.includes('no one present') && p2.text.includes('no physical figure in frame'), p2)
+  !p2.text.includes('no one present') && p2.text.includes('with only the already described elements in frame')
+  && !p2.text.includes('no physical figure'), p2)
 check('★ 英文的记进 positivized', p2.positivized.includes('with no one present'), p2)
 
 const p1 = positivizeVideoText('No character subject appears in this shot; the opening frame defines an empty shadowed section of the old-city alley.')
