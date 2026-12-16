@@ -8,6 +8,8 @@ import { logTaskProgress, logTaskWarn } from '../utils/task-logger.js'
 import { hasScreenText } from '../utils/screen-text.js'
 import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
 import { joinProviderUrl } from './adapters/url.js'
+// ★ msg-20261216-001 (piweb 修改): 端点前缀 / host 白名单抽成纯模块 (可被断言脚本直接 import, 不连库)
+import { textProviderPath, isTextBaseUrlAllowed, TEXT_BASEURL_ALLOWED_HOSTS } from './text-provider-endpoint.js'
 
 export type ServiceType = 'text' | 'image' | 'video' | 'audio' | 'sanitizer'
 
@@ -20,21 +22,6 @@ export interface AIConfig {
   configId?: number
   /** ★ 单 msg-20261128-001: ai_service_configs.settings 的解析结果 (如 bailian 的 { voice }) */
   settings?: Record<string, any> | null
-}
-
-/**
- * 不同 LLM provider 的 base path 前缀。
- * 与 prompt-sanitizer.ts 旧版 getTextProviderBaseUrlPath 同源, 提到此处统一。
- * (两个版本之前略有重复, 现在只有这一处定义)
- *
- * 注意: minimax 也在 /v1 端点上 (OpenAI 兼容), 跟 openai/openrouter/chatfire 同组
- */
-function textProviderPath(provider: string): string {
-  const p = provider.toLowerCase()
-  if (p === 'openai' || p === 'openrouter' || p === 'chatfire' || p === 'minimax') return '/v1'
-  if (p === 'volcengine') return '/api/v3'
-  if (p === 'ali') return '/api/v1'
-  return ''
 }
 
 /**
@@ -56,20 +43,7 @@ export function getTextChatCompletionsUrl(config: AIConfig): string {
 // 2026-09-25 PM msg-20260924-002 决策 B: text config baseUrl 监控
 // 当 text 服务 active config 的 baseUrl host 不在已知 provider 列表时, 记 WARN (config_drift)
 // 防 voice_assigner 端点串入 deepseek 这类 silent breaking 再次发生 — 及时发现让 agentType 跑错端点
-//
-// 已知 text provider host (HUOBAO_PRESET_SERVICES + 用户当前 DB 的 MiniMax):
-const TEXT_BASEURL_ALLOWED_HOSTS = [
-  'minimaxi.com',         // MiniMax openai 兼容端点 (用户当前 DB configId=1)
-  'minimax.cn',           // MiniMax 官方端点 (configId=9/10, isActive=1)
-  'chatfire.site',        // chatfire 代理 (HUOBAO_PRESET 默认, 用户当前 DB 未用)
-  'openrouter.ai',        // openrouter 备用
-]
-
-function isTextBaseUrlAllowed(baseUrl: string): boolean {
-  const url = (baseUrl || '').toLowerCase()
-  return TEXT_BASEURL_ALLOWED_HOSTS.some(host => url.includes(host))
-}
-
+// ★ msg-20261216-001 (piweb 修改): host 白名单搬去了 text-provider-endpoint.ts (百炼 Token Plan / deepseek 已补进去)
 function parseModelsJson(modelField: unknown): string {
   if (!modelField) return ''
   try {
@@ -580,7 +554,7 @@ async function requestPromptLLM(
           temperature: 0,
           max_tokens: PROMPT_TRANSLATION_MAX_TOKENS,
         },
-        { model, tier: REASONING_EFFORT_BY_CHAIN.promptTranslation },
+        { model, tier: REASONING_EFFORT_BY_CHAIN.promptTranslation, provider: config.provider },
       )
       resp = fetched
       if (retriedWithoutEffort) {

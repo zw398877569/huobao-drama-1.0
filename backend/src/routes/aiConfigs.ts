@@ -6,6 +6,7 @@ import { toSnakeCase } from '../utils/transform.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
 import { redactUrl, logTaskError, logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { getGlobalDefaultModel, setGlobalDefaultModel } from '../services/ai.js'
+import { buildBailianProbe } from '../services/text-provider-endpoint.js'
 import { decidePresetStartupAction } from '../services/preset-startup-policy.js'
 
 const app = new Hono()
@@ -193,17 +194,10 @@ function buildProbe(serviceType: string, provider: string, baseUrl: string, mode
   }
 
   if (p === 'bailian') {
-    // ★ Claude: 百炼 Token Plan TTS 探测 — 必须 POST 到专属 SpeechSynthesizer 端点,
-    //   default 分支的 GET 探不通 (会 405)。body 给一句短文本, 200 = 连通且 key 有效。
-    //   bailian 在系统里只注册为 audio provider (registry.ts), 非 audio serviceType 也打 TTS 端点,
-    //   至少能验证 key + 网络。voice 用 longanhuan_v3.6 (实测 411-safe 写法, 见 aiVoices.ts)。
-    const base = baseUrl.replace(/\/+$/, '')
-    return {
-      method: 'POST',
-      url: `${base}/api/v1/services/audio/tts/SpeechSynthesizer`,
-      headers: bearerHeaders(apiKey, true),
-      body: { model: m || 'qwen-audio-3.0-tts-plus', input: { text: '你好。', voice: 'longanhuan_v3.6' } },
-    }
+    // ★ msg-20261216-001 (piweb 修改): 百炼同时是 text / audio provider —— 旧实现不管 serviceType 都打 TTS 端点,
+    //   文本配置点「测试」也返回 200 (假绿), 真正要用的 chat/completions 从没被验过。
+    //   → 按 serviceType 分流: text/sanitizer 打 compatible-mode/chat/completions; audio 打 TTS (判定表在纯模块里)。
+    return buildBailianProbe({ serviceType, baseUrl, apiKey, model: m })
   }
 
   if (p === 'vidu') {

@@ -166,6 +166,15 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
       openai: { label: 'OpenAI 推荐', baseUrl: 'https://api.openai.com', models: ['gpt-4.1-mini'] },
       // Sprint 6 PM msg-20260930-001 Task C — DeepSeek 推荐预设 (用户测 DeepSeek 分镜能力)
       deepseek: { label: 'DeepSeek 推荐', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-flash', 'deepseek-v4-pro'] },
+      // ★ msg-20261216-001 (piweb 修改): 百炼 Token Plan 文本预设 —— 用户想用自己的百炼额度跑
+      //   剧本改写/角色场景提取/分镜拆解。base 不带 path (端点前缀由 endpointPrefixes 补 /compatible-mode/v1),
+      //   这样「实际端点前缀」提示不会拼成 .../compatible-mode/v1/compatible-mode/v1。
+      //   模型清单按用户 Token Plan 现有型号填; 另外可用的 qwen3.8-max / qwen3.8-plus 需要时手动加到「模型」里即可。
+      bailian: {
+        label: '百炼 Token Plan 推荐',
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com',
+        models: ['qwen3.8-flash', 'qwen3.6-flash'],
+      },
     },
     image: {
       chatfire: { label: 'ChatFire 推荐', baseUrl: 'https://api.chatfire.site', models: ['doubao-seedream-4-5-251128'] },
@@ -239,6 +248,9 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
     openrouter: '/v1',
     // Sprint 6 Task C — DeepSeek API 是 OpenAI 兼容协议, 端点前缀 '/v1'
     deepseek: '/v1',
+    // ★ msg-20261216-001 (piweb 修改): 百炼 Token Plan / DashScope 的 OpenAI 兼容端点前缀
+    //   (不是 /api/v1 —— 那个是 native 协议, TTS/万相走那条)
+    bailian: '/compatible-mode/v1',
     minimax: '/v1',
     gemini: '/v1beta',
     volcengine: '/api/v3',

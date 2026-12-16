@@ -69,8 +69,11 @@ import {
   supportsReasoningEffort,
   resolveReasoningEffort,
   fetchWithReasoningEffortFallback,
+  isParameterRejectedStatus,
   REASONING_EFFORT_BY_CHAIN,
 } from '../utils/reasoning-effort.js'
+// ★ msg-20261216-001 (piweb 修改): provider 输出上限收敛 (纯模块, 不连库)
+import { resolveTextMaxOutputTokens } from './text-provider-endpoint.js'
 // Sprint 17 (PM msg-20261021-076): V4 重构丢失的 17 条影视规则 —— 规则本体在 utils/storyboard-rules.ts
 import { findLeakedProps, resolveEffectiveCharacterIds } from '../utils/storyboard-rules.js'
 // ★ msg-20261208-033: 「本镜画面里有谁」判据 (纯函数, 零 import)
@@ -156,6 +159,17 @@ import { stripReasoningBlocks } from './ai.js'
 //     - 根因是 reasoning_effort=medium 让 reasoning_tokens 占预算, 属配置问题不是上限问题
 //       (真要治本应调 reasoning_effort, 但那会改变 LLM 输出质量, 不属本次修复范围)。
 const DEFAULT_MAX_TOKENS = 49152
+
+/** 减半重试的下限 (再低 JSON 必被截断, 不如直接报错) */
+const PLANNER_MIN_MAX_TOKENS = 4096
+
+/**
+ * ★ msg-20261216-001 (piweb 修改): 百炼/qwen 等 provider 的单次输出上限 < DEFAULT_MAX_TOKENS → 先收敛再发。
+ *   收敛表在 services/text-provider-endpoint.ts (纯模块, 可被断言脚本直接测)。
+ */
+function resolvePlannerMaxTokens(config: AIConfig, requested: number): number {
+  return resolveTextMaxOutputTokens(config.provider, requested)
+}
 
 // ─── Planning Data Storage ──────────────────────────────────────────────
 
@@ -330,6 +344,8 @@ async function callLLMJson<T>(
      *   更不会整包 retry。其它字段一律不动 (缺了照旧失败)。
      */
     preprocess?: (parsed: unknown) => unknown
+    /** ★ msg-20261216-001 (piweb 修改): max_tokens 被服务端 4xx 拒后的减半重试计数 (内部用, 最多 2 次) */
+    maxTokensShrinkAttempt?: number
   } = {},
 ): Promise<T> {
   // QA msg-20261010-006 ISSUE-020: 兼容 MiniMax-M3 (新 OpenAI 兼容 API 经常把内容放在 reasoning_content 而非 content)
@@ -343,6 +359,8 @@ async function callLLMJson<T>(
     logTaskProgress('LLMCall', 'llm-request', {
       ...opts.ctx, attempt, provider: config.provider, model: config.model, url,
     })
+    // ★ msg-20261216-001 (piweb 修改): 百炼等 provider 的单次输出上限 < DEFAULT_MAX_TOKENS → 先收敛再发
+    const usedMaxTokens = resolvePlannerMaxTokens(config, opts.maxTokens ?? DEFAULT_MAX_TOKENS)
     let resp: Response
     try {
       // ─── 先在 fetch 外面构造 payload (statements 不能写在 object literal 里), 再传 JSON 字符串 ───
@@ -357,7 +375,8 @@ async function callLLMJson<T>(
         temperature: 0,
         // QA msg-20261010-033 sprint 27: max_tokens 16384 → 32768 (V3 step 2 输出 ~30KB)
         // Sprint 11 Bug-D: 32768 → DEFAULT_MAX_TOKENS (49152), 降低首次触顶概率
-        max_tokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
+        // ★ msg-20261216-001: 再按 provider 收敛 (百炼 32768), 见 resolvePlannerMaxTokens
+        max_tokens: usedMaxTokens,
       }
       // ★ msg-20261208-034 (AC6/AC8): 删掉假字段 extra_body.reasoning (从来没生效) ⇒ 发顶层 reasoning_effort;
       //   ★ storyboard-planner 保持现有档位不变 (默认 medium) —— 共享工具按模型家族门控 + 档位白名单。
@@ -384,7 +403,7 @@ async function callLLMJson<T>(
           signal: AbortSignal.timeout(420_000),  // QA msg-20261012-039 Fix 1: 前后端 timeout 对齐 420s (后端 retry 累加 maxRetries=2 次, 最坏 540s; 前端单次 timeout 必须覆盖)
         },
         payload,
-        { model: config.model, tier: plannerEffort },
+        { model: config.model, tier: plannerEffort, provider: config.provider },
       )
       resp = fetched
       if (retriedWithoutEffort) {
@@ -399,6 +418,23 @@ async function callLLMJson<T>(
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '')
+      // ★ msg-20261216-001 (piweb 修改): 百炼/qwen 等模型的输出上限比我们发的低 → 400 InvalidParameter(max_tokens)
+      //   ⇒ 错误里明确带 max_tokens 且还有减半空间时自动减半重试 (最多 2 次), 别把配置问题原样抛给用户
+      const shrinkAttempt = opts.maxTokensShrinkAttempt ?? 0
+      const looksLikeMaxTokensRejection = isParameterRejectedStatus(resp.status)
+        && /max[_ ]?tokens|max_completion_tokens|invalid.?parameter|out of range|取值范围/i.test(errText)
+      if (looksLikeMaxTokensRejection && shrinkAttempt < 2 && usedMaxTokens > PLANNER_MIN_MAX_TOKENS) {
+        const nextMaxTokens = Math.max(PLANNER_MIN_MAX_TOKENS, Math.floor(usedMaxTokens / 2))
+        logTaskWarn('LLMCall', 'json-max-tokens-rejected-retry', {
+          ...opts.ctx, attempt, provider: config.provider, model: config.model,
+          status: resp.status, oldMaxTokens: usedMaxTokens, newMaxTokens: nextMaxTokens,
+          error: errText.slice(0, 200),
+          hint: '服务端 4xx 拒了 max_tokens (该模型输出上限更低) ⇒ 自动减半重试',
+        })
+        return await callLLMJson(config, systemPrompt, userPrompt, validator, {
+          ...opts, maxTokens: nextMaxTokens, maxTokensShrinkAttempt: shrinkAttempt + 1,
+        })
+      }
       throw new Error(`LLM ${resp.status}: ${errText.slice(0, 200)}`)
     }
 
@@ -418,15 +454,19 @@ async function callLLMJson<T>(
                 ...opts.ctx, attempt, model: config.model,
                 finishReason, completionTokens: usage.completion_tokens,
                 promptTokens: usage.prompt_tokens,
-                maxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS,
+                maxTokens: usedMaxTokens,
                 hint: 'max_tokens 触顶, LLM 还在生成 JSON content. 看 llm-debug-resp.log 确认 reasoning_tokens 占用',
               })
               // QA msg-20261010-033 sprint 27 Fix 2: 智能 retry — finish_reason=length 还有 retry 余量时, max_tokens × 2 续写
               // Sprint 11 Bug-D: 默认提到 49152, retry 时 → 98304 (48K→96K), 极端 case 容错
+              // ★ msg-20261216-001: 2x 也不能超过该 provider 的上限 (百炼封顶 32768)
               if (attempt < maxRetries) {
-                const newMaxTokens = (opts.maxTokens ?? DEFAULT_MAX_TOKENS) * 2
+                const newMaxTokens = resolvePlannerMaxTokens(config, usedMaxTokens * 2)
+                if (newMaxTokens <= usedMaxTokens) {
+                  throw lastError
+                }
                 logTaskWarn('LLMCall', 'json-parse-truncated-retry', {
-                  ...opts.ctx, attempt, oldMaxTokens: opts.maxTokens ?? DEFAULT_MAX_TOKENS, newMaxTokens,
+                  ...opts.ctx, attempt, oldMaxTokens: usedMaxTokens, newMaxTokens,
                   hint: 'finish_reason=length 触发 retry, max_tokens 自动 2x 续写, 避免再次截断',
                 })
                 return await callLLMJson(config, systemPrompt, userPrompt, validator, {

@@ -96,6 +96,35 @@ export function applyReasoningEffort<T extends Record<string, any>>(
 }
 
 /**
+ * ★ msg-20261216-001 (piweb 修改): 百炼 (DashScope compatible-mode) 的 qwen 系列默认【开思考】,
+ *   思考内容同样计入 max_tokens → 不关就会复现「thinking 吃光预算 → 正文空」那个老问题。
+ *   qwen 侧的开关字段是顶层 `enable_thinking` (false = 关; 与 MiniMax 的 reasoning_effort 是两套机制)。
+ *
+ * 判定口径 (和 supportsReasoningEffort 同层): provider 是百炼/DashScope 或模型名本身是 qwen 系列 → 可关。
+ * 其它 provider 一律不发这个字段 (个别非百炼端点会因未知参数 400)。
+ */
+export function supportsThinkingToggle(provider?: string | null, model?: string | null): boolean {
+  const p = String(provider || '').trim().toLowerCase()
+  const m = String(model || '').trim().toLowerCase()
+  if (!p && !m) return false
+  return p === 'bailian' || p === 'ali' || p === 'dashscope' || m.startsWith('qwen')
+}
+
+/**
+ * 给请求体打上「关思考」: 可关的模型 ⇒ enable_thinking=false; 其它模型 ⇒ 删掉这个字段 (不留残余)。
+ * ★ 纯函数 (不读 env / 不发请求)。
+ */
+export function applyThinkingPolicy<T extends Record<string, any>>(
+  body: T,
+  opts: { provider?: string | null; model?: string | null },
+): T {
+  const out: any = { ...body }
+  if (supportsThinkingToggle(opts.provider, opts.model)) out.enable_thinking = false
+  else delete out.enable_thinking
+  return out
+}
+
+/**
  * 4xx = 参数不被接受 (⇒ 该重试一次【不带 reasoning_effort】的请求, AC10)。
  * ★ 429 (限流) / 408 (超时) / 401·403 (鉴权) 不算参数问题; 5xx 是服务端问题 (各链路自己按原逻辑重试)。
  */
@@ -113,14 +142,17 @@ export async function fetchWithReasoningEffortFallback(
   url: string,
   init: Record<string, any>,
   bodyObj: Record<string, any>,
-  opts: { model?: string | null; tier?: string | null },
+  opts: { model?: string | null; tier?: string | null; provider?: string | null },
 ): Promise<{ resp: Response; sentBody: Record<string, any>; retriedWithoutEffort: boolean }> {
-  const body = applyReasoningEffort(bodyObj, opts) as Record<string, any>
+  // ★ msg-20261216-001 (piweb 修改): 同一个入口同时管两套机制 —— reasoning_effort (MiniMax) +
+  //   enable_thinking=false (百炼 qwen), 两边都是「按模型门控, 不支持就不发」
+  const body = applyThinkingPolicy(applyReasoningEffort(bodyObj, opts), opts) as Record<string, any>
   const send = (b: Record<string, any>) => fetchImpl(url, { ...init, body: JSON.stringify(b) })
   let resp = await send(body)
   let retriedWithoutEffort = false
-  if (isParameterRejectedStatus(resp.status) && body.reasoning_effort) {
-    const { reasoning_effort: _drop, ...rest } = body
+  // 4xx 拒参 ⇒ reasoning_effort / enable_thinking 【一起】摘掉重试一次 (逐个摘会多打一次请求)
+  if (isParameterRejectedStatus(resp.status) && (body.reasoning_effort || 'enable_thinking' in body)) {
+    const { reasoning_effort: _drop, enable_thinking: _drop2, ...rest } = body
     resp = await send(rest)
     retriedWithoutEffort = true
   }

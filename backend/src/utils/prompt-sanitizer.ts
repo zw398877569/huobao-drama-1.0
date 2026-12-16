@@ -583,7 +583,7 @@ async function attemptSanitizerLLM(url: string, config: any, rawPrompt: string, 
       },
       // ★ msg-20261208-034 (AC6/AC8): 删掉假字段 extra_body.reasoning (从来没生效) ⇒ 改发顶层
       //   reasoning_effort=low (按模型家族门控) —— 真的把 thinking 压住, 不再靠加大 max_tokens 硬扛
-      { model: config.model, tier: REASONING_EFFORT_BY_CHAIN.promptSanitizer },
+      { model: config.model, tier: REASONING_EFFORT_BY_CHAIN.promptSanitizer, provider: config.provider },
     )
     if (retriedWithoutEffort) {
       logTaskWarn('PromptSanitizer', 'reasoning-effort-rejected-retry', {

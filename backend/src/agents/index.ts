@@ -1289,7 +1289,7 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
             url,
             init,
             body,
-            { model: dbConfig?.model || textConfig.model, tier: REASONING_EFFORT_BY_CHAIN.agent },
+            { model: dbConfig?.model || textConfig.model, tier: REASONING_EFFORT_BY_CHAIN.agent, provider: textConfig.provider },
           )
           if (retriedWithoutEffort) {
             logTaskProgress('AIConfig', 'reasoning-effort-rejected-retry', {
