@@ -4458,21 +4458,33 @@ const currentTextModelLabel = computed(() => {
       models = Array.isArray(m) ? m.filter((x: any) => typeof x === 'string') : [cfg.model]
     } catch { models = [cfg.model] }
   }
-  // 复合格式 "<id>:<model>" 取 model 部分
-  const [, modelName] = stored.split(':')
-  return modelName || models[0] || cfg.name
+  // 复合格式 "<id>:<model>" 取 model 部分 (模型名里不会有冒号)
+  // ★ msg-20261216-001 (piweb 修改): 选过的模型已从配置清单里删掉时回落到 models[0],
+  //   不把一个发不出去的模型名显示成"当前选择"
+  const sep = stored.indexOf(':')
+  const storedModel = sep >= 0 ? stored.slice(sep + 1) : ''
+  if (storedModel && models.length > 0 && !models.includes(storedModel)) return models[0] || cfg.name
+  return storedModel || models[0] || cfg.name
 })
 
 // Sprint 6 Task E — 选 model 后自动 PATCH 到 episodes.text_config_id (持久化, 跟 image/video/audio 一致)
 async function onTextConfigChange(v: string | null) {
   selectedTextConfigId.value = v
   const configId = v ? parseModelValue(v) : null
+  // ★ msg-20261216-001 (piweb 修改): 模型名一起落库 (episodes.text_model)。
+  //   只存 configId 时多模型配置 (百炼 qwen3.8-flash / qwen3.6-flash) 会静默退回 models[0],
+  //   用户刷新后发现自己选的模型没了。
+  const sep = v ? v.indexOf(':') : -1
+  const modelName = v && sep >= 0 ? v.slice(sep + 1) : null
   try {
     await episodeAPI.update(epId.value, {
       text_config_id: configId,  // null = 清除, 走 active fallback
+      text_model: modelName,     // null = 用该配置的 models[0]
     })
     // logTaskProgress 也跟着加, 跟 Task F 后端对齐
-    toast.success(configId ? `已选择分镜模型 configId=${configId}` : '已清除分镜模型, 使用默认 active text config')
+    toast.success(configId
+      ? `已选择分镜模型 ${modelName || '配置默认模型'} (configId=${configId})`
+      : '已清除分镜模型, 使用默认 active text config')
   } catch (e: any) {
     toast.error(`保存分镜模型失败: ${e?.message || e}`)
   }
@@ -4699,15 +4711,14 @@ async function refresh(opts?: { locate?: boolean }) {
       })
 
       // Sprint 6 Task E — 加载分镜拆解选中的 text config (持久化, 跟 image/video/audio config_id 一致)
-      selectedTextConfigId.value = (episode.value?.text_config_id ?? episode.value?.textConfigId ?? null)
-        ? `${episode.value.text_config_id ?? episode.value.textConfigId}`  // placeholder; full model value below
+      // ★ msg-20261216-001 (piweb 修改): 同时恢复【具体模型名】(episodes.text_model) —— 一个文本配置可挂
+      //   多个模型 (百炼 qwen3.8-flash / qwen3.6-flash), 只存 configId 会静默退回 models[0]。
+      //   复合格式 "configId:modelName" 是后端 parseConfigIdWithModel 的既有入参格式。
+      const storedTextCfgId = episode.value?.text_config_id ?? episode.value?.textConfigId ?? null
+      const storedTextModel = episode.value?.text_model ?? episode.value?.textModel ?? null
+      selectedTextConfigId.value = storedTextCfgId
+        ? (storedTextModel ? `${storedTextCfgId}:${storedTextModel}` : String(storedTextCfgId))
         : null
-      // 实际可能需要 "configId:modelName" 复合格式, 但 episode.text_config_id 只是数字 configId
-      // 简化: 仅持久化 configId 部分, 后端 parseConfigIdWithModel 接受纯数字, 自动取 models[0]
-      // 如果未来需要持久化具体 model, 改为 "configId:modelName" 格式
-      if (episode.value?.text_config_id ?? episode.value?.textConfigId) {
-        selectedTextConfigId.value = String(episode.value.text_config_id ?? episode.value.textConfigId)
-      }
 
       // ★ qa-20261209-001: 只有【首次加载】才按数据进度定位步骤。
       //   其它任何刷新 (顶栏刷新 / 批量生成轮询 / 保存 / 应用画风 / 配音完成 …) 都不得改写用户当前步骤。

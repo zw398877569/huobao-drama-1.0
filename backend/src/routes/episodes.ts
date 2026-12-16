@@ -11,6 +11,8 @@ import { logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { refreshShotImagePrompt } from '../services/image-prompt-refresh.js'
 import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
 import { recommendStylesForScript } from '../services/style-recommendation.js'
+// ★ msg-20261216-001 (piweb 修改): 校验分镜模型名确实属于所选文本配置的模型清单
+import { getConfigModelList } from '../services/ai.js'
 
 const app = new Hono()
 
@@ -60,6 +62,8 @@ app.post('/', async (c) => {
     video_config_id: ep.videoConfigId,
     audio_config_id: ep.audioConfigId,
     text_config_id: ep.textConfigId ?? null,  // Sprint 6 Task F — 分镜拆解模型选择持久化
+    // ★ msg-20261216-001 (piweb 修改): 具体模型名 (null = 用该配置的 models[0])
+    text_model: ep.textModel ?? null,
     target_duration: ep.targetDuration,
   })
 })
@@ -112,7 +116,7 @@ app.put('/:id', async (c) => {
   // Step 4.E: target_duration 加入允许字段 (UI 编辑 episode 也可改)
   // ★ Claude: audio_config_id 加入允许字段 — 工作台"分配音色"面板加音频配置切换后,
   //   已建集也能切音频 provider (原来 audio_config_id 只在 POST /episodes 建集时定死, 没有入口改)。
-  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id', 'audio_config_id']
+  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id', 'text_model', 'audio_config_id']
   const updates: Record<string, any> = {}
   for (const key of allowed) {
     if (key in body) updates[key] = body[key]
@@ -144,6 +148,34 @@ app.put('/:id', async (c) => {
   if ('text_config_id' in updates) {
     const v = updates.text_config_id
     drizzleUpdates.textConfigId = (typeof v === 'number' && v > 0) ? v : null
+    // ★ msg-20261216-001 (piweb 修改): 只换配置没带模型名时, 旧 text_model 可能属于【别的配置】→ 清掉,
+    //   否则会拿旧模型名钉死新配置 (发出去被拒)。换配置且模型名仍属于新清单 → 保留 (用户已在同一配置内切模型)。
+    if (!('text_model' in updates)) {
+      const prevModel = currentEp.textModel
+      if (!drizzleUpdates.textConfigId) {
+        drizzleUpdates.textModel = null
+      } else if (prevModel) {
+        const models = getConfigModelList(drizzleUpdates.textConfigId)
+        if (models.length > 0 && !models.includes(prevModel)) drizzleUpdates.textModel = null
+      }
+    }
+  }
+  // ★ msg-20261216-001 (piweb 修改): 分镜模型的【具体模型名】与 text_config_id 成对落库。
+  //   只存 configId 时, 多模型配置 (如百炼 qwen3.8-flash / qwen3.6-flash) 会退化成 models[0],
+  //   用户在下拉里选的模型刷新后就没了。
+  //   ★ 校验: 同一次请求里给了 configId + model 时, model 必须在那个配置的清单里
+  //     (避免锁到一个发不出去的模型名, 到拆解时才报错)。存量行 model 不是 JSON 数组时清单为 [] → 跳过校验。
+  if ('text_model' in updates) {
+    const v = updates.text_model
+    const model = (typeof v === 'string' && v.trim()) ? v.trim() : null
+    const configId = 'text_config_id' in updates ? drizzleUpdates.textConfigId : currentEp.textConfigId
+    if (model && configId) {
+      const models = getConfigModelList(configId)
+      if (models.length > 0 && !models.includes(model)) {
+        return badRequest(c, `模型 ${model} 不属于文本配置 #${configId} 的模型清单 [${models.join(', ')}]`)
+      }
+    }
+    drizzleUpdates.textModel = model
   }
   // ★ Claude: 音频配置切换 — 校验 config 存在且是 audio 服务类型 (防锁到 image/video 配置 → 配音全炸)
   if ('audio_config_id' in updates) {

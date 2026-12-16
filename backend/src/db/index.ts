@@ -481,6 +481,10 @@ ensureColumn('episodes', 'audio_config_id', 'INTEGER')
 ensureColumn('episodes', 'target_duration', 'INTEGER')
 // Sprint 6 PM msg-20260930-001 Task A — episodes.text_config_id (分镜拆解模型持久化)
 ensureColumn('episodes', 'text_config_id', 'INTEGER')
+// ★ msg-20261216-001 (piweb 修改): episodes.text_model —— 分镜拆解选中的具体模型名
+//   只存 configId 时, 多模型配置 (如百炼 qwen3.8-flash / qwen3.6-flash) 会退化成 models[0],
+//   用户在下拉里选的模型静默丢失。走既有 ensureColumn 幂等机制; 存量行保持 NULL (= 用 models[0], 零回归)。
+ensureColumn('episodes', 'text_model', 'TEXT')
 // Sprint 19 (PM msg-20261025-082) Task C — episodes.prompt_template (分镜拆解 prompt 模板)
 //   TEXT NOT NULL DEFAULT 'general' —— SQLite 的 ALTER TABLE ADD COLUMN 带 NOT NULL 时必须有
 //   DEFAULT, 已有行会被 DEFAULT 填上, 不会失败 (PM 工单要求 dev 实测确认, 已在 win host 验证)。

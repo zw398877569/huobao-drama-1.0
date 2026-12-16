@@ -47,6 +47,10 @@ export const episodes = sqliteTable('episodes', {
   audioConfigId: integer('audio_config_id'),
   // Sprint 6 PM msg-20260930-001 Task A — 分镜拆解模型选择持久化 (跟 image/video/audio config 风格一致)
   textConfigId: integer('text_config_id'),
+  // ★ msg-20261216-001 (piweb 修改): 分镜拆解选中的【具体模型名】, 与 textConfigId 成对
+  //   一个文本配置可挂多个模型 (如百炼 qwen3.8-flash / qwen3.6-flash), 只存 configId 会退化成
+  //   「清单里第一个」→ 用户在下拉里选的模型静默丢失。null = 用该配置的 models[0] (老数据零回归)。
+  textModel: text('text_model'),
   // PM 派单 msg-20260920-004 Step 3.D: user-set target duration (s), null = estimator fallback
   targetDuration: integer('target_duration'),
   // V4 治本架构 (PM msg-20261010-003): 存 3 步 endpoint 中间态 (step1 plan + step2 details)
