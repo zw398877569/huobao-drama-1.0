@@ -68,16 +68,21 @@ async function resolveTemplateForEpisode(episodeId: number, templateId?: string 
 const app = new Hono()
 
 function normalizeToolName(entry: any) {
+  // ★ msg-20261217-006 (piweb 修改): 以前兜底到 entry?.type ⇒ 日志里 toolCalls 全是 "tool-call" / "tool-result",
+  //   看不出到底调了哪几个工具 (2026-12-17 排查"提取角色变少"时为此多绕了一圈)。
+  //   AI SDK v5 / Mastra 新版把工具名包在 payload 里 ⇒ 把这些位置都补上, 且【不再】回落到 type。
   return entry?.toolName
     || entry?.tool?.toolName
     || entry?.tool?.id
+    || entry?.payload?.toolName
+    || entry?.payload?.tool?.toolName
+    || entry?.payload?.tool?.id
     || entry?.name
-    || entry?.type
     || null
 }
 
 function normalizeToolResult(entry: any) {
-  const result = entry?.result ?? entry?.output ?? entry?.data ?? null
+  const result = entry?.result ?? entry?.output ?? entry?.data ?? entry?.payload?.result ?? entry?.payload?.output ?? null
   return typeof result === 'string' ? result : JSON.stringify(result)
 }
 
@@ -168,7 +173,7 @@ ${identityClause}
     const toolResults = result.toolResults || []
     const normalizedToolCalls = toolCalls.map((tc: any) => ({
       toolName: normalizeToolName(tc),
-      args: tc?.args ?? tc?.input ?? null,
+      args: tc?.args ?? tc?.input ?? tc?.payload?.args ?? tc?.payload?.input ?? null,
     }))
     const normalizedToolResults = toolResults.map((tr: any) => ({
       toolName: normalizeToolName(tr),
@@ -333,7 +338,7 @@ app.post('/:type/chat', async (c) => {
     const toolResults = result.toolResults || []
     const normalizedToolCalls = toolCalls.map((tc: any) => ({
       toolName: normalizeToolName(tc),
-      args: tc?.args ?? tc?.input ?? null,
+      args: tc?.args ?? tc?.input ?? tc?.payload?.args ?? tc?.payload?.input ?? null,
     }))
     const normalizedToolResults = toolResults.map((tr: any) => ({
       toolName: normalizeToolName(tr),

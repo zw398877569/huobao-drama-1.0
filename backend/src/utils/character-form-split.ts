@@ -120,6 +120,19 @@ export function formCandidateKey(c: CharacterFormCandidate): string {
 }
 
 /**
+ * ★ 2026-12-17 (piweb 修改): 不拆时若【没有普通基准条目】, 用第一个形态条目合成一条。
+ *   背景: LLM 可能只输出 form 条目 (name 填基准名 + form_of/form_label), 不给普通条目;
+ *   旧实现在这种情况下 addKept(null) ⇒ 角色被静默丢弃 (线上画皮女没入库)。
+ *   ★ 合成后 form_of / form_label / form_switch_evidence 全部清掉 ⇒ 它就是一条普通角色条目。
+ */
+function synthesizeBaseEntryFromVariant(base: string, v?: CharacterFormCandidate | null): CharacterFormCandidate | null {
+  if (!v) return null
+  const name = String(base || v.name || '').trim()
+  if (!name) return null
+  return { ...v, name, formOf: null, formLabel: null, formSwitchEvidence: null }
+}
+
+/**
  * ★ AC1: 判定每个基准实体该【拆成多个角色条目】还是【保持一条】。
  *   ★ 保守: 拆的前提是 (a) 每个形态条目都有形态切换点证据 且各证据互不相同,
  *     (b) 任意两个形态条目的外貌【显著互斥】; 任一条不满足 ⇒ 整组不拆（形态条目被合并回基准条目）。
@@ -174,7 +187,12 @@ export function decideCharacterFormSplit(candidates: CharacterFormCandidate[]): 
       for (const v of variants) addKept(v)
     } else {
       // 保守: 形态条目合并回基准条目（只保留基准那条 ⇒ 行为与拆分前一致）
-      addKept(baseEntry)
+      // ★ 2026-12-17 (piweb 修改) 修真实事故: LLM 只给了【形态条目】、没给普通基准条目时,
+      //   baseEntry === null ⇒ addKept(null) 什么也不做, 而 variants 又被丢弃
+      //   ⇒ 【整个角色静默消失】。线上实例: drama36/ep43 用 qwen3.8-max 提取, LLM 只给了
+      //   两条 form 条目 (画皮女 鬼形态 / 人形态), 判据不满足 ⇒ 画皮女根本没入库 (只存下王生)。
+      //   修法: 没基准条目时, 用第一个形态条目【合成】一条普通角色条目 (去掉 form_* 声明)。
+      addKept(baseEntry ?? synthesizeBaseEntryFromVariant(base, variants[0]))
       for (const v of variants) merged.push({ name: v.name, reason })
     }
   }

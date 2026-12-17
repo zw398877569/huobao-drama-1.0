@@ -121,6 +121,32 @@ check('★ (b) 两侧外貌没有显著互斥维度 ⇒ 不拆',
   sameFace.groups[0].split === false && sameFace.kept.length === 1, sameFace.groups)
 check('不互斥的原因可查', /互斥/.test(sameFace.groups[0].reason), sameFace.groups[0].reason)
 
+// ★ 2026-12-17 (piweb 修改) 线上回归: LLM【只给形态条目、不给普通基准条目】时, 不拆不能把角色弄丢。
+//   实测: drama36/ep43 用 qwen3.8-max 提取, 只给了两条 form 条目 (画皮女 鬼/人形态), 判据不满足 ⇒
+//   旧实现 addKept(baseEntry=null) 什么也没加 ⇒ 画皮女整个角色没入库 (只存下王生)。
+{
+  const variantsOnly = decideCharacterFormSplit([
+    { ...GHOST_FORM, formSwitchEvidence: '' },   // 故意让判据不满足 (没有切换点证据)
+    { ...HUMAN_FORM, formSwitchEvidence: '' },
+  ])
+  check('★ 只给形态条目 + 不拆 ⇒ 仍然保留【一条】基准角色 (不能静默丢人)',
+    variantsOnly.kept.length === 1 && variantsOnly.kept[0].name === '画皮女',
+    { kept: variantsOnly.kept.map(c => c.name), merged: variantsOnly.merged })
+  check('★ 合成出的条目已去掉 form_* 声明 (它就是普通角色条目)',
+    !isFormVariant(variantsOnly.kept[0]), variantsOnly.kept[0])
+  // 端到端: buildEffectiveCharacterEntries 产出的 entries 里必须有画皮女
+  const eff = buildEffectiveCharacterEntries([
+    { name: '王生', description: '书生' },
+    { ...GHOST_FORM, formSwitchEvidence: '' },
+    { ...HUMAN_FORM, formSwitchEvidence: '' },
+  ])
+  const names = eff.entries.map(e => e.name)
+  check('★ buildEffectiveCharacterEntries: 王生 + 画皮女 都在 (旧实现只剩王生)',
+    names.includes('王生') && names.includes('画皮女'), names)
+  check('合成条目继承形态的描述 (不丢外貌信息)', /翠色鬼脸|美人脸/.test(
+    String(eff.entries.find(e => e.name === '画皮女')?.description || '')), eff.entries)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 group('A2 其它剧本零变化（没有任何形态声明 ⇒ 原样保留）')
 

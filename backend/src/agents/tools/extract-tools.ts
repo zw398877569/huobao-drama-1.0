@@ -254,6 +254,15 @@ export function createExtractTools(episodeId: number, dramaId: number) {
         permanent_traits: e.permanent_traits,
         permanent_outfit: e.permanent_outfit,
       }))
+      // ★ msg-20261217-006 (piweb 修改): 合并后【一条都不剩】时必须留 WARN —— 否则角色被静默吞掉无从发现。
+      if ((characters || []).length > 0 && effectiveCharacters.length === 0) {
+        logTaskWarn('ExtractTool', 'save-characters-empty-after-merge', {
+          episodeId, dramaId,
+          inputCount: characters.length,
+          names: characters.map((c: any) => c.name).join(','),
+          hint: 'LLM 给了角色, 但形态合并后一条都没剩下 ⇒ 提取会少人 (历史 bug: 只给形态条目+不满足拆分判据)',
+        })
+      }
       // 2026-10-12 sprint 43 FIX-4: 加 batchIndex / batchReason 帮排查 LLM 误判分批
       // batchIndex 0 表示首次 save, 1+ 表示 LLM 自我补救 (视为 bug 写 trace warn)
       const callIndex = (globalThis as any).__extractSaveCallIndex ?? 0
