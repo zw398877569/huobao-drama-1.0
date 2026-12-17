@@ -2106,13 +2106,6 @@ export async function runStep3(opts: {
       traits: trimmedPermanent?.character_traits || [],
       selection: physicalFormSelection,
     })
-    const permanentForImagePrompt = trimmedPermanent
-      ? {
-        ...trimmedPermanent,
-        character_traits: traitPlan.rebuiltTraits
-          ?? (trimmedPermanent.character_traits || []).filter((_, i) => traitPlan.keepIndexes.includes(i)),
-      }
-      : trimmedPermanent
     // ── ★ msg-20261214-017 (AC1): 画外声角色的标志物不得写成画面光源 ──
     //   真实缺口: 既有 ensureOwnerlessLamp() 只作用在【videoPromptText】上 (general.ts:331),
     //   而 ep42 镜3/4/5 的『局部昏黄更灯暖光』住在【image_prompt 的 scene_aesthetic】里 ⇒ 从未被改写。
