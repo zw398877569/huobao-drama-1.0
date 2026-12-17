@@ -31,6 +31,7 @@
  * 【档位】软档 (AC5): 告警 + 清单 + 放行 ⇒ 不阻断整集拆解(口径与 009/010/014/016 一致)。
  */
 import { LAMP_WORDS, VOICE_ONLY_ROLE_PATTERN, splitClauses, ensureOwnerlessLamp } from './prompt-negation-policy.js'
+
 import { VOICE_ONLY_APPEARANCE_PATTERN } from './shot-visibility.js'
 
 /** 一个【画外声角色】及其【标志物】(该角色在画面里会被人认出的那个道具) */
@@ -65,6 +66,12 @@ const VOICE_ONLY_TRAIT_MARKERS: RegExp[] = [
  *   ★ 判据来源: 角色 permanent traits 正文 (既有数据) —— 既有 VOICE_ONLY_APPEARANCE_PATTERN
  *     (无实体/仅录音/只有…声音) + 既有【画外/未露脸】类 trait 词表 ⇒ 不新增词表。
  *   ★ 标志物: 从该角色 traits 正文里取灯具词 (更灯/提灯/灯笼/油灯/lantern…) —— 同一个 LAMP_WORDS。
+ *   ★★ qa-20261218-001 修正: 标志物的【归属】不能只靠角色 traits ——
+ *     ep42 的更夫是 characters.id=99, traits 里【没有任何灯具词】(只有『腰挂梆子/腰间梆子与铜锣』)
+ *     ⇒ 旧实现 props=[] ⇒ 改写永不触发 (真实链路上 applied=false)。
+ *     ★ 正确口径 = 009 的既有语义: 『更灯』这个词本身就是【更夫的那盏灯】(角色归属的写法) ——
+ *       见 LAMP_WORDS[0] 注释 与 ensureOwnerlessLamp 的 /更灯/ 规则 ⇒ 与角色 traits 无关。
+ *     所以标志物 = 【角色名 + 既有 LAMP_WORDS 的角色归属写法】∪【traits 里的灯具词】。
  *
  * @param opts.characters       集级角色表 (id/name/appearancePermanent)
  * @param opts.shotVoiceOnlyNames 本镜已知的画外声角色名 (off_screen_speakers) —— 并入结果
@@ -130,13 +137,10 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
   const hits: VoiceOnlyLampHit[] = []
   const names = (opts.voiceOnlyNames || []).map(n => String(n || '').trim()).filter(Boolean)
 
-  // ★ 该标志物【属于哪个画外声角色】⇒ 只有归属明确的才走"灯具词独占"那一支
-  const propOwner = new Map<string, string>()
-  for (const role of opts.voiceOnlyRoles || []) {
-    for (const p of role.propNames || []) {
-      if (!propOwner.has(p)) propOwner.set(p, role.name)
-    }
-  }
+  // ★ qa-20261218-001: 归属判定不再依赖「能否从角色 traits 推出该道具」。
+  //   ep42 的更夫 id=99 traits 里没有灯具词, 且镜3/镜5 的 off_screen_speakers 为空 ⇒ 旧口径两条路都不通。
+  //   ★ 009 既有语义: 『更灯』这个词本身就是【更夫的那盏灯】(角色归属的写法) —— LAMP_WORDS[0] 注释原文。
+  //   ⇒ 该灯具写法本身命中 VOICE_ONLY_ROLE_PATTERN (009 既有词表含"更灯") ⇒ 归属成立。
 
   for (const clause of splitClauses(opts.text)) {
     if (!clause) continue
@@ -147,13 +151,11 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
       if (!m) continue
       if (hasRoleName) {
         hits.push({ clause, pattern: m[0], branch: '角色名同子句', lampOnly: false })
-      } else {
-        // ② ★ 本单补的漏检: 灯具词独占子句
-        //    ★ 只有【归属明确】(该标志物确属某个画外声角色)才命中 ⇒ 不误伤普通场景灯具
-        const owner = propOwner.get(m[0])
-        if (owner) {
-          hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true })
-        }
+      } else if (isRoleBoundLamp(m[0])) {
+        // ② ★ 本单补的漏检: 灯具词独占子句 (句中没有角色名, 但该写法本身就是角色归属写法)
+        //    ★ 归属判定 = 该写法本身命中 009 的角色归属灯具写法 (更灯/更夫…灯/watchman…)
+        //    ⇒ 不误伤通用场景灯具 (油灯/提灯/灯笼/lantern 那些不是角色归属写法)
+        hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true })
       }
       break
     }
@@ -265,24 +267,73 @@ export function rewriteVoiceOnlyPropLighting(opts: {
 }): VoiceOnlyPropRewriteResult {
   const original = String(opts.text || '')
   const roles = opts.voiceOnlyRoles || []
-  const props = roles.flatMap(r => r.propNames || []).filter(Boolean)
-  if (!original.trim() || !props.length) {
+  if (!original.trim()) {
     return { text: original, applied: false, rewrites: [] }
   }
 
-  // ★ 先做【归属确认】: 该标志物是否真的属于某个画外声角色 (防止误伤同名道具)
-  const owned = new Set(props)
+  // ★★ qa-20261218-001 修正: 归属判定【不再】依赖「能否从角色 traits 推出该道具」。
+  //   旧实现要求 props 非空 (props = traits 里抽到的灯具词) ⇒ ep42 的更夫 id=99 traits 里没有灯具词
+  //   ⇒ props=[] ⇒ 改写永不触发 (QA 实测 applied=false)。
+  //   ★ 正确口径 (= 009 既有语义): 该灯具写法本身就是【画外声角色的标志物写法】就归属 ⇒ 与 traits 无关。
+  //     009 的 LAMP_WORDS[0] 注释就写着『更灯 = 更夫的那盏灯（角色归属的写法）』。
   const hit = scanVoiceOnlyPropAsLightSource({
     text: original,
     voiceOnlyNames: roles.map(r => r.name),
     voiceOnlyRoles: roles,
   })
-  const needsFix = hit.some(h => owned.has(h.pattern))
+  // ★ 只有【角色归属的灯具写法】才改写; 通用场景灯具 (油灯/灯笼/提灯) 不动。
+  const needsFix = hit.some(h => isRoleBoundLamp(h.pattern))
   if (!needsFix) {
     return { text: original, applied: false, rewrites: [] }
   }
 
-  // ★ 复用 009 的既有改写 (同措辞, 不另起一套)
-  const fixed = ensureOwnerlessLamp(original)
-  return { text: fixed.text, applied: fixed.applied, rewrites: fixed.rewrites }
+  // ★★ qa-20261218-001 AC①/AC②: 只改写【承载照明职能】的子句 ——
+  //   『远处更灯在巷口摇动』(镜9) 是【远景元素】, 不承载照明 ⇒ 必须逐字保留;
+  //   而『局部昏黄更灯暖光』(镜3/4/5) 承载照明 ⇒ 必须改。
+  //   ★ 009 的 ensureOwnerlessLamp 是【整段无条件替换】(只作用在 video prompt 上, 从未区分照明职能) ⇒ 这里按子句做。
+  const rewrites: Array<{ from: string; to: string }> = []
+  let out = ''
+  let cursor = 0
+  for (const clause of splitClauses(original)) {
+    const idx = original.indexOf(clause, cursor)
+    if (idx < 0) continue
+    const clauseHit = scanVoiceOnlyPropAsLightSource({
+      text: clause,
+      voiceOnlyNames: roles.map(r => r.name),
+      voiceOnlyRoles: roles,
+    })
+    const carriesLight = carriesLightingFunction(clause)
+    const roleBound = clauseHit.some(h => isRoleBoundLamp(h.pattern))
+    out += original.slice(cursor, idx)
+    if (carriesLight && roleBound) {
+      // ★ 复用 009 的既有改写 (同措辞, 不另起一套)
+      const fixed = ensureOwnerlessLamp(clause)
+      out += fixed.text
+      rewrites.push(...fixed.rewrites)
+    } else {
+      out += clause
+    }
+    cursor = idx + clause.length
+  }
+  out += original.slice(cursor)
+  return { text: out, applied: rewrites.length > 0, rewrites }
+}
+/**
+ * ★★ qa-20261218-001: 【角色归属的灯具写法】——
+ *   既有 LAMP_WORDS 里前几条 (更灯 / 更夫…灯 / watchman…lantern) 本质是【某个画外声角色的标志物】,
+ *   而『油灯/提灯/灯笼/lantern』是通用场景灯具 (正常存在, 不得动)。
+ *   ★ 为什么要区分: ep42 的更夫 (characters.id=99) traits 里【没有】任何灯具词, 但镜3/4/5 的
+ *   scene_aesthetic 写的就是『局部昏黄更灯暖光』⇒ 归属只能从【写法本身】认, 不能只看角色档案。
+ *   ★ 不新增事实源: 这里只按【既有 LAMP_WORDS 的既有语义】把角色归属写法挑出来, 词表本身一字未改。
+ */
+const ROLE_BOUND_LAMP_PATTERNS: RegExp[] = [
+  /更灯/,
+  /更夫[^。；;，,]{0,8}灯/,
+  /watchman[^.;]{0,20}lantern/i,
+  /watchman[^.;]{0,24}\b(?:lantern|lamp|torch|light)\b/i,
+]
+
+/** 该灯具写法是不是【某个画外声角色的标志物】(而非通用场景灯具) */
+function isRoleBoundLamp(text: string): boolean {
+  return ROLE_BOUND_LAMP_PATTERNS.some(re => re.test(text))
 }

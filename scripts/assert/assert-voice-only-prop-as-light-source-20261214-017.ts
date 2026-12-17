@@ -50,20 +50,16 @@ function read(rel: string): string {
   return readFileSync(resolve(ROOT, rel), 'utf-8')
 }
 
-// ── 真实生产数据 (ep42, 只读取证原文) ───────────────────────────────────────
-// 更夫 (characters.id=93) 的 permanent traits 原文
-const REAL_GENG_FU_TRAITS = JSON.stringify([
-  { category: 'gender', value: '男' },
-  { category: 'age', value: '约四十上下' },
-  { category: 'face', value: '全片只闻其声不露脸，无面部信息' },
-  { category: 'hair', value: '始终未露脸，无发式信息' },
-  { category: 'body', value: '肩挑更灯、手执梆子沿巷缓行' },
-  { category: 'outfit', value: '粗布短打棉衣，声音苍厚质朴' },
-])
-
-// 集级角色表 (只取与本单相关的: 更夫)
+// ── 真实生产数据 (ep42 / drama 35「画皮」, 只读取证原文) ──────────────────────
+// ★★ qa-20261218-001: fixture 必须是【目标集的真实角色行】—— episode_characters(42)=97/98/99/100/101。
+//   旧 fixture 用的 id=93 是【另一部剧】的更夫 (traits 带『肩挑更灯』) ⇒ 假绿。
+// ★ ep42 的更夫是 id=99, traits 里【没有灯具词也没有画外声标志】(只有『腰挂梆子/腰间梆子与铜锣』) ——
+//   『更灯』这个标志物【只出现在镜头文本里】, 不在角色档案里 ⇒ 判据必须能认出来。
 const REAL_EPISODE_CHARACTERS = [
-  { id: 93, name: '更夫', appearancePermanent: REAL_GENG_FU_TRAITS },
+  { id: 97, name: '画皮女', appearancePermanent: 'gender: 女 | age: 约30岁 | face: 翠色鬼脸，满口锯齿 | hair: 长发，湿贴 | body: 青布浸水般肤色，指节青 | outfit: 古旧深色宽袖长袍 / 古旧深色宽袖长袍 | 赤足或旧布鞋' },
+  { id: 98, name: '王生', appearancePermanent: 'gender: 男 | age: 约20岁 | face: 清瘦少年面 | hair: 束发书生髻 | body: 身形清瘦单薄 | outfit: 青色长衫书生装 / 青色棉布长衫 | 布鞋方巾' },
+  { id: 99, name: '更夫', appearancePermanent: 'gender: 男 | age: 约50岁 | face: 粗犷老年面孔 | hair: 灰白短发 | body: 中等身量结实 | outfit: 粗布短褂、腰挂梆子 / 灰褐色粗布短褂 | 腰间梆子与铜锣' },
+  { id: 100, name: '画皮女·人皮美人形态', appearancePermanent: 'gender: 女 | age: 约30岁 | face: 美人面，眉眼精致，眼尾上挑 | hair: 黑发，可别到耳后 | body: 肤色肉色，指节转白 | outfit: 人皮壳罩身，内着深色衣 / 绘成五官的完整人皮 | 古旧深色宽袖长袍' },
 ]
 
 // 镜3/4/5 的 scene_aesthetic 原文 (image_prompt_permanent.scene_aesthetic)
@@ -86,8 +82,10 @@ const roles = resolveVoiceOnlyRoles({
   shotVoiceOnlyNames: ['更夫'],
 })
 check('★ 识别出画外声角色「更夫」', roles.some(r => r.name === '更夫'), roles)
-check('★ 从真实 traits 提取出标志物「更灯」(body="肩挑更灯、手执梆子沿巷缓行")',
-  roles.find(r => r.name === '更夫')?.propNames.includes('更灯'),
+// ★★ qa-20261218-001: ep42 的更夫 (id=99) traits 里【没有】灯具词 ⇒ 归属不再从 traits 提取,
+//   而是按 009 既有语义: 『更灯』这个写法本身就是【更夫的那盏灯】(角色归属的写法)。
+check('★ ep42 真实更夫 (id=99) 的 traits 里本就【没有】灯具词 (⇒ 归属不能靠 traits 推)',
+  !roles.find(r => r.name === '更夫')?.propNames.includes('更灯'),
   roles.find(r => r.name === '更夫')?.propNames)
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -125,6 +123,10 @@ check('★ 镜9 该子句【不承载照明职能】⇒ 不进告警清单(避�
   v9.length > 0 && !v9[0].hasLightingFunction, v9)
 check('★ 镜9 的照明已归纸窗(『屋纸窗透出微黄灯光』)⇒ 判据不误伤',
   v9.length === 0 || !v9.some(x => x.clause.includes('屋纸窗透出微黄灯光')), v9)
+// ★★ qa-20261218-001 AC①: 镜9 的『远处更灯在巷口摇动』必须【逐字不变】(远景元素保留, 不得被改写)
+const rw9 = rewriteVoiceOnlyPropLighting({ text: REAL_DESCRIPTION_9, voiceOnlyRoles: roles })
+check('★ 镜9 的 description 逐字未改 (远处更灯在巷口摇动 保留)',
+  rw9.text === REAL_DESCRIPTION_9 && !rw9.applied, rw9)
 
 // ─────────────────────────────────────────────────────────────────────────────
 group('D ③ AC3: 画外声必须保留 (声音那侧不许被误伤)')
