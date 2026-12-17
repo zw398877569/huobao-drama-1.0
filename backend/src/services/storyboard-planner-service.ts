@@ -104,6 +104,12 @@ import { enforceCompositionConstraints, applyEnforcedConstraints } from '../util
 import { buildStep2Chunks, buildStep2ChunkPrompt, mergeChunkDetails, MAX_SHOTS_PER_STEP2_CALL } from './step2-chunked.js'
 // ★ msg-20261214-010: 一镜多形态时, image_prompt 只拼【实体出镜】形态的 traits（纯函数判定）
 import { selectPhysicalForms, decideTraitPlan } from '../utils/shot-physical-forms.js'
+import { checkFormIdentityVisible } from '../utils/shot-form-identity-check.js'
+import {
+  resolveVoiceOnlyRoles,
+  collectVoiceOnlyPropLightSourceViolations,
+  rewriteVoiceOnlyPropLighting,
+} from '../utils/shot-voice-only-prop-light.js'
 import {
   applyDurationPolicy,
   resolveShotDurationSec,
@@ -2071,6 +2077,30 @@ export async function runStep3(opts: {
       action: det.action,
       shotType: det.shot_type,
     })
+    // ── ★ msg-20261214-016 (AC1/AC2/AC3): 多形态镜的【形态身份必须在画面描述里可见】──
+    //   背景: ep42 镜30 (id=1476) 首帧出现两个"画皮女"(巷中鬼形态实体 + 窗内人形态)。
+    //   绑定本身正确(一镜两形态属预期), 但画面描述只写"人皮美人""翠色鬼脸" ⇒ 没有形态全名/标签
+    //   ⇒ 007 的可见度档回落 face_visible ⇒ 两个形态都被当实体出镜 ⇒ 组装层把两套 traits 并列拼接。
+    //   ★ 判据同源 (AC3): 复用 010 的 isFormMentionedInText (形态全名/形态标签/标签前缀)。
+    //   ★ 软档 (AC2): 告警 + 清单 + 放行 ⇒ 不阻断整集拆解 (010 的兜底继续兜住"不双拼")。
+    const formIdentityCheck = checkFormIdentityVisible({
+      characters: formCharactersForShot,
+      description: det.description,
+      action: det.action,
+    })
+    if (formIdentityCheck.missing.length > 0) {
+      logTaskWarn('StoryboardPlanner', 'shot-form-identity-not-visible', {
+        episodeId,
+        shotNumber: det.shot_number,
+        missingCount: formIdentityCheck.missing.length,
+        missing: formIdentityCheck.missing,
+        boundFormCount: formIdentityCheck.boundFormCount,
+        groupCount: formIdentityCheck.groupCount,
+        keptIds: physicalFormSelection.keptIds,
+        droppedCount: physicalFormSelection.dropped.length,
+        hint: '★ 多形态镜: 形态身份在画面描述里认不出来 ⇒ 可见度档会回落 face_visible ⇒ 组装层无法区分实体出镜/非实体呈现; 软档 ⇒ 告警 + 清单 + 放行 (010 的兜底继续保证不双拼) —— 不阻断整集拆解',
+      })
+    }
     const traitPlan = decideTraitPlan({
       characters: formCharactersForShot,
       traits: trimmedPermanent?.character_traits || [],
@@ -2083,6 +2113,36 @@ export async function runStep3(opts: {
           ?? (trimmedPermanent.character_traits || []).filter((_, i) => traitPlan.keepIndexes.includes(i)),
       }
       : trimmedPermanent
+    // ── ★ msg-20261214-017 (AC1): 画外声角色的标志物不得写成画面光源 ──
+    //   真实缺口: 既有 ensureOwnerlessLamp() 只作用在【videoPromptText】上 (general.ts:331),
+    //   而 ep42 镜3/4/5 的『局部昏黄更灯暖光』住在【image_prompt 的 scene_aesthetic】里 ⇒ 从未被改写。
+    //   ⇒ 本单把【标志物的光源归属】在 image_prompt 侧也摘掉 (改归无角色归属的场景灯)。
+    //   ★ 判据同源: 集级角色 traits (既有画外声 trait 词表 + VOICE_ONLY_APPEARANCE_PATTERN) + 既有 LAMP_WORDS。
+    const voiceOnlyRolesForShot = resolveVoiceOnlyRoles({
+      characters: (ctx.characters || []).map((c: any) => ({ id: c.id, name: c.name, appearancePermanent: c.appearancePermanent })),
+      shotVoiceOnlyNames: offScreenNames,
+    })
+    let permanentForImagePrompt = trimmedPermanent
+      ? {
+        ...trimmedPermanent,
+        character_traits: traitPlan.rebuiltTraits
+          ?? (trimmedPermanent.character_traits || []).filter((_, i) => traitPlan.keepIndexes.includes(i)),
+      }
+      : trimmedPermanent
+    //   ★ 摘掉【画外声角色标志物】在 scene_aesthetic 里的光源归属 (只改灯的归属, 不动其他场景词)
+    let lampAttributionRewrites: Array<{ from: string; to: string }> = []
+    if (voiceOnlyRolesForShot.length > 0 && permanentForImagePrompt) {
+      const sceneAesthetic = permanentForImagePrompt.scene_aesthetic
+      if (Array.isArray(sceneAesthetic) && sceneAesthetic.length > 0) {
+        const fixedItems: string[] = []
+        for (const item of sceneAesthetic) {
+          const r = rewriteVoiceOnlyPropLighting({ text: item, voiceOnlyRoles: voiceOnlyRolesForShot })
+          if (r.applied) lampAttributionRewrites.push(...r.rewrites)
+          fixedItems.push(r.text)
+        }
+        permanentForImagePrompt = { ...permanentForImagePrompt, scene_aesthetic: fixedItems }
+      }
+    }
     if (physicalFormSelection.dropped.length > 0) {
       logTaskWarn('StoryboardPlanner', 'image-prompt-traits-dropped', {
         episodeId,
@@ -2136,6 +2196,48 @@ export async function runStep3(opts: {
     }
 
     const assembleError = tpl.validateAssembled?.(assembleInput, assembled)
+    // ── ★ msg-20261214-017 (AC1/AC2/AC5): 画外声角色的标志物不得写成画面光源 ──
+    //   背景: ep42 镜3/4/5 把『更夫』(画外声)的标志物『更灯』写成了画面照明来源
+    //   (镜3 的 scene_aesthetic = ["深青灰冷蓝夜色", "局部昏黄更灯暖光"])。
+    //   ★ 校验对象 = 【组装产物】(image_prompt / description / video_prompt / scene_aesthetic) ⇒ 真实产出链路。
+    //   ★ 判据同源: 集级角色 traits (既有画外声 trait 词表 + VOICE_ONLY_APPEARANCE_PATTERN) + 既有 LAMP_WORDS。
+    //   ★ 软档 (AC5): 告警 + 清单 + 放行 ⇒ 不阻断整集拆解 (口径与 009/010/014/016 一致)。
+    const voiceOnlyRoles = resolveVoiceOnlyRoles({
+      characters: (ctx.characters || []).map((c: any) => ({ id: c.id, name: c.name, appearancePermanent: c.appearancePermanent })),
+      shotVoiceOnlyNames: offScreenNames,
+    })
+    if (voiceOnlyRoles.length > 0) {
+      const voiceOnlyPropViolations = collectVoiceOnlyPropLightSourceViolations({
+        shotNumber: det.shot_number,
+        voiceOnlyNames: offScreenNames,
+        voiceOnlyRoles,
+        texts: [
+          { field: 'image_prompt', text: assembled.imagePrompt },
+          { field: 'description', text: det.description },
+          { field: 'video_prompt', text: assembled.videoPrompt },
+          { field: 'scene_aesthetic', text: (permanentForImagePrompt?.scene_aesthetic || []).join(' ') },
+        ],
+      })
+      //   ★ 只留【承载照明职能】的 (可作远景元素保留的那部分不进清单, 避免噪音)
+      const lightingViolations = voiceOnlyPropViolations.filter(v => v.hasLightingFunction)
+      if (lightingViolations.length > 0) {
+        logTaskWarn('StoryboardPlanner', 'voice-only-prop-used-as-light-source', {
+          episodeId,
+          shotNumber: det.shot_number,
+          missingCount: lightingViolations.length,
+          missing: lightingViolations,
+          voiceOnlyRoles: voiceOnlyRoles.map(r => ({ name: r.name, propNames: r.propNames })),
+          elementOnlyCount: voiceOnlyPropViolations.length - lightingViolations.length,
+          rewrites: lampAttributionRewrites,
+          hint: '★ 画外声角色的标志物被写成了画面光源 ⇒ 照明须改归画面内既有光源(纸窗透光/屋内油灯/月光等); 软档 ⇒ 告警 + 清单 + 放行, 不阻断整集拆解。★ 画外声的声音必须保留(例: 更夫梆子声从巷口传来)',
+        })
+      }
+    }
+    // ── ★ msg-20261214-017 (AC1/AC2/AC5): 画外声角色的标志物不得写成画面光源 ──
+    //   背景: ep42 镜3/4/5 把『更夫』(画外声)的标志物『更灯』写成了画面照明来源
+    //   (镜3 的 scene_aesthetic = ["深青灰冷蓝夜色", "局部昏黄更灯暖光"])。
+    //   ★ 判据同源: 集级角色 traits (VOICE_ONLY_APPEARANCE_PATTERN + 既有画外声 trait 词表) + 既有 LAMP_WORDS。
+    //   ★ 软档 (AC5): 告警 + 清单 + 放行 ⇒ 不阻断整集拆解 (口径与 009/010/014/016 一致)。
     if (assembleError) {
       logTaskWarn('StoryboardPlanner', 'step3-assemble-validation-failed', {
         episodeId,
