@@ -89,6 +89,14 @@ const textOrLines = z.union([z.string(), z.array(z.string())]).transform((v) =>
 export const H3ShotDetailsItemSchema = z.object({
   // ── 通用落库字段 ──
   shot_number: z.number().int().positive(),
+  // ★ msg-20261217-009 (piweb 修改) 补 source_shot —— 提示词一直要求它(H3_STEP2_SYSTEM_PROMPT 第 181 行),
+  //   但 H3 的 schema 从 msg-20261208-035 起就【漏声明】(那次只给 general 的 ShotDetailsItemSchema 加了),
+  //   zod 默认 strip 未知字段 ⇒ LLM 明明输出了 source_shot (2026-12-17 ep43 resp 日志里 shot_number 26 → source_shot 19),
+  //   解析后全变 null。后果两条:
+  //     ① 剧本显式构图约束写回失效 (enforceCompositionConstraints 靠它映射剧本镜 → 21 处约束映射不到 ⇒ step2 硬失败)
+  //     ② 删镜保护退化 (sourceShot=null ⇒ 全被判 derived ⇒ 超预算删镜可能删掉剧本原有镜)
+  //   ★ nullish: 提示词明确允许「剧本没有第N镜标记 → 填 null」
+  source_shot: z.number().int().positive().nullish(),
   scene_id: z.number().int().optional(),
   character_ids: z.array(z.number().int()).optional(),
   duration: z.number().optional(),
