@@ -15,6 +15,7 @@ import {
   isTextBaseUrlAllowed,
   buildBailianProbe,
   resolveTextMaxOutputTokens,
+  pickAgentModel,
 } from '../../backend/src/services/text-provider-endpoint.ts'
 import {
   applyThinkingPolicy,
@@ -125,6 +126,24 @@ async function main() {
   check('minimax: 原值不动 (老行为)', resolveTextMaxOutputTokens('minimax', 49152) === 49152)
   check('未知 provider: 原值不动', resolveTextMaxOutputTokens('whatever', 49152) === 49152)
   check('触顶 2x 也不能超上限', Math.min(resolveTextMaxOutputTokens('bailian', 32768 * 2), 32768) === 32768)
+
+  // ── H Agent 模型名 vs 当前文本配置清单 ─────────────────────
+  group('H Agent 固定模型与当前文本配置的匹配 (2026-12-17 线上 2013 unknown model 回归)')
+  const cfgModels = ['qwen3.8-flash', 'qwen3.6-flash']
+  const h1 = pickAgentModel({ agentModel: '', configModel: 'qwen3.8-flash', configModels: cfgModels, configId: 4, provider: 'bailian' })
+  check('留空 → 跟随配置第一个模型', h1.model === 'qwen3.8-flash' && !h1.fallback)
+  const h2 = pickAgentModel({ agentModel: 'qwen3.6-flash', configModel: 'qwen3.8-flash', configModels: cfgModels, configId: 4, provider: 'bailian' })
+  check('命中清单 → 用 agent 配的模型', h2.model === 'qwen3.6-flash' && !h2.fallback)
+  const h3 = pickAgentModel({ agentModel: 'qwen3.8-max', configModel: 'qwen3.8-flash', configModels: cfgModels, configId: 4, provider: 'bailian' })
+  check('★ 不在清单 → 回落到配置模型 (不再让端点报 unknown model)', h3.model === 'qwen3.8-flash' && h3.fallback)
+  check('★ 回落带可诊断原因 (含 configId / provider / 清单)', !!h3.reason
+    && h3.reason.includes('qwen3.8-max') && h3.reason.includes('#4') && h3.reason.includes('bailian')
+    && h3.reason.includes('qwen3.6-flash'))
+  const h4 = pickAgentModel({ agentModel: 'qwen3.8-max', configModel: 'MiniMax-M3.1-Flash', configModels: ['MiniMax-M3.1-Flash'], configId: 1, provider: 'minimax' })
+  check('★ 跨厂商串模型 (agent=qwen, 配置=minimax) → 回落 + 标记', h4.model === 'MiniMax-M3.1-Flash' && h4.fallback)
+  const h5 = pickAgentModel({ agentModel: 'whatever', configModel: '', configModels: [], configId: 9, provider: 'custom' })
+  check('老库 model 不是数组 (清单空) → 不校验, 原样使用', h5.model === 'whatever' && !h5.fallback)
+  check('空清单 + 无配置模型 → 空字符串 (不抛错)', pickAgentModel({ agentModel: '', configModel: '', configModels: [] }).model === '')
 
   console.log(`\n${fail === 0 ? '✅' : '❌'} ${pass} passed, ${fail} failed`)
   if (fail > 0) process.exit(1)

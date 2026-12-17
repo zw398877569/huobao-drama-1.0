@@ -114,3 +114,39 @@ export function buildBailianProbe(args: {
     body: { model: model || 'qwen-audio-3.0-tts-plus', input: { text: '你好。', voice: 'longanhuan_v3.6' } },
   }
 }
+
+/**
+ * ★ msg-20261217-003 (piweb 修改): Agent 固定模型与【当前文本配置】是否匹配 —— 纯函数, 可离线断言。
+ *
+ * 背景 (2026-12-17 线上实例): 设置页「Agent 配置 → 模型」下拉的 value 只是【模型名】(不带 configId/provider),
+ *   而请求的 baseUrl/apiKey 来自【当前 active 文本配置】。用户在 Agent 里选了 qwen3.8-max,
+ *   请求却发到了 MiniMax 端点 → `invalid params, unknown model 'qwen3.8-max' (2013)`
+ *   (2013 = MiniMax 错误码), 前端只看到「角色提取失败」, 完全看不出是模型名和端点串了。
+ *
+ * 口径:
+ *   · agentModel 为空 → 用配置自己的第一个模型 (跟随配置, 推荐)
+ *   · agentModel 在该配置的模型清单里 → 用它
+ *   · 不在清单里 → 【回落】+ 标记 fallback (调用方记 WARN 并把原因写清楚)
+ *     ⚠️ 只回落不报错: 提取/改写这类链路宁可跑起来, 也不要因为一个填错的模型名整条挂掉;
+ *        但必须留可诊断的日志(带配置 id / provider / 清单), 下次不用再猜。
+ *   · configModels 为空 (老库 model 不是 JSON 数组) → 不做校验, 原样使用 (与历史行为一致)
+ */
+export function pickAgentModel(args: {
+  agentModel?: string | null
+  configModel?: string | null
+  configModels?: string[] | null
+  configId?: number | null
+  provider?: string | null
+}): { model: string; fallback: boolean; reason?: string } {
+  const agentModel = (args.agentModel || '').trim()
+  const configModel = (args.configModel || '').trim()
+  const models = (args.configModels || []).filter(m => typeof m === 'string' && m.trim())
+  if (!agentModel) return { model: configModel || (models[0] || ''), fallback: false }
+  if (models.length === 0) return { model: agentModel, fallback: false }
+  if (models.includes(agentModel)) return { model: agentModel, fallback: false }
+  return {
+    model: configModel || models[0] || agentModel,
+    fallback: true,
+    reason: `agent 配置的模型 ${agentModel} 不属于文本配置 #${args.configId ?? '?'} (${args.provider || '?'}) 的模型清单 [${models.join(', ')}] —— 模型名与端点不匹配时服务端会报 unknown model (如 MiniMax 2013); 已回落到 ${configModel || models[0] || ''}`,
+  }
+}

@@ -11,7 +11,9 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
 import { db, schema } from '../db/index'
 import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
-import { getTextConfig, getTextProviderBaseUrl, getConfigById } from '../services/ai'
+import { getTextConfig, getTextProviderBaseUrl, getConfigById, getConfigModelList } from '../services/ai'
+// ★ msg-20261217-003 (piweb 修改): Agent 模型名 vs 当前文本配置清单的匹配判定 (纯函数)
+import { pickAgentModel } from '../services/text-provider-endpoint.js'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger'
 import { createSceneIntentionAgent, createSceneIntentionTools } from './scene-intention'
 import { loadAgentSkills } from './skills'
@@ -1262,10 +1264,33 @@ export function getAgentEffectiveMaxTokens(type: string): number {
 function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: string; apiKey: string; model: string } | null) {
   const textConfig = overrideConfig ?? getTextConfig()
   const resolvedBaseURL = getTextProviderBaseUrl(textConfig)
+  // ★ msg-20261217-003 (piweb 修改): Agent 固定模型名必须属于【当前文本配置】的模型清单, 否则模型名与端点串了:
+  //   2026-12-17 实例: Agent 里选 qwen3.8-max, 端点还是 MiniMax → `invalid params, unknown model 'qwen3.8-max' (2013)`,
+  //   前端只看到「提取失败」, 看不出是模型/端点不匹配。
+  //   → 不匹配就回落到配置自己的模型 + 留一条可诊断的 WARN (不阻断链路)。
+  const configModels = (textConfig as any).configId ? getConfigModelList((textConfig as any).configId) : null
+  const picked = pickAgentModel({
+    agentModel: dbConfig?.model,
+    configModel: textConfig.model,
+    configModels,
+    configId: (textConfig as any).configId ?? null,
+    provider: textConfig.provider,
+  })
+  if (picked.fallback) {
+    logTaskWarn('AIConfig', 'agent-model-not-in-config-fallback', {
+      agentModel: dbConfig?.model,
+      usedModel: picked.model,
+      configId: (textConfig as any).configId ?? null,
+      provider: textConfig.provider,
+      baseUrl: resolvedBaseURL,
+      models: configModels,
+      hint: picked.reason || 'agent 配置的模型不在当前文本配置清单里 → 已回落到配置模型 (排查设置页 Agent 配置 → 模型 是否填了别的服务商的模型)',
+    })
+  }
   logTaskProgress('AIConfig', 'text-model-endpoint', {
     provider: textConfig.provider,
     baseUrl: resolvedBaseURL,
-    model: dbConfig?.model || textConfig.model,
+    model: picked.model,
   })
   // ★ Sprint 48 T7: 在 provider 的 fetch 层注入 max_tokens + 【关闭 thinking】
   //   (AI SDK 的 chat() 不带模型设置 → 只能在这一层注入; 与 planner 的 callLLMJson 同一套做法)
@@ -1289,11 +1314,11 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
             url,
             init,
             body,
-            { model: dbConfig?.model || textConfig.model, tier: REASONING_EFFORT_BY_CHAIN.agent, provider: textConfig.provider },
+            { model: picked.model, tier: REASONING_EFFORT_BY_CHAIN.agent, provider: textConfig.provider },
           )
           if (retriedWithoutEffort) {
             logTaskProgress('AIConfig', 'reasoning-effort-rejected-retry', {
-              model: dbConfig?.model || textConfig.model,
+              model: picked.model,
               status: resp.status,
               hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
             })
@@ -1306,7 +1331,7 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
       }
     },
   } as any)
-  const modelName = dbConfig?.model || textConfig.model
+  const modelName = picked.model
   logTaskProgress('AIConfig', 'agent-model-settings', {
     maxTokens: agentMaxTokens,
     // ★ msg-20261208-034 (AC8): agent 主循环档位 = low (官方顶层 reasoning_effort)

@@ -158,7 +158,7 @@
               <label class="field">
                 <span class="field-label">模型 <span class="dim">(留空使用 AI 服务默认)</span></span>
                 <BaseSelect v-model="agentForm.model" :options="textModelSelectOptions" placeholder="— 使用 AI 服务默认 —" searchable />
-                <span class="field-hint">写死的模型名只对同一个服务商有效：把文本服务换成百炼/qwen 后，旧的模型名会被新端点拒。想自动跟随当前文本配置 → 留空。</span>
+                <span class="field-hint">这个下拉只存【模型名】，端点/密钥仍然来自当前生效的文本配置 —— 选别的服务商的模型会被端点拒（日志里是 unknown model / 400）。想自动跟随当前文本配置 → 留空。</span>
               </label>
               <div class="field-row">
                 <label class="field">
