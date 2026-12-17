@@ -236,8 +236,14 @@ group('AC6 零扣费 / 零 DB schema 变更 / 不改角色档案 / 不改 step1 
 
 {
   // ★ 基线用固定 commit 比较 (不是"只看未提交改动")
+  // ★ 2026-12-17 (piweb 修改, 连带红灯修复): 区间右端【锚到 007 自己的交付 tip】(4e36d0b7),
+  //   不用 HEAD —— 否则【之后的独立单】合法地改 backend/src/db/** (例: 2026-12-16 分镜模型持久化
+  //   给 episodes 加 text_model 列) 时, 这条『007 未改 schema』的守卫会误报成红。
+  //   守卫本意是『007 没改』, 不是『从 007 之后没人改』。仓库里同类守卫都是 base..本单 tip 的写法
+  //   (见 assert-video-camera-timeline-008.ts 的 BASE_END / assert-duration-rounding-ceil-010.ts 的 SELF_TIP)。
   const BASE = '7394d144' // ★ 007 开工前的 master 头 (v3 的 wip 收口 commit) —— 固定基线, 不用"未提交改动"
-  const files = gitOut(`git diff --name-only ${BASE} HEAD`).split('\n').map((s) => s.trim()).filter(Boolean)
+  const SELF_TIP = '4e36d0b7' // ★ 007 交付 tip (impl cb90b3a0 + 连带修复 886fd9b9 + QA 返工 4e36d0b7)
+  const files = gitOut(`git diff --name-only ${BASE} ${SELF_TIP}`).split('\n').map((s) => s.trim()).filter(Boolean)
   check('基线 commit 可解析', files.length > 0)
   for (const f of [PRESENCE_SRC, VISIBILITY_SRC, PLANNER_SRC, FIXTURE, 'scripts/assert/assert-shot-character-binding-007.ts']) {
     check(`改动清单含 ${f}`, files.includes(f), files)
