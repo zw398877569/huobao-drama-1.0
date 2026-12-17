@@ -406,7 +406,10 @@ async function callLLMJson<T>(
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${config.apiKey}`,
           },
-          signal: AbortSignal.timeout(420_000),  // QA msg-20261012-039 Fix 1: 前后端 timeout 对齐 420s (后端 retry 累加 maxRetries=2 次, 最坏 540s; 前端单次 timeout 必须覆盖)
+          // ★ msg-20261217-010 (piweb 修改): 420s → 900s
+          //   分批生成后单批仍可能很慢 (实测 ep43 chunk2 = 391s, 离 420s 只差 29s 余量, 随时被 abort)。
+          //   前端单次上限已提到 1800s ⇒ 这里放宽到 900s, 让"慢"不至于变成"失败"。
+          signal: AbortSignal.timeout(900_000),
         },
         payload,
         { model: config.model, tier: plannerEffort, provider: config.provider },

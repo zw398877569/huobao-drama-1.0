@@ -199,8 +199,11 @@ export function useStoryboardPlanner(opts: {
       //   跟 backend callLLMJson 180s 一致 + retry: 0 (callLLMJson 内部已 retry 1 次, 前端不重复 retry 防双倍请求)
       const resp = await $fetch<{ shot_plan: ShotPlanItem[]; total_duration: number; scene_distribution: Record<string, number> }>(
         '/api/v1/agent/storyboard_breaker/planning/step1',
-        // ★ Sprint 23 fix_3: 420s → 600s (后端 maxRetries=2, 重试路径最坏 ~540s, 420s 会误报超时)
-        { method: 'POST', body, timeout: 600_000, retry: 0 },
+        // ★ msg-20261217-010 (piweb 修改): 600s → 1800s
+        //   实测 (ep43, qwen3.8-max, 32 镜分 2 批串行): 整个 step2 = 702s (11分43秒) > 600s
+        //   ⇒ 前端先报"超时失败", 而后端 60 秒后成功返回 200 ⇒ 用户以为拆解失败, 实际数据已落库。
+        //   慢的根因是模型本身 (每批 16 镜 ≈ 5-6.5 分钟), 不是卡死 ⇒ 只能放宽前端上限。
+        { method: 'POST', body, timeout: 1_800_000, retry: 0 },
       )
       step1Plan.value = resp.data?.shot_plan ?? []
       currentStep.value = 1
@@ -237,7 +240,7 @@ export function useStoryboardPlanner(opts: {
         '/api/v1/agent/storyboard_breaker/planning/step2',
         // ★ Sprint 23 fix_3: 420s → 600s。H3 模板单次 attempt 实测 253s, 一旦触发重试 (zod 校验失败)
         //   后端最坏 ~540s → 前端 420s 会在后端还在跑的时候先报超时 (用户看到失败, 后端其实成功了)。
-        { method: 'POST', body, timeout: 600_000, retry: 0 },
+        { method: 'POST', body, timeout: 1_800_000, retry: 0 },
       )
       step2Details.value = resp.data?.shot_details ?? []
       currentStep.value = 2
@@ -270,7 +273,7 @@ export function useStoryboardPlanner(opts: {
       const resp = await $fetch<{ createdStoryboardIds: number[] }>(
         '/api/v1/agent/storyboard_breaker/planning/step3',
         // ★ Sprint 23 fix_3: 420s → 600s (跟 step1/step2 对齐)
-        { method: 'POST', body, timeout: 600_000, retry: 0 },
+        { method: 'POST', body, timeout: 1_800_000, retry: 0 },
       )
       currentStep.value = 3
       stepStatus.value[3] = 'done'
