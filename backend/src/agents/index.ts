@@ -11,7 +11,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
 import { db, schema } from '../db/index'
 import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
-import { getTextConfig, getTextProviderBaseUrl, getConfigById, getConfigModelList } from '../services/ai'
+import { getTextConfig, getTextProviderBaseUrl, getConfigById, getConfigModelList, parseConfigIdWithModel } from '../services/ai'
 // ★ msg-20261217-003 (piweb 修改): Agent 模型名 vs 当前文本配置清单的匹配判定 (纯函数)
 import { pickAgentModel } from '../services/text-provider-endpoint.js'
 import { logTaskProgress, logTaskWarn } from '../utils/task-logger'
@@ -1261,7 +1261,12 @@ export function getAgentEffectiveMaxTokens(type: string): number {
   }
 }
 
-function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: string; apiKey: string; model: string } | null) {
+function getModel(
+  dbConfig: any,
+  overrideConfig?: { provider: string; baseUrl: string; apiKey: string; model: string; configId?: number } | null,
+  /** ★ msg-20261217-004: 本次真正要用的 agent 模型名 (已解析过复合值 / 请求级 override) */
+  agentModelName?: string | null,
+) {
   const textConfig = overrideConfig ?? getTextConfig()
   const resolvedBaseURL = getTextProviderBaseUrl(textConfig)
   // ★ msg-20261217-003 (piweb 修改): Agent 固定模型名必须属于【当前文本配置】的模型清单, 否则模型名与端点串了:
@@ -1270,7 +1275,7 @@ function getModel(dbConfig: any, overrideConfig?: { provider: string; baseUrl: s
   //   → 不匹配就回落到配置自己的模型 + 留一条可诊断的 WARN (不阻断链路)。
   const configModels = (textConfig as any).configId ? getConfigModelList((textConfig as any).configId) : null
   const picked = pickAgentModel({
-    agentModel: dbConfig?.model,
+    agentModel: agentModelName ?? dbConfig?.model,
     configModel: textConfig.model,
     configModels,
     configId: (textConfig as any).configId ?? null,
@@ -1360,15 +1365,31 @@ export function createAgent(
   const dbConfig = getAgentConfig(type)
   // Sprint 6 PM msg-20260930-001 Task B — 分镜拆解模型选择 (D2: 只覆盖 storyboard_planner 一个 agent)
   // textConfigId 有值 + active → 用配置; 否则 fallback getTextConfig() (active text config)
-  let textOverride: { provider: string; baseUrl: string; apiKey: string; model: string } | null = null
+  let textOverride: { provider: string; baseUrl: string; apiKey: string; model: string; configId?: number } | null = null
   if (options?.textConfigId) {
     const byId = getConfigById(options.textConfigId)
     if (byId) textOverride = byId
     else logTaskWarn('Agent', 'text-config-fallback', { textConfigId: options.textConfigId, agentType: type, reason: 'inactive or not found, fallback to active' })
   }
+  // ★ msg-20261217-004 (piweb 修改): Agent 配置里的模型可以存成复合值 "configId:modelName" (设置页下拉已改)
+  //   ⇒ 【连端点一起切】。背景: 之前只存模型名, agent 选 qwen3.8-max 但端点还是 MiniMax
+  //   → 服务端报 `invalid params, unknown model 'qwen3.8-max' (2013)`。
+  //   优先级: 请求级 text_config_id/modelOverride > agent 配置里的复合值 > agent 配置里的纯模型名 > 配置 models[0]
+  const agentModelParsed = parseConfigIdWithModel(dbConfig?.model)
+  if (!textOverride && agentModelParsed.configId) {
+    const byId = getConfigById(agentModelParsed.configId)
+    if (byId) textOverride = byId
+    else logTaskWarn('Agent', 'agent-model-config-fallback', {
+      agentType: type, agentModel: dbConfig?.model, textConfigId: agentModelParsed.configId,
+      reason: 'compound model 里的 configId 不存在/已停用, fallback 到 active text config',
+    })
+  }
   // modelOverride 来自 parseConfigIdWithModel (复合格式 "configId:modelName"), 覆盖 config.model[0]
-  if (textOverride && options?.modelOverride) textOverride = { ...textOverride, model: options.modelOverride }
-  const model = getModel(dbConfig, textOverride)
+  const effectiveModelOverride = options?.modelOverride || agentModelParsed.model || ''
+  if (textOverride && effectiveModelOverride) textOverride = { ...textOverride, model: effectiveModelOverride }
+  // ★ 传给 getModel 的"agent 模型名"必须是【已去掉 configId 前缀】的纯模型名, 否则清单校验会误判
+  const agentModelName = effectiveModelOverride || (dbConfig?.model ? String(dbConfig.model) : '')
+  const model = getModel(dbConfig, textOverride, agentModelName)
   const baseInstructions = dbConfig?.systemPrompt?.trim() || defaults.instructions
   const skillInstructions = loadAgentSkills(type)
   let instructions = skillInstructions

@@ -251,6 +251,11 @@
             </div>
             <div class="toolbar-right">
               <span class="char-count">{{  chars?.length ?? 0  }} 角色 · {{  scenes?.length ?? 0  }} 场景 · {{  keyProps?.length ?? 0  }} 道具</span>
+              <!-- ★ msg-20261217-004: 提取模型下拉 (跟「分镜模型」共用同一个选择, 后端连端点一起切) -->
+              <button class="btn btn-sm model-btn" @click="extractModelPopoverOpen = !extractModelPopoverOpen" :title="'切换提取模型: ' + currentTextModelLabel + '（与分镜模型共用同一选择）'">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                提取模型 · {{ currentTextModelLabel }}
+              </button>
               <button v-if="hasAnyAsset" class="btn btn-sm" @click="doExtract" :disabled="rn">
                 <Loader2 v-if="rn && rt === 'extractor'" :size="11" class="animate-spin" />
                 <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -2848,6 +2853,17 @@
         @close="closeStoryboardModelPopover"
       />
 
+      <!-- ★ msg-20261217-004: 提取模型选择弹窗 (与分镜模型共用同一个选择) -->
+      <ModelSelector
+        :show="extractModelPopoverOpen"
+        title="选择提取模型（与分镜模型共用）"
+        :options="textConfigSelectOptions"
+        :model-value="selectedTextConfigId"
+        empty-text="暂无文本模型配置，请先在设置中添加"
+        @update:model-value="onTextConfigChange"
+        @close="extractModelPopoverOpen = false"
+      />
+
       <div v-if="showBottomBubble" class="step-bubble">
         <button
           v-if="panel === 'script'"
@@ -3238,7 +3254,7 @@ const dramaId = Number(route.params.id)
 const episodeNumber = Number(route.params.episodeNumber)
 
 const panel = ref('script')
-const { running: rn, runningType: rt, run: runAgent } = useAgent()
+const { running: rn, runningType: rt, run: runAgentBase } = useAgent()
 
 const {
   drama, episode, chars, scenes, keyProps, sbs, mergeData,
@@ -3926,6 +3942,17 @@ watch(prodTab, (tab) => {
 // Sprint 6 Task E — 分镜模型选择器 state (TDZ fix: 必须在 useEpisodeAgents 调用前定义, QA msg-20260930-002 修: 挪到 destructuring 块外前面)
 const selectedTextConfigId = ref<string | null>(null)
 const storyboardModelPopoverOpen = ref(false)
+// ★ msg-20261217-004 (piweb 修改): 提取步骤的模型选择器 —— 与「分镜模型」【共用同一个 selectedTextConfigId】
+//   (用户要求: 提取走的模型跟分镜模型一致); 只是弹窗开关单独一个, 两边可以各自打开。
+const extractModelPopoverOpen = ref(false)
+
+/**
+ * ★ msg-20261217-004: 把当前选中的文本模型 (复合值 "configId:model") 带给 agent 调用。
+ *   定义位置在 selectedTextConfigId 之后 (避开 TDZ), useEpisodeAgents 调用时已就绪。
+ */
+function runAgent(type: string, msg: string, dramaId: number, episodeId: number, onDone?: () => void) {
+  return runAgentBase(type, msg, dramaId, episodeId, onDone, { textConfigId: selectedTextConfigId.value })
+}
 
 // ★ Sprint 47 T7 (PM msg-20261115-188): 拆分超长镜 (单镜上限 12 秒)
 // ★ Sprint 48 T5 (PM msg-20261116-194): 拆镜后配音在后台跑 → 这里轮询它的状态

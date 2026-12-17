@@ -158,7 +158,7 @@
               <label class="field">
                 <span class="field-label">模型 <span class="dim">(留空使用 AI 服务默认)</span></span>
                 <BaseSelect v-model="agentForm.model" :options="textModelSelectOptions" placeholder="— 使用 AI 服务默认 —" searchable />
-                <span class="field-hint">这个下拉只存【模型名】，端点/密钥仍然来自当前生效的文本配置 —— 选别的服务商的模型会被端点拒（日志里是 unknown model / 400）。想自动跟随当前文本配置 → 留空。</span>
+                <span class="field-hint">选的是「配置# + 模型」复合值：选 qwen 就会连端点一起切到百炼（不再出现 unknown model 2013）。也可以留空 = 跟随当前生效的文本配置。</span>
               </label>
               <div class="field-row">
                 <label class="field">
@@ -1265,18 +1265,34 @@ const textModelGroups = computed(() => {
   return cfgs.value
     .filter(c => c.service_type === 'text' && c.is_active && c.api_key)
     .map(c => ({
+      id: c.id,
       label: `${c.provider} — ${c.name}`,
       models: Array.isArray(c.model) ? c.model : (c.model ? [c.model] : []),
     }))
     .filter(g => g.models.length > 0)
 })
 
+// ★ msg-20261217-004 (piweb 修改): Agent 的模型值改成【复合值 "configId:modelName"】
+//   旧实现只存纯模型名 ⇒ 端点仍由 active 文本配置决定 ⇒ 选 qwen 的模型会打进 MiniMax 端点
+//   (线上实测: invalid params, unknown model 'qwen3.8-max' (2013))。
+//   现在选模型 = 连端点一起切; 后端 createAgent 用 parseConfigIdWithModel 拆开。
 const textModelSelectOptions = computed(() =>
   textModelGroups.value.map(g => ({
     label: g.label,
-    options: g.models.map(m => ({ label: m, value: m })),
+    options: g.models.map(m => ({ label: m, value: `${g.id}:${m}` })),
   }))
 )
+
+/** 老数据（只存了纯模型名）→ 尽量反查成 "configId:model" 复合值，否则原样保留 */
+function normalizeAgentModelValue(v) {
+  const raw = String(v || '').trim()
+  if (!raw) return ''
+  if (raw.includes(':')) return raw
+  for (const g of textModelGroups.value) {
+    if (g.models.includes(raw)) return `${g.id}:${raw}`
+  }
+  return raw
+}
 
 async function loadAgents() {
   try { agentCfgs.value = await agentConfigAPI.list() }
@@ -1286,7 +1302,8 @@ async function loadAgents() {
 function toggleAgentEdit(type) {
   if (editingAgent.value === type) { editingAgent.value = null; return }
   const cfg = getAgentCfg(type)
-  agentForm.model = cfg?.model || ''
+  // ★ msg-20261217-004: 统一成复合值 "configId:model"，下拉才能正确回显 (并让端点随模型切换)
+  agentForm.model = normalizeAgentModelValue(cfg?.model || '')
   agentForm.temperature = cfg?.temperature ?? 0.7
   agentForm.max_tokens = cfg?.max_tokens ?? 4096
   agentForm.system_prompt = cfg?.system_prompt || defaultPrompts[type] || ''

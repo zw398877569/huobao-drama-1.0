@@ -203,6 +203,13 @@ app.post('/:type/chat', async (c) => {
 
   const body = await c.req.json()
   const { message, drama_id, episode_id } = body
+  // ★ msg-20261217-004 (piweb 修改): 通用 agent 端点也接 text_config_id (复合 "configId:model") ——
+  //   让【提取 / 改写 / 音色】跟分镜拆解一样能显式选模型 (剧集页「提取模型」下拉复用同一个 selectedTextConfigId)。
+  //   不传 → 仍走 agent 配置 / active text config (历史行为不变)。
+  const parsedTextConfig = parseConfigIdWithModel(body.text_config_id)
+  const agentOpts: { textConfigId?: number; modelOverride?: string } = {}
+  if (parsedTextConfig.configId) agentOpts.textConfigId = parsedTextConfig.configId
+  if (parsedTextConfig.model) agentOpts.modelOverride = parsedTextConfig.model
 
   logTaskStart('Agent', agentType, {
     dramaId: drama_id,
@@ -227,7 +234,7 @@ app.post('/:type/chat', async (c) => {
     }
   }
 
-  const agent = createAgent(agentType, episode_id, drama_id)
+  const agent = createAgent(agentType, episode_id, drama_id, agentOpts)
   if (!agent) {
     logTaskError('Agent', agentType, { reason: 'agent not found' })
     return badRequest(c, 'Agent not found')
@@ -263,7 +270,7 @@ app.post('/:type/chat', async (c) => {
         const b = batches[bi]
         const list = b.map(c => `${c.name}(id=${c.id})`).join('、')
         logTaskStart('Agent', 'voice-batch', { episodeId: episode_id, batch: bi + 1, totalBatches: batches.length, characterIds: b.map(c => c.id), names: b.map(c => c.name) })
-        const batchAgent = createAgent(agentType, episode_id, drama_id, { voiceCharacterIds: b.map(c => c.id) })
+        const batchAgent = createAgent(agentType, episode_id, drama_id, { voiceCharacterIds: b.map(c => c.id), ...agentOpts })
         const batchMsg = [
           `请为以下 ${b.length} 个角色分配音色 (★ 只处理这些角色, 其它角色由别的批次处理, 绝对不要动它们): ${list}。`,
           '要求: 每个角色必须先调 preview_voice_tts 试听 2-3 个候选 (每个角色最多 3 个; 记得传 character_id);',
