@@ -1328,6 +1328,36 @@ function getModel(
               hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
             })
           }
+          // ★ msg-20261217-005 (piweb 修改): 记录【每次 LLM 响应的 finish_reason / tool_calls 个数 / usage】
+          //   背景 (2026-12-17): 切到千问后「提取的角色明显变少」, 但这条链路原本什么都不记 ——
+          //   到底是被 max_tokens 截断(finish_reason=length)、还是模型自己少提、还是只调了一次工具,
+          //   只能靠猜。这里 clone 一份响应只看元信息 (不落 body, 不阻塞主流程)。
+          try {
+            if (resp.ok) {
+              resp.clone().json().then((d: any) => {
+                const choice = d?.choices?.[0]
+                const finishReason = choice?.finish_reason ?? null
+                const toolCalls = choice?.message?.tool_calls?.length ?? 0
+                const u = d?.usage || {}
+                logTaskProgress('AIConfig', 'agent-llm-response', {
+                  model: picked.model, provider: textConfig.provider, maxTokens: agentMaxTokens,
+                  finishReason, toolCalls,
+                  completionTokens: u.completion_tokens ?? null,
+                  reasoningTokens: u.completion_tokens_details?.reasoning_tokens ?? null,
+                  promptTokens: u.prompt_tokens ?? null,
+                })
+                // 截断 = 输出被 max_tokens 吃掉 (工具调用 JSON / 正文都会不完整) → 提级为 WARN, 带可执行建议
+                if (finishReason === 'length') {
+                  logTaskWarn('AIConfig', 'agent-llm-truncated', {
+                    model: picked.model, maxTokens: agentMaxTokens, toolCalls,
+                    completionTokens: u.completion_tokens ?? null,
+                    reasoningTokens: u.completion_tokens_details?.reasoning_tokens ?? null,
+                    hint: '输出触顶: 本步的工具调用参数/正文可能被截断 (提取会少人/少镜). 处理: 调大该 agent 的 max_tokens 或换输出上限更高的模型',
+                  })
+                }
+              }).catch(() => { /* 解析失败不影响主流程 */ })
+            }
+          } catch { /* ignore */ }
           return resp
         }
         return await fetch(url, init)
