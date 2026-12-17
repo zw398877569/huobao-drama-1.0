@@ -327,6 +327,8 @@ export const dailyHotAPI = {
 
 export const agentConfigAPI = {
   list: () => api.get('/agent-configs'),
+  // ★ msg-20261217-007: 默认提示词从后端取（单一事实源；前端不再依赖硬编码副本）
+  defaults: () => api.get('/agent-configs/defaults'),
   get: (id: number) => api.get(`/agent-configs/${id}`),
   create: (d: any) => api.post('/agent-configs', d),
   update: (id: number, d: any) => api.put(`/agent-configs/${id}`, d),

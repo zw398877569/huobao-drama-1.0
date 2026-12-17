@@ -152,6 +152,12 @@
               </div>
               <span v-if="getAgentCfg(a.type)" class="tag tag-success">已配置</span>
               <span v-else class="tag">默认</span>
+              <!-- ★ msg-20261217-007: 提示词与代码默认不一致（可能是 12-14 那种旧版快照, 也可能是自己改的） -->
+              <span
+                v-if="agentPromptDrifted(a.type)"
+                class="tag tag-warning"
+                title="当前 System Prompt 与代码里的默认提示词不一致（可能是旧版快照, 也可能是你自定义的）。代码更新过默认但这里没同步时, 点展开 → 恢复默认 → 保存 即可升级。"
+              >提示词≠默认</span>
               <ChevronDown :size="14" :style="{ transform: editingAgent === a.type ? 'rotate(180deg)' : '', transition: '0.2s' }" />
             </div>
             <div v-if="editingAgent === a.type" class="agent-card-body">
@@ -511,6 +517,28 @@ const editingAgent = ref(null)
 const agentSaving = ref(false)
 const agentSaved = ref(null)
 const agentForm = reactive({ model: '', temperature: 0.7, max_tokens: 4096, system_prompt: '' })
+// ★ msg-20261217-007 (piweb 修改): 默认提示词改成【从后端取】—— 原来用本文件里的硬编码副本,
+//   12-14 后端加了「原则 4 多形态」但副本没同步 ⇒「恢复默认」把旧提示词写回 DB, 规则整段丢失。
+const agentDefaultPrompts = ref({})
+
+async function loadAgentDefaults() {
+  try {
+    const rows = await agentConfigAPI.defaults()
+    const map = {}
+    for (const r of (rows || [])) map[r.agent_type] = r
+    agentDefaultPrompts.value = map
+  } catch (e) {
+    // 拿不到就退回本地副本（保证按钮不至于完全不可用）
+    agentDefaultPrompts.value = {}
+  }
+}
+
+/** 该 agent 的提示词是否与代码默认不一致（旧版快照 / 用户自定义） */
+function agentPromptDrifted(type) {
+  const cfg = getAgentCfg(type)
+  if (!cfg) return false
+  return !!cfg.system_prompt && cfg.prompt_matches_default === false
+}
 
 const agentDefs = [
   { type: 'script_rewriter', label: '剧本改写', icon: '📝' },
@@ -1312,8 +1340,11 @@ function toggleAgentEdit(type) {
 }
 
 function resetAgentPrompt(type) {
-  agentForm.system_prompt = defaultPrompts[type] || ''
-  toast.info('已恢复默认提示词，点击保存生效')
+  const fromBackend = agentDefaultPrompts.value?.[type]?.instructions
+  agentForm.system_prompt = fromBackend || defaultPrompts[type] || ''
+  toast.info(fromBackend
+    ? '已载入后端最新默认提示词，点击保存生效'
+    : '后端默认提示词拉取失败，已退回本地副本；点击保存生效（建议刷新页面重试）')
 }
 
 async function saveAgentCfg(type) {
@@ -1345,7 +1376,7 @@ async function saveAgentCfg(type) {
   }
 }
 
-onMounted(() => { loadAgents(); loadGlobalDefaults() })
+onMounted(() => { loadAgents(); loadGlobalDefaults(); loadAgentDefaults() })
 </script>
 
 <style scoped>

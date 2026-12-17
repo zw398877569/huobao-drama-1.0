@@ -26,7 +26,10 @@ import { createGridPromptTools } from './tools/grid-prompt-tools'
 import { buildVoiceAssignerInstructions } from '../services/voice-library-db.js'
 
 // Default prompts (used when DB has no config)
-const DEFAULT_PROMPTS: Record<string, { name: string; instructions: string }> = {
+// ★ msg-20261217-007 (piweb 修改): 导出 —— 设置页「恢复默认」改成从这里取 (单一事实源),
+//   避免前端硬编码副本与后端代码漂移 (2026-12-17 事故: 前端副本停在 12-14 之前的旧版,
+//   「恢复默认」把旧提示词写回 DB, 多形态规则整段丢失)。
+export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: string }> = {
   script_rewriter: {
     name: '剧本改写',
     instructions: `你是资深短剧编剧，擅长把小说/原文改写成"前 3 秒抓眼球、每 30 秒一个钩子、对话驱动、强冲突"的短剧剧本。10 年经验,作品累计播放量 100 亿+。
