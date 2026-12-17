@@ -66,24 +66,56 @@ ARG NPM_REGISTRY
 ENV NPM_CONFIG_REGISTRY=$NPM_REGISTRY
 ARG APT_MIRROR
 
-# ffmpeg (runtime) + tsx (runs TS directly)
+# ffmpeg (runtime) + 中文字体 + tsx (runs TS directly)
 # Sprint 23 Task F (PM msg-20261027-095 决策 6/10): 装 fontconfig + fonts-noto-cjk。
 #   原因: QA msg-20261024-081 的 P0 —— 容器镜像没装任何中文字体, libass 渲染中文全是豆腐块,
 #   【中文字幕从来没成功渲染过一次】(历史上一直 fallback)。
 #   ⚠️ fontconfig 必须一起装 —— libass 是通过 fontconfig 发现系统字体的, 光有字体文件它认不出来。
 #   ⚠️ 显式 fc-cache -f —— 装包 postinst 会跑, 但 node:24-slim 里可能静默跳过 → 缓存没生成 → 仍然找不到字体。
-#   fc-list 那行只是把 family name / 安装路径打进 CI 构建日志, 供验收时核对, 失败也不会让构建挂掉 (head 兜底)。
+#
+# ★ msg-20261217-002 (piweb 修改): 字体瘦身 —— fonts-noto-cjk 会装 4 个 ttc (≈89MB),
+#   但本项目只用得到 Sans Regular:
+#     · 字幕 (ffmpeg-merge.ts / ffmpeg-compose.ts): fontsdir + force_style 里【没有粗体】→ libass 用 regular, 粗体自己合成
+#     · 片头标题卡 (merge-title-card.ts): CJK_FONT_CANDIDATES 第一个就是 NotoSansCJK-Regular.ttc
+#   → 删掉两个 Serif (≈44MB 安装体积 / ≈20MB 压缩层), Sans Regular + Bold 保留 (粗体观感零变化)。
+#   ⚠️ 路径 /usr/share/fonts/opentype/noto 是代码里写死的 (SUBTITLE_FONTS_DIR) ——
+#     删文件可以, 但【不能换发行版/改字体目录】(Alpine 等方案的隐性成本就在这里)。
+#
+# ★ msg-20261217-002 备注（静态 ffmpeg 评估结果, 别再重复调研）:
+#   Debian 的 ffmpeg 会因 libavdevice → libgl1 → mesa → libllvm15 拖进 ~490MB 安装体积 / ~138MB 压缩。
+#   实测两个主流静态源 (2026-12-17):
+#     · johnvansickle 7.0.2 static: 两个二进制 59MB 压缩 (很香), 但【没有 drawtext 滤镜】→ 片头标题卡会挂, 不可用
+#     · BtbN n8.1 gpl static: 能力齐全 (drawtext ✓), 但两个二进制 gzip 后 = 138MB, 与 Debian 持平 → 无收益
+#   ⇒ 本次只做字体瘦身 (镜像 379MB → 约 355MB)。真要再省 ~100MB, 得自编"只 enable 用到的 codec/filter"
+#     的精简 ffmpeg 并发布成固定 digest 镜像, 属独立工程 (需字幕/片头回归), 不在本次范围。
 # Same conditional mirror switch — saves 5-10 min on China builds by avoiding deb.debian.org
 RUN if [ -n "$APT_MIRROR" ]; then \
       sed -i "s#https://deb.debian.org/debian#$APT_MIRROR/debian https://mirrors.aliyun.com/debian https://mirrors.cloud.tencent.com/debian#g" /etc/apt/sources.list.d/debian.sources ; \
     fi && \
     apt-get update && apt-get install -y --no-install-recommends ffmpeg sqlite3 \
     fontconfig fonts-noto-cjk \
+    && rm -f /usr/share/fonts/opentype/noto/NotoSerifCJK-*.ttc \
     && fc-cache -f \
-    && echo "--- noto cjk fonts (给 QA 核对 family name / 实际安装路径) ---" \
+    && echo "--- noto cjk fonts (给 QA 核对 family name / 实际安装路径 / 瘦身后体积) ---" \
+    && ls -la /usr/share/fonts/opentype/noto \
+    && du -sh /usr/share/fonts/opentype/noto \
     && fc-list | grep -i 'noto sans cjk' | head -3 \
     && rm -rf /var/lib/apt/lists/* \
     && npm i -g tsx
+
+# ★ msg-20261217-002 (piweb 修改): ffmpeg 能力闸门 —— 代码用到的编解码器/滤镜缺一个就【构建失败】。
+#   为什么需要: 以前换 ffmpeg 源只能等运行时才发现 (字幕豆腐块 / 片头失败 / Unknown encoder),
+#   而这里把 5 个硬依赖挡在构建期 (缺 drawtext = 片头卡挂; 缺 subtitles = 字幕挂; 缺 libx264/aac = 合成挂)。
+#   注: 只测"在不在", 不测输出质量 (观感差异仍需一次人工回归)。
+RUN set -eux; \
+    ffmpeg -version | head -1; \
+    ffmpeg -hide_banner -filters  2>/dev/null | grep -q 'drawtext'; \
+    ffmpeg -hide_banner -filters  2>/dev/null | grep -q 'subtitles'; \
+    ffmpeg -hide_banner -filters  2>/dev/null | grep -q 'thumbnail'; \
+    ffmpeg -hide_banner -encoders 2>/dev/null | grep -q 'libx264'; \
+    ffmpeg -hide_banner -encoders 2>/dev/null | grep -q ' aac '; \
+    ffprobe -version | head -1; \
+    echo "ffmpeg 能力检查通过 (drawtext/subtitles/thumbnail/libx264/aac + ffprobe)"
 
 WORKDIR /app
 
