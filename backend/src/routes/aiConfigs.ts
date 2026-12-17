@@ -8,6 +8,8 @@ import { redactUrl, logTaskError, logTaskProgress, logTaskSuccess, logTaskWarn }
 import { getGlobalDefaultModel, setGlobalDefaultModel } from '../services/ai.js'
 import { buildBailianProbe } from '../services/text-provider-endpoint.js'
 import { decidePresetStartupAction } from '../services/preset-startup-policy.js'
+// ★ msg-20261217-008: Agent 参数 sync 策略（纯函数, maxTokens 只抬不降）
+import { decideAgentParamSync } from '../services/agent-params-policy.js'
 
 const app = new Hono()
 
@@ -50,9 +52,14 @@ const HUOBAO_AGENT_MODEL = 'gemini-3-pro-preview'
 //      实测走服务端默认、thinking 常态 2400-3000 token 够用 —— 改成 8192 是【防御性】:
 //      将来谁给 agent.generate 补上 maxTokens 传参, 8192 才是安全值 (2048 必炸在 thinking 上)。
 const HUOBAO_AGENT_PARAMS: Record<string, { temperature: number; maxTokens: number }> = {
-  script_rewriter:       { temperature: 0.5, maxTokens: 8192 },
-  extractor:             { temperature: 0.3, maxTokens: 8192 }, // 2026-10-12 sprint 43 FIX-4: 4096 容易 LLM 截断分批 save, 提到 8192
-  storyboard_breaker:    { temperature: 0.6, maxTokens: 8192 },
+  // ★ msg-20261217-008 (piweb 修改): 输出体积大的三个 agent 8192 → 16384
+  //   依据: 这三个的单次输出都是"一次性大 JSON/长文本"(整集剧本 / 全部角色+场景+道具 / 17 字段×N 镜),
+  //   8192 在角色/镜头多时容易触顶被截断 (截断表现 = 少角色/少镜头, 还很隐蔽)。
+  //   voice_assigner / grid_prompt_generator 每批有界 (≤4 角色 / 宫格数固定), 维持 8192。
+  //   ⚠️ 调低会重新出现截断; 用户自己调得更大 ⇒ 启动不再覆盖 (见 agent-params-policy.ts 的"只抬不降")
+  script_rewriter:       { temperature: 0.5, maxTokens: 16384 },
+  extractor:             { temperature: 0.3, maxTokens: 16384 }, // 2026-10-12 sprint 43 FIX-4: 4096 → 8192 → 本单 16384 (多角色一次输出)
+  storyboard_breaker:    { temperature: 0.6, maxTokens: 16384 },
   // ★ Sprint 24 fix_1: 2048 → 8192 (原值会在 startup 时覆盖掉用户在 UI 设的 8192)
   voice_assigner:        { temperature: 0.4, maxTokens: 8192 },
   // ★ Sprint 24 fix_1: 4096 → 8192 (同上)
@@ -81,9 +88,8 @@ export function ensureAgentDefaults() {
   const ts = now()
   for (const agent of HUOBAO_AGENT_DEFAULTS) {
     const params = HUOBAO_AGENT_PARAMS[agent.agentType] || AGENT_PARAMS_FALLBACK
-    // ★ Sprint 24 fix_2: 推荐值 < 8192 → WARN (不抛错, 不影响启动)。
-    //   因为 ensureAgentDefaults 会把 DB 的值无条件 sync 回推荐值,
-    //   推荐值偏小 = 用户在 UI 里设的 max_tokens 每次重启都被改回去 (用户会以为设置没生效)。
+    // ★ Sprint 24 fix_2 / msg-20261217-008: 推荐值 < 8192 → WARN (不抛错, 不影响启动)。
+    //   推荐值偏小 = 会把用户设的 max_tokens 抬不上去 (历史上还会"降回去", 现在 maxTokens 只抬不降)。
     if (params.maxTokens < AGENT_MIN_RECOMMENDED_MAX_TOKENS) {
       logTaskWarn('AIConfig', 'agent-max-tokens-below-recommended', {
         agentType: agent.agentType,
@@ -95,15 +101,34 @@ export function ensureAgentDefaults() {
     const [existing] = db.select().from(schema.agentConfigs)
       .where(eq(schema.agentConfigs.agentType, agent.agentType)).all()
     if (!existing) continue
-    if (existing.temperature === params.temperature && existing.maxTokens === params.maxTokens) {
-      skipped++
+    // ★ msg-20261217-008: 用纯函数判定（maxTokens 只抬不降 —— 用户调大的值不再被启动覆盖）
+    const decision = decideAgentParamSync(
+      { temperature: existing.temperature, maxTokens: existing.maxTokens },
+      params,
+    )
+    if (decision.changed) {
+      if (decision.keptUserMaxTokens) {
+        logTaskProgress('AIConfig', 'agent-max-tokens-user-kept', {
+          agentType: agent.agentType,
+          userMaxTokens: existing.maxTokens,
+          recommendedMaxTokens: params.maxTokens,
+          hint: '用户在 UI 里调的 max_tokens 比推荐值大 ⇒ 保留用户值 (只抬不降)',
+        })
+      } else if (decision.raisedMaxTokens > 0) {
+        logTaskProgress('AIConfig', 'agent-max-tokens-raised', {
+          agentType: agent.agentType,
+          from: existing.maxTokens ?? null,
+          to: decision.next.maxTokens,
+        })
+      }
+      db.update(schema.agentConfigs)
+        .set({ temperature: decision.next.temperature, maxTokens: decision.next.maxTokens, updatedAt: ts })
+        .where(eq(schema.agentConfigs.id, existing.id))
+        .run()
+      updated++
       continue
     }
-    db.update(schema.agentConfigs)
-      .set({ temperature: params.temperature, maxTokens: params.maxTokens, updatedAt: ts })
-      .where(eq(schema.agentConfigs.id, existing.id))
-      .run()
-    updated++
+    skipped++
   }
   if (updated > 0) {
     logTaskProgress('AIConfig', 'agent-defaults-synced', {

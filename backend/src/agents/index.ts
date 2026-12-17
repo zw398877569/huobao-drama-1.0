@@ -10,7 +10,7 @@ import { Agent } from '@mastra/core/agent'
 import { createOpenAI } from '@ai-sdk/openai'
 import { eq, isNull, and } from 'drizzle-orm'
 import { db, schema } from '../db/index'
-import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from '../utils/reasoning-effort.js'
+import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN, isParameterRejectedStatus } from '../utils/reasoning-effort.js'
 import { getTextConfig, getTextProviderBaseUrl, getConfigById, getConfigModelList, parseConfigIdWithModel } from '../services/ai'
 // ★ msg-20261217-003 (piweb 修改): Agent 模型名 vs 当前文本配置清单的匹配判定 (纯函数)
 import { pickAgentModel } from '../services/text-provider-endpoint.js'
@@ -1317,19 +1317,34 @@ function getModel(
           body.max_tokens = agentMaxTokens
           // ★ msg-20261208-034 (AC6/AC7/AC8): 删掉假字段 extra_body.reasoning (官方接口里没这个字段,
           //   从来没生效过) ⇒ 改发 OpenAI 兼容端点的顶层 reasoning_effort (按模型家族门控, agent 档位 low)
-          const { resp, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
+          const { resp: firstResp, retriedWithoutEffort } = await fetchWithReasoningEffortFallback(
             fetch as any,
             url,
             init,
             body,
             { model: picked.model, tier: REASONING_EFFORT_BY_CHAIN.agent, provider: textConfig.provider },
           )
+          let resp = firstResp
           if (retriedWithoutEffort) {
             logTaskProgress('AIConfig', 'reasoning-effort-rejected-retry', {
               model: picked.model,
               status: resp.status,
               hint: '官方接口用 4xx 拒了 reasoning_effort ⇒ 已自动重试一次不带该参数的请求',
             })
+          }
+          // ★ msg-20261217-008 (piweb 修改): max_tokens 被 4xx 拒 ⇒ 减半重试一次
+          //   为什么: 推荐值提到 16384 后, 若某个模型单次输出上限只有 8192, 服务端会直接 400
+          //   (planner 那条链路早就有这个减半重试, agent 这条一直没有 ⇒ 一换模型就整条挂)。
+          //   ★ 只重试一次, 且只降到 4096 以上 (再低必被截断, 不如把错误交给调用方)。
+          if (isParameterRejectedStatus(resp.status) && body.max_tokens > AGENT_MIN_MAX_TOKENS / 2) {
+            const halved = Math.max(AGENT_MIN_MAX_TOKENS / 2, Math.floor(body.max_tokens / 2))
+            logTaskWarn('AIConfig', 'agent-max-tokens-rejected-retry', {
+              model: picked.model, provider: textConfig.provider, status: resp.status,
+              oldMaxTokens: body.max_tokens, newMaxTokens: halved,
+              hint: '服务端 4xx 拒了 max_tokens (该模型输出上限更低) ⇒ 自动减半重试一次',
+            })
+            const retryBody = { ...body, max_tokens: halved }
+            resp = await fetch(url, { ...init, body: JSON.stringify(retryBody) })
           }
           // ★ msg-20261217-005 (piweb 修改): 记录【每次 LLM 响应的 finish_reason / tool_calls 个数 / usage】
           //   背景 (2026-12-17): 切到千问后「提取的角色明显变少」, 但这条链路原本什么都不记 ——
