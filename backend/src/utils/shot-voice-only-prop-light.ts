@@ -148,6 +148,14 @@ export interface VoiceOnlyLampHit {
   branch: '角色名同子句' | '灯具词独占'
   /** 该子句是否【只有】灯具词(没有角色名) */
   lampOnly: boolean
+  /** ★ msg-20261218-021: 照明职能的归属判定 (与改写器共用同一口径 ⇒ 检测器与改写器必须一致)
+   *   '本子句'   = 该子句自己带照明职能词 (既有口径)
+   *   '相邻子句' = 标志物与照明词分属【相邻子句】(本单补的跨子句形态: 『更灯在巷口摇曳，暖光扫过墙面』)
+   *   '无'       = 不承载照明职能 ⇒ 可作远景元素逐字保留 (镜9『远处更灯在巷口摇动』)
+   */
+  lightingSource: '本子句' | '相邻子句' | '无'
+  /** 相邻子句里的那段照明 (lightingSource='相邻子句' 时给出) */
+  lightingClause?: string
 }
 
 /**
@@ -180,7 +188,10 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
   //   ★ 009 既有语义: 『更灯』这个词本身就是【更夫的那盏灯】(角色归属的写法) —— LAMP_WORDS[0] 注释原文。
   //   ⇒ 该灯具写法本身命中 VOICE_ONLY_ROLE_PATTERN (009 既有词表含"更灯") ⇒ 归属成立。
 
-  for (const clause of splitClauses(opts.text)) {
+  // ★ msg-20261218-021: 子句序列一次切好 —— 跨子句判定要用到【相邻子句】
+  const clauses = splitClauses(opts.text)
+  for (let ci = 0; ci < clauses.length; ci++) {
+    const clause = clauses[ci]
     if (!clause) continue
     // ① 既有口径: 角色名与灯具词同子句
     const hasRoleName = names.some(n => clause.includes(n)) || VOICE_ONLY_ROLE_PATTERN.test(clause)
@@ -193,13 +204,15 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
       if (!m) continue
       const ownedByOnScreenRole = roleBoundLampOwnerNames(m[0]).some(owner =>
         onScreen.some(n => n === owner || n.includes(owner) || owner.includes(n)))
+      // ★ msg-20261218-021: 照明归属判定 (本子句 / 相邻子句 / 无) —— 与改写器同一函数 ⇒ 口径一致
+      const lighting = attributeLighting(clauses, ci)
       if (hasRoleName) {
-        hits.push({ clause, pattern: m[0], branch: '角色名同子句', lampOnly: false, ownedByOnScreenRole })
+        hits.push({ clause, pattern: m[0], branch: '角色名同子句', lampOnly: false, ownedByOnScreenRole, lightingSource: lighting.source, lightingClause: lighting.lightingClause })
       } else if (isRoleBoundLamp(m[0])) {
         // ② ★ 本单补的漏检: 灯具词独占子句 (句中没有角色名, 但该写法本身就是角色归属写法)
         //    ★ 归属判定 = 该写法本身命中 009 的角色归属灯具写法 (更灯/更夫…灯/watchman…)
         //    ⇒ 不误伤通用场景灯具 (油灯/提灯/灯笼/lantern 那些不是角色归属写法)
-        hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true, ownedByOnScreenRole })
+        hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true, ownedByOnScreenRole, lightingSource: lighting.source, lightingClause: lighting.lightingClause })
       }
       break
     }
@@ -214,7 +227,10 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
  */
 const LIGHTING_FUNCTION_WORDS: RegExp[] = [
   /暖光|冷光|灯光|光线|照明|光亮/,
-  /昏黄|微黄|昏暗|明亮/,
+  // ★ msg-20261218-021: 补【暖色光词】(暖黄/暗黄/橘黄/金黄) ——
+  //   ep42 镜3 的 character_traits = 『冷青夜色与远处暖黄更灯交映』⇒ 没有『暖黄』这个词就判不出照明职能
+  //   ⇒ traits 那一处永远扫不出来 (021 的覆盖面缺口之一)。★ 只增不减, 017 的既有用例逐字未变。
+  /昏黄|暖黄|暗黄|橘黄|金黄|微黄|昏暗|明亮/,
   /投下|投射|照射|照亮|映出|扫过|掠过|笼罩/,
   /\blight\b|\blighting\b|\bglow\b|\billumination\b|\bcast(?:ing)?\b|\bbeam\b/i,
 ]
@@ -226,10 +242,85 @@ export function carriesLightingFunction(clause: string | null | undefined): bool
   return LIGHTING_FUNCTION_WORDS.some(re => re.test(c))
 }
 
+/**
+ * ★ msg-20261218-021: 明确的【场景光源】词 ——
+ *   相邻子句里出现它们 ⇒ 那段照明不是【标志物】的照明 ⇒ 跨子句不判违规。
+ *
+ * 【为什么需要】
+ *   跨子句形态 (『更灯在巷口摇曳，暖光扫过墙面』) 要判违规, 但远景元素 (『远处更灯在巷口摇动』)
+ *   必须逐字保留 —— 若只看"相邻子句有没有照明词", 遇到『更灯在巷口摇动，冷蓝的月光洒在湿石板上』
+ *   就会把月光误算成那盏灯的照明 ⇒ 误伤。
+ *   ⇒ 只有当相邻子句的照明【不像场景光源】(暖光/扫过这类) 时, 才判成标志物的照明。
+ */
+const SCENE_LIGHT_SOURCE_WORDS: RegExp = /月光|日光|阳光|晨光|暮光|天光|星光|霞光|夜光|窗光|纸窗|油灯|蜡烛|烛光|炉火|火光|冰光|雪光|荧光|霓虹|路灯|街灯|雷光|冷光|冷蓝/
+
+/**
+ * ★ msg-20261218-021: 【灯在动】= 这盏灯被写成【会动的光源】(摇曳/摇晃/晃动/摇摆/明灭/闪烁…)
+ *   —— 只有这种灯, 它旁边的照明词才可能是【它自己的光】。
+ *
+ * 【为什么必须加这一道 (017 的已拍板口径不能破)】
+ *   · 021 的例子: 『远处一盏更灯在巷口摇曳，暖光短暂扫过墙面』 ⇒ 摇曳 ⇒ 判违规 (跨子句)
+ *   · 017 已销单、QA 已复验的用例: 『更灯在远处摇动，暖光扫过湿石板』 ⇒ 【远景元素逐字保留】(不改写)
+ *   两者形状几乎一样, 差别只在【灯是不是被写成会动的光源】(摇曳 vs 摇动)
+ *   ⇒ 只按"相邻子句有照明词"判 ⇒ 会把 017 的远景元素口径打破 (QA 断言会红)
+ *   ⇒ 故: 跨子句归属 = 相邻子句承载照明职能(且非明确场景光源) + 【该灯在动】。
+ *   ★ 仍保留 ① 的场景光源判定 (冷光/月光/窗光/油灯… ⇒ 那段照明不是这盏灯的)。
+ */
+const LIGHT_BEARING_LAMP_MOTION_WORDS: RegExp = /摇曳|摇晃|晃动|摇摆|明灭|闪烁|摇来|晃来/
+
+export interface LightingAttribution {
+  /** '本子句' | '相邻子句' | '无' */
+  source: '本子句' | '相邻子句' | '无'
+  /** 相邻子句里的那段照明 ('相邻子句' 时给出) */
+  lightingClause?: string
+}
+
+/**
+ * ★ msg-20261218-021: 某个子句的照明职能归属 ——
+ *   ① 该子句自己带照明职能词            ⇒ '本子句'
+ *   ② 相邻子句带照明职能词, 且那段照明【不是明确的场景光源】 ⇒ '相邻子句' (跨子句形态)
+ *   ③ 其它                               ⇒ '无' (远景元素 ⇒ 逐字保留)
+ *
+ * ★ 检测器与改写器共用这一个函数 ⇒ 口径必然一致 (021 的硬要求)。
+ */
+export function attributeLighting(clauses: string[], idx: number): LightingAttribution {
+  const own = clauses[idx]
+  if (carriesLightingFunction(own)) return { source: '本子句' }
+  // ★ 跨子句: 必须【该灯被写成会动的光源】(摇曳/摇晃…) ⇒ 才认领相邻子句的照明
+  //   (否则 017 已销单的远景元素口径『更灯在远处摇动，暖光扫过湿石板』会被误改)
+  if (!LIGHT_BEARING_LAMP_MOTION_WORDS.test(own)) return { source: '无' }
+  for (const j of [idx - 1, idx + 1]) {
+    const c = clauses[j]
+    if (!c) continue
+    if (!carriesLightingFunction(c)) continue
+    if (SCENE_LIGHT_SOURCE_WORDS.test(c)) continue   // 明确的场景光源 ⇒ 不是标志物的照明
+    return { source: '相邻子句', lightingClause: c }
+  }
+  return { source: '无' }
+}
+
+/**
+ * ★ msg-20261218-021: 单个子句里【角色归属灯具】的改写 —— 沿用 009 的既有措辞, 不另起一套。
+ *
+ * 【窄口径形态】(本单新增, 只为不写出重复/拗口的句子)
+ *   · 『一盏更灯』(整句已有『一盏』) ⇒ 『一盏旧灯』 —— 不再套『巷口一盏旧灯』(会变成『一盏巷口一盏旧灯』)
+ *     ★ 其余一律走 009 的 ensureOwnerlessLamp (更灯 ⇒ 巷口一盏旧灯) —— 017 已拍板的措辞逐字不变
+ */
+export function rewriteClauseLampOwnership(clause: string): { text: string; rewrites: Array<{ from: string; to: string }> } {
+  const rewrites: Array<{ from: string; to: string }> = []
+  let s = String(clause || '')
+  s = s.replace(/一盏更灯/g, (m) => { rewrites.push({ from: m, to: '一盏旧灯' }); return '一盏旧灯' })
+  const fixed = ensureOwnerlessLamp(s)
+  rewrites.push(...fixed.rewrites)
+  return { text: fixed.text, rewrites }
+}
+
 /** 一条"标志物当光源"的清单项 —— 必须说清【哪一镜 / 哪个角色 / 哪一句】(AC5) */
 export interface VoiceOnlyPropLightSourceViolation {
   /** 镜号 */
   shotNumber: number
+  /** ★ msg-20261218-021: 命中的是【哪一处文本】(description / image_prompt / scene_aesthetic[i] / character_traits[i].<category>) */
+  field: string
   /** 画外声角色名(命中时若有) */
   characterName: string
   /** 标志物/灯具词 */
@@ -271,13 +362,15 @@ export function collectVoiceOnlyPropLightSourceViolations(opts: {
     })) {
       // ★ R2: 归属角色本人实体在场 ⇒ 那盏灯是合法的 ⇒ 不算违规
       if (hit.ownedByOnScreenRole) continue
-      const hasFn = carriesLightingFunction(hit.clause)
+      // ★ msg-20261218-021: 照明归属用【扫描阶段已算好的归属】(本子句/相邻子句) ⇒ 检测器与改写器同一口径
+      const hasFn = hit.lightingSource !== '无'
       const roleName = (opts.voiceOnlyNames || []).find(n => hit.clause.includes(String(n).trim())) || ''
         || (opts.voiceOnlyRoles || []).find(r => (r.propNames || []).includes(hit.pattern))?.name || ''
         // ★ R2: 认不出角色时 ⇒ 用【灯具写法锚定的归属角色】兜底 (更灯 ⇒ 更夫), 让清单可查
         || roleBoundLampOwnerNames(hit.pattern)[0] || ''
       out.push({
         shotNumber: opts.shotNumber,
+        field,
         characterName: roleName,
         propName: hit.pattern,
         clause: hit.clause,
@@ -285,6 +378,7 @@ export function collectVoiceOnlyPropLightSourceViolations(opts: {
         hasLightingFunction: hasFn,
         detail: hasFn
           ? `第${opts.shotNumber}镜 ${field}: 「${hit.clause}」把画外声角色的标志物「${hit.pattern}」写成了画面光源`
+            + `${hit.lightingSource === '相邻子句' ? `(照明词在相邻子句「${hit.lightingClause}」)` : ''}`
             + `${roleName ? `(画外声角色「${roleName}」)` : ''} ⇒ 照明须改归画面内既有光源(纸窗透光/屋内油灯/月光等)`
           : `第${opts.shotNumber}镜 ${field}: 「${hit.clause}」出现画外声角色的标志物「${hit.pattern}」`
             + ` —— 可作远景元素保留, 但不得承载照明职能`,
@@ -333,6 +427,7 @@ export function rewriteVoiceOnlyPropLighting(opts: {
   //   ⇒ props=[] ⇒ 改写永不触发 (QA 实测 applied=false)。
   //   ★ 正确口径 (= 009 既有语义): 该灯具写法本身就是【画外声角色的标志物写法】就归属 ⇒ 与 traits 无关。
   //     009 的 LAMP_WORDS[0] 注释就写着『更灯 = 更夫的那盏灯（角色归属的写法）』。
+  // ★ msg-20261218-021: 整段一次扫描 —— 跨子句归属要靠【相邻子句】才能判出来
   const hit = scanVoiceOnlyPropAsLightSource({
     text: original,
     voiceOnlyNames: roles.map(r => r.name),
@@ -341,7 +436,8 @@ export function rewriteVoiceOnlyPropLighting(opts: {
   })
   // ★ 只有【角色归属的灯具写法】才改写; 通用场景灯具 (油灯/灯笼/提灯) 不动。
   // ★ R2 (PM 拍板): 归属角色本人实体在场的那个子句 ⇒ 合法 ⇒ 豁免 (逐子句判, 不连累同段其它子句)。
-  const needsFix = hit.some(h => isRoleBoundLamp(h.pattern) && !h.ownedByOnScreenRole)
+  // ★ msg-20261218-021: 承载照明职能的判定 = 本子句 或 相邻子句 (跨子句形态) ⇒ 与检测器同一口径
+  const needsFix = hit.some(h => isRoleBoundLamp(h.pattern) && !h.ownedByOnScreenRole && h.lightingSource !== '无')
   if (!needsFix) {
     return { text: original, applied: false, rewrites: [] }
   }
@@ -356,20 +452,16 @@ export function rewriteVoiceOnlyPropLighting(opts: {
   for (const clause of splitClauses(original)) {
     const idx = original.indexOf(clause, cursor)
     if (idx < 0) continue
-    const clauseHit = scanVoiceOnlyPropAsLightSource({
-      text: clause,
-      voiceOnlyNames: roles.map(r => r.name),
-      voiceOnlyRoles: roles,
-      onScreenRoleNames: opts.onScreenRoleNames,
-    })
-    const carriesLight = carriesLightingFunction(clause)
+    // ★ msg-20261218-021: 该子句的命中 (整段扫描的结果 ⇒ 含跨子句归属)
+    const clauseHit = hit.filter(h => h.clause === clause)
+    const carriesLight = clauseHit.some(h => h.lightingSource !== '无')
     const roleBound = clauseHit.some(h => isRoleBoundLamp(h.pattern))
     // ★ R2 (PM 拍板): 该灯具的归属角色本人实体在场 (他本人提灯出镜) ⇒ 合法 ⇒ 该子句不改写。
     const ownedOnScreen = clauseHit.some(h => h.ownedByOnScreenRole)
     out += original.slice(cursor, idx)
     if (carriesLight && roleBound && !ownedOnScreen) {
-      // ★ 复用 009 的既有改写 (同措辞, 不另起一套)
-      const fixed = ensureOwnerlessLamp(clause)
+      // ★ 复用 009 的既有改写 (同措辞, 不另起一套) + 021 的窄口径形态 (整句已有『一盏』/照明修饰词时不重复『巷口一盏』)
+      const fixed = rewriteClauseLampOwnership(clause)
       out += fixed.text
       rewrites.push(...fixed.rewrites)
     } else {

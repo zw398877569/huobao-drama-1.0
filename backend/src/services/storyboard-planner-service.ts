@@ -2241,6 +2241,18 @@ export async function runStep3(opts: {
           scene_aesthetic: sceneAesthetic.map((item) => rewriteImagePromptText(item)),
         }
       }
+      // ★ msg-20261218-021: 【角色特质(traits)】同样不得把画外声标志物写成光源 ——
+      //   ep42 镜3 的 character_traits.body = 『冷青夜色与远处暖黄更灯交映』(暖黄+更灯 同子句 ⇒ 必须改)。
+      //   ★ 017 只改了 scene_aesthetic ⇒ traits 这一处从来没被扫过/改过 (本单补上)。
+      const traitEntries = permanentForImagePrompt.character_traits
+      if (Array.isArray(traitEntries) && traitEntries.length > 0) {
+        permanentForImagePrompt = {
+          ...permanentForImagePrompt,
+          character_traits: traitEntries.map((t: any) => (
+            typeof t?.value === 'string' ? { ...t, value: rewriteImagePromptText(t.value) } : t
+          )),
+        }
+      }
     }
     // ★ R2: 画面提示词的另两段 (画面描述 / 瞬时动作) 同样不得把画外声标志物写成光源
     //   (ep42 镜3 的瞬时动作『远处更灯的暖光掠过她的身影』—— 光归在画外声角色的灯上 ⇒ 必须摘掉归属)
@@ -2262,8 +2274,28 @@ export async function runStep3(opts: {
         hint: '★ 一镜多形态: 非实体呈现/判不准的形态已从 image_prompt 的 traits 里剔除（宁可少给, 不得双给）; 被丢那套外貌仍由 description 承载',
       })
     }
+    // ★ msg-20261218-021: 【落库的 permanent】也要过同一套改写 ——
+    //   017 只改了【组装产物】(image_prompt), 落库的 image_prompt_permanent 仍留着『更灯』
+    //   (实测 ep42 镜4 的 scene_aesthetic = ['远处更灯投下局部暖黄光'] ⇒ 库里与画面提示词两种写法并存)
+    //   ⇒ 本单让落库文本与组装产物一致 (各归各位: scene_aesthetic 归 scene_aesthetic, traits 归 traits)。
+    const permanentForDbWithLampFix = permanentForDb
+      ? {
+        ...permanentForDb,
+        ...(Array.isArray(permanentForDb.scene_aesthetic)
+          ? { scene_aesthetic: permanentForDb.scene_aesthetic.map((item: any) => rewriteImagePromptText(item)) }
+          : {}),
+        ...(Array.isArray(permanentForDb.character_traits)
+          ? {
+            character_traits: permanentForDb.character_traits.map((t: any) => (
+              typeof t?.value === 'string' ? { ...t, value: rewriteImagePromptText(t.value) } : t
+            )),
+          }
+          : {}),
+      }
+      : permanentForDb
     const assembleInput = {
-      // ★ R2: 画面描述/瞬时动作用【改写后】的副本 (det 本身不动 ⇒ 落库的剧情描述保持原文)
+      // ★ R2 + ★ msg-20261218-021: 画面描述/瞬时动作用【改写后】的副本
+      //   (det 本身不动; 021 起, 落库的 description 也用改写后的那份 ⇒ 库里不再留着『更灯』)
       //   ★ 保持 msg-20261214-004 钉住的形状 (shot: effectiveLocation === String(det.location … / location: effectiveLocation,)
       shot: effectiveLocation === String(det.location || '').trim()
         ? { ...det, description: imagePromptDescription, image_prompt_plot_state: imagePromptPlotState }
@@ -2328,7 +2360,14 @@ export async function runStep3(opts: {
           { field: 'image_prompt', text: assembled.imagePrompt },
           { field: 'description', text: det.description },
           { field: 'video_prompt', text: assembled.videoPrompt },
-          { field: 'scene_aesthetic', text: (permanentForImagePrompt?.scene_aesthetic || []).join(' ') },
+          // ★ msg-20261218-021: scene_aesthetic / character_traits 逐项扫 ——
+          //   · 逐项 (不 join) ⇒ 相邻子句只在【同一项内】成立 ⇒ 不会跨项产生假相邻
+          //   · 扫的是【改写前】的原文 ⇒ 清单留的是"改了什么"的审计痕迹 (改写后的产物本身干净)
+          ...(((trimmedPermanent?.scene_aesthetic || []) as string[]).map((item, i) => ({ field: `scene_aesthetic[${i}]`, text: item }))),
+          ...(((trimmedPermanent?.character_traits || []) as any[]).map((t: any, i: number) => ({
+            field: `character_traits[${i}].${t?.category || ''}`,
+            text: typeof t?.value === 'string' ? t.value : '',
+          }))),
         ],
       })
       //   ★ 只留【承载照明职能】的 (可作远景元素保留的那部分不进清单, 避免噪音)
@@ -2375,7 +2414,11 @@ export async function runStep3(opts: {
         time: det.time || '',
         action: det.action || '',
         dialogue: dialogueText,
-        description: det.description || '',
+        // ★ msg-20261218-021: 落库的 description = 改写后的那份 ——
+        //   017 的做法是「det 本身不动 ⇒ 落库的剧情描述保持原文」, 于是 ep42 镜4 的 description
+        //   仍留着『远处更灯的暖光扫过她…』(而组装产物里已改成『远处巷口一盏旧灯的暖光…』)
+        //   ⇒ 同一镜两种写法并存。021 的口径: 判定与改写要覆盖 description 正文 ⇒ 落库文本也必须是改写后的那份。
+        description: imagePromptDescription || '',
         result: det.result || '',
         atmosphere: det.atmosphere || '',
         imagePrompt: assembled.imagePrompt,
@@ -2403,8 +2446,8 @@ export async function runStep3(opts: {
         //   这两列进 video_prompt 由 H3 生成音频本身就是消费路径)
         soundEffect: det.sound_effect?.trim() || null,
         bgmPrompt: det.bgm_prompt?.trim() || null,
-        imagePromptPermanent: permanentForDb
-          ? JSON.stringify(permanentForDb)
+        imagePromptPermanent: permanentForDbWithLampFix
+          ? JSON.stringify(permanentForDbWithLampFix)
           : null,
         // ★ msg-20261208-033 (AC5): 本镜的画外音角色 (JSON 数组字符串) —— 落库后可读字段。
         //   既有行保持 NULL (不批量回填, AC7) ⇒ 存量镜行为逐字不变。
