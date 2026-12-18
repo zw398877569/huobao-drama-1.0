@@ -1,6 +1,6 @@
 import { db, schema } from '../db/index.js'
 // ★ 单 002: 剧集级画幅 (dramas.metadata)
-import { getDramaAspectRatio } from '../utils/drama-aspect.js'
+import { getDramaAspectRatio, lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
 // ★ msg-20261208-033: 本镜画外音角色解析 (与生图侧同一口径)
 import { parseOffScreenSpeakers } from '../utils/shot-visibility.js'
 // ★ Sprint 48 T6 (PM msg-20261116-194): 视频链路接【生图链路同一份】错误分类器
@@ -24,6 +24,11 @@ import {
 import { buildSpeakerTracks, resolveStaticAudioAbsPath } from './ref-audio-speaker-tracks.js'
 // ★ msg-20261211-003: 视频 prompt 的【主体声明段】按本镜实际出镜生成 (空镜不注人物 + 补道具定义)
 import { rewriteSubjectDefinitions, type ShotSubjectFacts } from '../utils/video-subject-definitions.js'
+// ★ msg-20261218-020: 生视频请求前置剧集画风 token —— 与出图侧【同一串 / 同一源 / 同一位置=最前面】
+//   · 取值口径 = 出图侧那一套 (resolveVisualStyle(drama.style).shotTokens 拆逗号) ⇒ 同源同值, 不另起画风词表
+//   · 前置动作本身放在零 import 的纯函数模块里 (断言台可离线断言 AC1~AC3)
+import { resolveVisualStyle, splitStyleTokens } from '../utils/visual-style-prompt.js'
+import { prependVideoStyleTokens } from '../utils/video-style-token.js'
 // ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
 import {
   normalizePlaceTokens,
@@ -275,6 +280,28 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
     console.error(`Video generation ${lastId} failed:`, err)
   })
   return lastId
+}
+
+/**
+ * ★ msg-20261218-020: 该剧集的画风 token (与出图侧同一串)。
+ *
+ * 【口径】画风唯一事实源 = 剧集画风设置 (dramas.style)。
+ * 【取值】与出图侧 composeFinalImagePrompt 完全同一套:
+ *   resolveVisualStyle(style).shotTokens → splitStyleTokens → 由调用方用 composeStyleTokenString 拼回。
+ * 【不误伤】剧集没设画风 / 查不到剧集 (自由创作) ⇒ 返回空 token 列表 ⇒ 请求层不注入, 输出与改动前逐字一致。
+ */
+function resolveDramaShotStyleTokens(dramaId?: number | null): { slug: string; label: string; tokens: string[] } {
+  if (!dramaId) return { slug: '', label: '', tokens: [] }
+  try {
+    const [drama] = db.select({ style: schema.dramas.style })
+      .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
+    const style = drama?.style ?? null
+    if (!style) return { slug: '', label: '', tokens: [] }
+    const def = resolveVisualStyle(style)
+    return { slug: def.slug, label: def.label, tokens: splitStyleTokens(def.shotTokens) }
+  } catch {
+    return { slug: '', label: '', tokens: [] }
+  }
 }
 
 async function processVideoGeneration(id: number, config: AIConfig, source: 'storyboard' | 'free' = 'storyboard') {
@@ -706,6 +733,33 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
             })
           }
         }
+        // ★ msg-20261218-020: 生视频请求前置剧集画风 token (让成片画风与出图对齐)
+        //   · 口径 (PM 2026-12-18 拍板): 画风唯一源 = 剧集画风设置; 与出图侧【同一串 token、同一位置=提示词最前面】。
+        //   · 放在【所有 prompt 改写之后】(翻译 / 清洗 / 注入 / 长度 / 主体段 / 音频声明都改过)
+        //     ⇒ 画风 token 必在最前面, 且不会把任何既有段挤掉或重排 (H3 官方结构完整)。
+        //   · 只改【请求层】: 存库 storyboards.video_prompt 一字不动 ⇒ 不需要重拆、不需要重出图。
+        //   · 没设画风 / 自由创作 / 查不到剧集 ⇒ 不注入 (请求体与改动前逐字一致)。
+        {
+          const styleDramaId = vRecord.dramaId ?? lookupDramaIdByStoryboardId(vRecord.storyboardId)
+          const styleInfo = resolveDramaShotStyleTokens(styleDramaId)
+          const styled = prependVideoStyleTokens({ prompt: finalPrompt, styleTokens: styleInfo.tokens })
+          if (styled.applied) {
+            finalPrompt = styled.prompt
+            // ★ 重建 request —— 让 adapter 把前置后的 prompt 放进它该放的字段 (body.prompt / content[0].text)
+            built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+            logTaskProgress('VideoTask', 'visual-style-prepended', {
+              id,
+              storyboardId: vRecord.storyboardId,
+              dramaId: styleDramaId,
+              styleSlug: styleInfo.slug,
+              styleLabel: styleInfo.label,
+              tokenChars: styled.tokenString.length,
+              promptChars: finalPrompt.length,
+              hint: '剧集画风 token 已前置到提示词最前面 (与出图侧同一串/同一源); 存库 video_prompt 未改',
+            })
+          }
+        }
+
         const { url, method, headers, body, fallbackReason } = built
 
         if (finalPrompt.length > H3_PROMPT_MAX_CHARS) {
