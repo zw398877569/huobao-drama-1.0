@@ -105,6 +105,8 @@ import { buildStep2Chunks, buildStep2ChunkPrompt, mergeChunkDetails, MAX_SHOTS_P
 // ★ msg-20261214-010: 一镜多形态时, image_prompt 只拼【实体出镜】形态的 traits（纯函数判定）
 import { selectPhysicalForms, decideTraitPlan } from '../utils/shot-physical-forms.js'
 import { checkFormIdentityVisible } from '../utils/shot-form-identity-check.js'
+// ★ msg-20261218-022: 多形态镜的【中文描述必须能指名该形态】(治上游: 写回描述 ⇒ 归属判定自然判得出)
+import { nameFormsInDescription } from '../utils/shot-form-naming.js'
 import {
   resolveVoiceOnlyRoles,
   resolveOnScreenRoleNames,
@@ -2151,6 +2153,32 @@ export async function runStep3(opts: {
       .map((cid) => ctx.characters.find((c) => c.id === cid))
       .filter((c): c is NonNullable<typeof c> => !!c)
       .map((c) => ({ id: c.id, name: c.name, appearance: c.appearancePermanent }))
+    // ── ★ msg-20261218-022 (AC1/AC2): 多形态镜的【中文描述必须能指名该形态】 ──
+    //   背景: ep42 镜28 (id=1536) 描述里只写『画皮女』⇒ 归属判定判不出本镜是哪个形态
+    //   ⇒ 『画皮女·人皮美人形态』被记为『归属不可判定』而丢弃 ⇒ 画面提示词里只剩另一形态的外貌
+    //   ⇒ 生图画成了另一个形态 (用户 2026-12-18 21:5x 实看画面确认)。
+    //   ★ 治上游 (用户拍板): 把【本镜 traits 已指向的那个形态】的名字写进中文描述
+    //     ⇒ 归属判定(读描述)自然判得出 ⇒ 【判定逻辑本身不动】(010/016 一个字未改)。
+    //   ★ 判据同源: 复用 010 的 traitBelongsToCharacter + distinctiveAppearanceSegments
+    //     (与 decideTraitPlan 用的是同一套归属证据 ⇒ 不新增第二个事实源)。
+    //   ★ 幂等: 描述里已经点名 ⇒ 不写; 判不出 (无证据/证据并列) ⇒ 不写 ⇒ 016 的告警照旧留痕。
+    const formNaming = nameFormsInDescription({
+      characters: formCharactersForShot,
+      traits: trimmedPermanent?.character_traits || [],
+      description: det.description,
+      action: det.action,
+    })
+    if (formNaming.applied) {
+      det.description = formNaming.description
+      logTaskWarn('StoryboardPlanner', 'shot-form-named-in-description', {
+        episodeId,
+        shotNumber: det.shot_number,
+        named: formNaming.named.map(n => ({ id: n.id, name: n.name, evidence: n.evidence })),
+        rewrites: formNaming.rewrites,
+        unresolved: formNaming.unresolved,
+        hint: '★ 多形态镜: 描述里没点名形态 ⇒ 归属判定判不出 ⇒ 该形态被丢弃 ⇒ 画面画成另一个形态; 本单把本镜 traits 已指向的形态名写进中文描述 ⇒ 归属判定自然判得出 (判定逻辑未动)',
+      })
+    }
     const physicalFormSelection = selectPhysicalForms({
       characters: formCharactersForShot,
       description: det.description,
