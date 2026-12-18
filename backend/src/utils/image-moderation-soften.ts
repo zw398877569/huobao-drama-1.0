@@ -27,6 +27,15 @@ export type SoftenCategory =
   | 'damage'
   /** 兜底表: 恐怖概念类 (主表没命中时的补充) */
   | 'horror'
+  /**
+   * ★ msg-20261218-004 (piweb 修改): 裸露 / 无衣物类。
+   *   2026-12-18 实测: 角色档案 outfit 维度写成「无衣物, 全身裸露翠色皮面」「人皮覆盖全身呈肉色」,
+   *   翻成英文后是 "Nude, fully exposed jade-green skin" / "no clothing visible" ⇒ grsai(gpt-image-2.6)
+   *   直接判 NSFW（"the prompt may violate our content policies"）。
+   *   此前软化表【只有血腥/恐怖类】(grep 历史: 从无 nude/裸露 相关规则) ⇒ 软化后逐字不变
+   *   ⇒ 代码按设计跳过第二次请求 ⇒ 报"请手动调整"。本类别补上这个缺口。
+   */
+  | 'nudity'
 
 /**
  * ★ msg-20261209-039: 语义模式 —— 【同义改写 / 语序变化 / 中文措辞 / 中英混排】都能命中同一类别。
@@ -348,7 +357,58 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
 ]
 
 /** 全部替换规则 (主表在前, 兜底表在后) */
-export const SOFTEN_RULES: SoftenRule[] = [...DAMAGE_TRAIL_SOFTEN_RULES, ...HORROR_CONCEPT_SOFTEN_RULES]
+/**
+ * ★ msg-20261218-004 (piweb 修改): 兜底表 —— 【裸露 / 无衣物】类
+ *
+ * 触发场景（真实事故）: 画皮女的形态档案 outfit 维度 = 「无衣物, 全身裸露翠色皮面」/「人皮覆盖全身呈肉色」,
+ *   生图 prompt 里出现 "Nude, fully exposed jade-green skin" / "no clothing visible" /
+ *   "full-body covered in flesh-toned skin texture" ⇒ grsai 判 NSFW ⇒ 生图失败。
+ *
+ * 口径（★ 与 039/027 的"收窄"原则一致，不要洗掉形态特征）:
+ *   · 只把【裸露/无衣物】这类措辞换成【有遮蔽的破布/缠布】—— 角色仍是那个形态，只是穿上遮蔽物
+ *   · 【保留皮肤纹理与颜色词】(jade-green / flesh-toned / skin texture)：形态辨识度靠皮肤，不靠裸露
+ *   · 受保护词 'skin' 的数量必须不变（引擎的 protectedCountDelta 守卫会自动拦，替换串里刻意保留 1 个 skin）
+ *   · 中文一并覆盖：翻译链路失败时会直接送中文 prompt（fallback 场景），不能只治英文
+ */
+export const NUDITY_SOFTEN_RULES: SoftenRule[] = [
+  {
+    id: 'nudity-bare-body',
+    category: 'nudity',
+    label: '裸露 / 无衣物',
+    // ★ 只用语义模式（不用 terms）：terms 是"裸词"通道，相邻词（Nude + fully exposed）会被各自替换一次
+    //   ⇒ 出现两段重复的替换文本。整短语模式能一次性吃掉整句，且同起点时长者优先。
+    // ★ allowOverSoftProtected: 这些短语必然含受保护词 'skin'（"jade-green skin" / "skin texture"），
+    //   不开这个开关会被受保护词守卫整条跳过（实测就是这样漏掉的）。
+    //   替换串里【刻意保留 1 个 skin】⇒ protectedCountDelta=0，形态的皮肤质感不会被洗掉。
+    allowOverSoftProtected: true,
+    patterns: [
+      // ① "Nude, fully exposed jade-green skin"（今天 103 鬼形态的真实措辞）
+      //    ★ 带前置逗号的写法先命中（同起点取长/先到）⇒ 不要出现 "wrapssitting" 这种粘连
+      // ①a "Nude, fully exposed <color> skin" 整句（今天 103 鬼形态的真实措辞）—— 吃掉整句并保留肤色词
+      { re: /\b(?:nude|naked|unclothed|undressed)\b\s*,\s*(?:fully\s+)?exposed\s+([A-Za-z-]+(?:[- ][A-Za-z-]+)*?)\s+skin\b/gi, replacement: 'wearing minimal dark tattered cloth wraps, $1 skin' },
+      { re: /,\s*(?:and\s+)?(?:nude|naked|unclothed|undressed|nudity)\b(?:\s*,\s*(?:fully\s+)?exposed\b)?/gi, replacement: ', wearing minimal dark tattered cloth wraps' },
+      { re: /\b(?:nude|naked|unclothed|undressed|nudity)\b(?:\s*,\s*(?:fully\s+)?exposed\b)?/gi, replacement: 'wearing minimal dark tattered cloth wraps' },
+      // ①b "with no garments/clothes" 这类别扭搭配
+      { re: /\bwith no (?:garments?|clothes)\b/gi, replacement: 'wearing dark tattered cloth wraps' },
+      // ② "fully exposed <color> skin" —— 保留 skin 与颜色词
+      { re: /\b(?:fully\s+)?exposed\s+([A-Za-z-]+(?:[- ][A-Za-z-]+)*?)\s+skin\b/gi, replacement: 'wearing minimal dark tattered cloth wraps, $1 skin visible on face and limbs' },
+      // ③ "full-body covered in flesh-toned skin texture"（今天 104 人形态的真实措辞）—— 只保留面部/四肢
+      { re: /(?:full|entire|whole)[- ]body covered (?:in|by|with)\s+([A-Za-z-]+(?:[- ][A-Za-z-]+)*?)\s+skin texture/gi, replacement: '$1 skin texture visible on face and limbs' },
+      // ④ "no clothing visible" / "no garments" / "without clothing"
+      { re: /\bno (?:visible )?clothing(?: is)? visible\b/gi, replacement: 'wearing minimal dark tattered cloth wraps' },
+      { re: /\bno (?:garments?|clothes)\b/gi, replacement: 'wearing minimal dark tattered cloth wraps' },
+      { re: /\bwithout (?:any )?cloth(?:es|ing)\b/gi, replacement: 'wearing dark tattered cloth wraps' },
+      // ⑤ 中文（翻译链路失败时会直接送中文 prompt）
+      //    ★ 组合式必须排在裸词前面：同起点时长者优先 ⇒ 一条吃掉整句，避免两次替换叠加
+      { re: /无衣物[，,、\s]*(?:全身)?裸露(?:的)?(?:翠色|青[色绿]|肉色)?皮[面肤]?/g, replacement: '身披深色残旧缠布，胸腹遮盖，面部与四肢可见原有肤色皮肤' },
+      { re: /(?:全身)?裸露(?:的)?(?:翠色|青[色绿]|肉色)?皮[面肤]?/g, replacement: '身披深色残旧缠布，胸腹遮盖，面部与四肢可见原有肤色皮肤' },
+      { re: /未见(?:明确)?衣着|无衣物|无衣着|未穿(?:任何)?衣物|一丝不挂|赤身裸体|身无寸缕|衣不蔽体|全裸|赤裸/g, replacement: '身披深色残旧缠布，胸腹遮盖' },
+      { re: /人皮覆盖全身呈肉色/g, replacement: '人皮质感见于面部与四肢，躯干覆有深色残旧缠布' },
+    ],
+  },
+]
+
+export const SOFTEN_RULES: SoftenRule[] = [...DAMAGE_TRAIL_SOFTEN_RULES, ...HORROR_CONCEPT_SOFTEN_RULES, ...NUDITY_SOFTEN_RULES]
 
 /** ★ msg-20261209-039: 语义类别清单 —— id + 中文名 (集中可维护: 新增规则自动进清单) */
 export interface SoftenCategoryDescriptor {
@@ -525,9 +585,15 @@ export function softenImagePrompt(prompt: string): SoftenResult {
         if (overlapsProtected(hardProtectedRanges, start, end)) continue
         // 软受保护词 ('skin') —— 只有显式 allowOverSoftProtected 的规则能覆盖
         if (!rule.allowOverSoftProtected && overlapsProtected(softProtectedRanges, start, end)) continue
+        // ★ msg-20261218-004 (piweb 修改): 语义模式支持 $1/$2 组替换 —— 原实现直接拼 replacement,
+        //   模式的 $1 会【字面出现】在 prompt 里 (实测出土: "... $1 skin texture visible on face and limbs")。
+        //   用同一条正则对匹配片段做 replace, 组替换语义与 String.replace 一致; 不含 $ 的规则行为不变。
+        const expanded = pattern.replacement.includes('$')
+          ? m[0].replace(new RegExp(pattern.re.source, pattern.re.flags.replace(/g/g, '')), pattern.replacement)
+          : pattern.replacement
         // 受保护词【数量】守卫 (AC3)
-        if (protectedCountDelta(m[0], pattern.replacement) !== 0) continue
-        hits.push({ start, end, rule, term: m[0], replacement: pattern.replacement, via: 'pattern' })
+        if (protectedCountDelta(m[0], expanded) !== 0) continue
+        hits.push({ start, end, rule, term: m[0], replacement: expanded, via: 'pattern' })
       }
     }
   }
