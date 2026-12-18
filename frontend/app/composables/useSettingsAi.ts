@@ -229,6 +229,14 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
     //   deepseek-chat 不输出 thinking block (省 token, 改写结果干净), MiniMax-M3.1-Flash 走 openai 兼容协议。
     //   ★ msg-20261208-034: 模型名全局统一到正式名 MiniMax-M3.1-Flash (历史配置名 M3.1-Flash-Preview 已停用)。
     sanitizer: {
+      // ★ msg-20261218-002 (piweb 修改): 「提示词无害化」= 去敏改写 + 中译英 的专用配置。
+      //   加百炼推荐：MiniMax 额度耗尽 (429/2056) 时，生图/去敏的翻译链路会整条断 ⇒ 手动加一条百炼即可兜住。
+      //   模型建议用 flash（翻译/去敏要快，不需要重推理）。
+      bailian: {
+        label: '百炼推荐',
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com',
+        models: ['qwen3.8-flash', 'qwen3.6-flash'],
+      },
       deepseek: { label: 'DeepSeek 推荐', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] },
       openai: { label: 'MiniMax M3.1 推荐', baseUrl: 'https://api.minimaxi.com', models: ['MiniMax-M3.1-Flash'] },
       chatfire: { label: 'ChatFire 推荐', baseUrl: 'https://api.chatfire.site', models: ['gemini-3-pro-preview'] },

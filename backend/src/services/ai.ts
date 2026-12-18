@@ -450,16 +450,53 @@ function resolvePromptLLMConfigCandidates(
   const out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' }> = []
   if (preferFast) {
     const fast = getActiveConfig('sanitizer', { silent: true })
-    if (fast?.apiKey && fast?.model) out.push({ config: fast, source: 'sanitizer' })
+    pushUniqueCandidate(out, fast as any, 'sanitizer')
   }
-  const text = getActiveConfig('text')
-  if (text?.apiKey && text?.model) {
-    // 别把同一个 config 放两遍
-    if (!out.some(c => c.config.model === text.model && c.config.baseUrl === text.baseUrl)) {
-      out.push({ config: text, source: 'text' })
-    }
+  pushUniqueCandidate(out, getActiveConfig('text') as any, 'text')
+  // ★ msg-20261218-002: 再兜【其它】 active text 配置（按 priority 降序），最多凑 3 条。
+  //   目的: 主配置额度耗尽/429 时自动换一条能用的（例如百炼），而不是整条链路失败。
+  for (const cfg of listActiveTextConfigs()) {
+    if (out.length >= 3) break
+    pushUniqueCandidate(out, cfg, 'text')
   }
   return out
+}
+
+
+/**
+ * ★ msg-20261218-002 (piweb 修改): 列出【所有】active text 配置（按 priority 降序）。
+ *
+ * 为什么需要：翻译/去敏的候选链原来只有 sanitizer + 【一条】active text。
+ *   2026-12-17 实测：MiniMax 额度耗尽（429 / "已达到 Token Plan 用量上限 (2056)"）时，
+ *   生图前的「中译英」直接 all-configs-failed → CharacterImage 中止 → 生图失败；
+ *   用户明明已经配了可用的百炼文本配置，却因为候选链只有一条而完全用不上。
+ *   ⇒ 候选链补成 sanitizer → active text → 其它 active text（去重，最多 3 条）。
+ */
+function listActiveTextConfigs(): AIConfig[] {
+  const rows = db.select().from(schema.aiServiceConfigs)
+    .where(eq(schema.aiServiceConfigs.serviceType, 'text')).all()
+    .filter(r => r.isActive)
+    .sort((a, b) => (b.priority || 0) - (a.priority || 0))
+  const out: AIConfig[] = []
+  for (const r of rows) {
+    let models: string[] = []
+    try { models = JSON.parse(r.model || '[]') } catch { models = [] }
+    const model = Array.isArray(models) ? (models[0] || '') : ''
+    if (!r.apiKey || !model) continue
+    out.push({ provider: r.provider || '', baseUrl: r.baseUrl, apiKey: r.apiKey, model, configId: r.id })
+  }
+  return out
+}
+
+/** 同一份配置（baseUrl + model 都相同）只放一次 */
+function pushUniqueCandidate(
+  out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' }>,
+  config: AIConfig,
+  source: 'sanitizer' | 'text',
+) {
+  if (!config?.apiKey || !config?.model) return
+  if (out.some(c => c.config.model === config.model && c.config.baseUrl === config.baseUrl)) return
+  out.push({ config, source })
 }
 
 /**
