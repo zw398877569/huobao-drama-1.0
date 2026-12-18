@@ -107,6 +107,7 @@ import { selectPhysicalForms, decideTraitPlan } from '../utils/shot-physical-for
 import { checkFormIdentityVisible } from '../utils/shot-form-identity-check.js'
 import {
   resolveVoiceOnlyRoles,
+  resolveOnScreenRoleNames,
   collectVoiceOnlyPropLightSourceViolations,
   rewriteVoiceOnlyPropLighting,
 } from '../utils/shot-voice-only-prop-light.js'
@@ -2118,6 +2119,19 @@ export async function runStep3(opts: {
       characters: (ctx.characters || []).map((c: any) => ({ id: c.id, name: c.name, appearancePermanent: c.appearancePermanent })),
       shotVoiceOnlyNames: offScreenNames,
     })
+    // ── ★ qa-20261218-001 R2 (PM 拍板): 本镜【实体在场】的角色名 ──
+    //   口径 = 【是否绑定 storyboard_characters (characterIds) + 该镜可见度档 (face_visible/back_side_partial)】,
+    //   ★ 不是用 off_screen_speakers 里有没有他 (镜3/镜5 的 off_screen_speakers 是 NULL, 但他依然不在画面里)。
+    //   作用: 【实体角色提灯出镜】的镜里, 那盏灯是他本人带的道具 ⇒ 合法, 不得被当成画外声标志物而改写。
+    // ★ 口径 = 【绑定 storyboard_characters (characterIds) + 该镜可见度档】(face_visible/back_side_partial = 实体出镜)
+    //   ★ 不是 off_screen_speakers 里有没有他 (镜3/镜5 的 off_screen_speakers 是 NULL, 但他依然不在画面里)。
+    const onScreenRoleNamesForShot: string[] = resolveOnScreenRoleNames({
+      characterIds,
+      characters: (ctx.characters || []) as Array<{ id?: number; name: string }>,
+      shotType: det.shot_type,
+      description: det.description,
+      action: det.action,
+    })
     let permanentForImagePrompt = trimmedPermanent
       ? {
         ...trimmedPermanent,
@@ -2125,20 +2139,42 @@ export async function runStep3(opts: {
           ?? (trimmedPermanent.character_traits || []).filter((_, i) => traitPlan.keepIndexes.includes(i)),
       }
       : trimmedPermanent
-    //   ★ 摘掉【画外声角色标志物】在 scene_aesthetic 里的光源归属 (只改灯的归属, 不动其他场景词)
+    //   ★ R2 (PM 拍板): 【不再要求本镜能识别出画外声角色】—— 改写对【任何镜】生效。
+    //   ★ 唯一豁免 = 【该灯具属于本镜实体在场角色】(他本人提灯出镜 ⇒ 合法)。
     let lampAttributionRewrites: Array<{ from: string; to: string }> = []
-    if (voiceOnlyRolesForShot.length > 0 && permanentForImagePrompt) {
+    // ★ R2: 画面提示词 = permanent(氛围档) + description + plot_state 三段 (general.ts / minimax-h3.ts 同构)
+    //   ⇒ 三段走【同一套】逐子句改写:
+    //     · 只改【承载照明职能】的子句 ⇒ 远景元素 (镜9『远处更灯在巷口摇动』) 逐字保留;
+    //     · 只改【角色归属的灯具写法】(更灯/更夫…灯 ⇒ 巷口一盏旧灯; 通用灯具油灯/灯笼/提灯 不动);
+    //     · 归属角色本人实体在场 (他本人提灯出镜) ⇒ 豁免不改。
+    const rewriteImagePromptText = (text: string | null | undefined): string => {
+      if (!text || !String(text).trim()) return typeof text === 'string' ? text : ''
+      const r = rewriteVoiceOnlyPropLighting({
+        text,
+        voiceOnlyRoles: voiceOnlyRolesForShot,
+        onScreenRoleNames: onScreenRoleNamesForShot,
+      })
+      if (r.applied) lampAttributionRewrites.push(...r.rewrites)
+      return r.text
+    }
+    if (permanentForImagePrompt) {
       const sceneAesthetic = permanentForImagePrompt.scene_aesthetic
       if (Array.isArray(sceneAesthetic) && sceneAesthetic.length > 0) {
-        const fixedItems: string[] = []
-        for (const item of sceneAesthetic) {
-          const r = rewriteVoiceOnlyPropLighting({ text: item, voiceOnlyRoles: voiceOnlyRolesForShot })
-          if (r.applied) lampAttributionRewrites.push(...r.rewrites)
-          fixedItems.push(r.text)
+        permanentForImagePrompt = {
+          ...permanentForImagePrompt,
+          scene_aesthetic: sceneAesthetic.map((item) => rewriteImagePromptText(item)),
         }
-        permanentForImagePrompt = { ...permanentForImagePrompt, scene_aesthetic: fixedItems }
       }
     }
+    // ★ R2: 画面提示词的另两段 (画面描述 / 瞬时动作) 同样不得把画外声标志物写成光源
+    //   (ep42 镜3 的瞬时动作『远处更灯的暖光掠过她的身影』—— 光归在画外声角色的灯上 ⇒ 必须摘掉归属)
+    const imagePromptDescription = rewriteImagePromptText(det.description)
+    const imagePromptPlotState = det.image_prompt_plot_state
+      ? rewriteImagePromptText(det.image_prompt_plot_state)
+      : det.image_prompt_plot_state
+    // ★ R2: permanent 里被 salvage 出来的 plot_state 也走同一套改写 (画面提示词第三段)
+    //   ★ 就地改写 cleaned.plotState ⇒ 组装输入那一行保持原样 (msg-20261214-033 钉住的形状不动)
+    if (cleaned.plotState) cleaned.plotState = rewriteImagePromptText(cleaned.plotState)
     if (physicalFormSelection.dropped.length > 0) {
       logTaskWarn('StoryboardPlanner', 'image-prompt-traits-dropped', {
         episodeId,
@@ -2151,7 +2187,11 @@ export async function runStep3(opts: {
       })
     }
     const assembleInput = {
-      shot: effectiveLocation === String(det.location || '').trim() ? det : { ...det, location: effectiveLocation },
+      // ★ R2: 画面描述/瞬时动作用【改写后】的副本 (det 本身不动 ⇒ 落库的剧情描述保持原文)
+      //   ★ 保持 msg-20261214-004 钉住的形状 (shot: effectiveLocation === String(det.location … / location: effectiveLocation,)
+      shot: effectiveLocation === String(det.location || '').trim()
+        ? { ...det, description: imagePromptDescription, image_prompt_plot_state: imagePromptPlotState }
+        : { ...det, location: effectiveLocation, description: imagePromptDescription, image_prompt_plot_state: imagePromptPlotState },
       prevShot: idx > 0 ? validatedDetails[idx - 1] : null,
       dialogue: dialogueText,
       characters: characterIds
@@ -2202,11 +2242,12 @@ export async function runStep3(opts: {
       characters: (ctx.characters || []).map((c: any) => ({ id: c.id, name: c.name, appearancePermanent: c.appearancePermanent })),
       shotVoiceOnlyNames: offScreenNames,
     })
-    if (voiceOnlyRoles.length > 0) {
+    {
       const voiceOnlyPropViolations = collectVoiceOnlyPropLightSourceViolations({
         shotNumber: det.shot_number,
         voiceOnlyNames: offScreenNames,
         voiceOnlyRoles,
+        onScreenRoleNames: onScreenRoleNamesForShot,
         texts: [
           { field: 'image_prompt', text: assembled.imagePrompt },
           { field: 'description', text: det.description },

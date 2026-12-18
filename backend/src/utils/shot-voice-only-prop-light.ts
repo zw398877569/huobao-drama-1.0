@@ -32,7 +32,7 @@
  */
 import { LAMP_WORDS, VOICE_ONLY_ROLE_PATTERN, splitClauses, ensureOwnerlessLamp } from './prompt-negation-policy.js'
 
-import { VOICE_ONLY_APPEARANCE_PATTERN } from './shot-visibility.js'
+import { VOICE_ONLY_APPEARANCE_PATTERN, resolveCharacterVisibilityTier } from './shot-visibility.js'
 
 /** 一个【画外声角色】及其【标志物】(该角色在画面里会被人认出的那个道具) */
 export interface VoiceOnlyRoleInfo {
@@ -104,7 +104,42 @@ export function resolveVoiceOnlyRoles(opts: {
   return out
 }
 
+/**
+ * ★ qa-20261218-001 R2 (PM 拍板): 本镜【实体在场】的角色名。
+ *   口径 = 【是否绑定 storyboard_characters (characterIds) + 该镜可见度档】——
+ *   ★ 不用【off_screen_speakers 里有没有他】(ep42 镜3/镜5 的 off_screen_speakers 是 NULL, 但他依然不在画面里;
+ *     反过来, 更夫实体在场的镜里 off_screen_speakers 也可能为空 ⇒ 两种口径都不成立)。
+ *   实体在场 = 可见度档 face_visible / back_side_partial
+ *     (同 msg-20261214-010 的既有口径: 剪影/纯道具/unknown 不算实体出镜)。
+ *   ★ 用途: 【实体角色本人提灯出镜】的镜里, 那盏灯合法 ⇒ 不得被当成画外声标志物改写。
+ */
+export function resolveOnScreenRoleNames(opts: {
+  characterIds?: number[] | null | undefined
+  characters: Array<{ id?: number; name: string }>
+  shotType?: string | null | undefined
+  description?: string | null | undefined
+  action?: string | null | undefined
+}): string[] {
+  const ids = (opts.characterIds || []).map(n => Number(n)).filter(n => Number.isFinite(n))
+  const bound = ids
+    .map(id => (opts.characters || []).find(c => Number(c.id) === id))
+    .filter((c): c is { id?: number; name: string } => !!c)
+  const names = bound.map(c => c.name)
+  return bound.filter(c => {
+    const tier = resolveCharacterVisibilityTier({
+      shotType: opts.shotType,
+      description: opts.description,
+      action: opts.action,
+      characterName: c.name,
+      characterNames: names,
+    }).tier
+    return tier === 'face_visible' || tier === 'back_side_partial'
+  }).map(c => c.name)
+}
+
 export interface VoiceOnlyLampHit {
+  /** ★ 该子句里的灯具写法是不是属于【某个本镜实体在场角色】(他本人提灯出镜 ⇒ 不得误伤) */
+  ownedByOnScreenRole: boolean
   /** 命中的子句(原文) */
   clause: string
   /** 命中的词 */
@@ -133,6 +168,9 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
   text: string | null | undefined
   voiceOnlyNames?: string[] | null | undefined
   voiceOnlyRoles?: VoiceOnlyRoleInfo[] | null | undefined
+  /** ★ qa-20261218-001 R2 (PM 拍板): 本镜【实体在场】的角色名 —— 用来防误伤【实体角色提灯出镜】的镜。
+   *   ★ 判定口径 = 【是否绑定 storyboard_characters + 该镜可见度档】(不是 off_screen_speakers 里有没有他) */
+  onScreenRoleNames?: string[] | null | undefined
 }): VoiceOnlyLampHit[] {
   const hits: VoiceOnlyLampHit[] = []
   const names = (opts.voiceOnlyNames || []).map(n => String(n || '').trim()).filter(Boolean)
@@ -146,16 +184,22 @@ export function scanVoiceOnlyPropAsLightSource(opts: {
     if (!clause) continue
     // ① 既有口径: 角色名与灯具词同子句
     const hasRoleName = names.some(n => clause.includes(n)) || VOICE_ONLY_ROLE_PATTERN.test(clause)
+    // ★ R2 (PM 拍板): 该灯具是不是【某个本镜实体在场角色】本人的道具 (他本人提灯出镜 ⇒ 合法, 不得误伤)
+    //   归属 = 灯具写法本身锚定的角色名 (更灯/更夫…灯 ⇒ 更夫; watchman…lantern ⇒ watchman) —— 见 roleBoundLampOwnerNames
+    //   ∩ 本镜【实体在场】名单 (storyboard_characters 绑定 + 可见度档 face_visible/back_side_partial)
+    const onScreen = (opts.onScreenRoleNames || []).map(n => String(n || '').trim()).filter(Boolean)
     for (const re of LAMP_WORDS) {
       const m = clause.match(re)
       if (!m) continue
+      const ownedByOnScreenRole = roleBoundLampOwnerNames(m[0]).some(owner =>
+        onScreen.some(n => n === owner || n.includes(owner) || owner.includes(n)))
       if (hasRoleName) {
-        hits.push({ clause, pattern: m[0], branch: '角色名同子句', lampOnly: false })
+        hits.push({ clause, pattern: m[0], branch: '角色名同子句', lampOnly: false, ownedByOnScreenRole })
       } else if (isRoleBoundLamp(m[0])) {
         // ② ★ 本单补的漏检: 灯具词独占子句 (句中没有角色名, 但该写法本身就是角色归属写法)
         //    ★ 归属判定 = 该写法本身命中 009 的角色归属灯具写法 (更灯/更夫…灯/watchman…)
         //    ⇒ 不误伤通用场景灯具 (油灯/提灯/灯笼/lantern 那些不是角色归属写法)
-        hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true })
+        hits.push({ clause, pattern: m[0], branch: '灯具词独占', lampOnly: true, ownedByOnScreenRole })
       }
       break
     }
@@ -213,14 +257,25 @@ export function collectVoiceOnlyPropLightSourceViolations(opts: {
   shotNumber: number
   voiceOnlyNames?: string[] | null | undefined
   voiceOnlyRoles?: VoiceOnlyRoleInfo[] | null | undefined
+  /** ★ R2 (PM 拍板): 本镜【实体在场】的角色名 —— 他本人提灯出镜 ⇒ 那盏灯合法 ⇒ 不进清单 */
+  onScreenRoleNames?: string[] | null | undefined
   texts: Array<{ field: string; text: string | null | undefined }>
 }): VoiceOnlyPropLightSourceViolation[] {
   const out: VoiceOnlyPropLightSourceViolation[] = []
   for (const { field, text } of opts.texts || []) {
-    for (const hit of scanVoiceOnlyPropAsLightSource({ text, voiceOnlyNames: opts.voiceOnlyNames, voiceOnlyRoles: opts.voiceOnlyRoles })) {
+    for (const hit of scanVoiceOnlyPropAsLightSource({
+      text,
+      voiceOnlyNames: opts.voiceOnlyNames,
+      voiceOnlyRoles: opts.voiceOnlyRoles,
+      onScreenRoleNames: opts.onScreenRoleNames,
+    })) {
+      // ★ R2: 归属角色本人实体在场 ⇒ 那盏灯是合法的 ⇒ 不算违规
+      if (hit.ownedByOnScreenRole) continue
       const hasFn = carriesLightingFunction(hit.clause)
       const roleName = (opts.voiceOnlyNames || []).find(n => hit.clause.includes(String(n).trim())) || ''
         || (opts.voiceOnlyRoles || []).find(r => (r.propNames || []).includes(hit.pattern))?.name || ''
+        // ★ R2: 认不出角色时 ⇒ 用【灯具写法锚定的归属角色】兜底 (更灯 ⇒ 更夫), 让清单可查
+        || roleBoundLampOwnerNames(hit.pattern)[0] || ''
       out.push({
         shotNumber: opts.shotNumber,
         characterName: roleName,
@@ -264,6 +319,8 @@ export interface VoiceOnlyPropRewriteResult {
 export function rewriteVoiceOnlyPropLighting(opts: {
   text: string | null | undefined
   voiceOnlyRoles?: VoiceOnlyRoleInfo[] | null | undefined
+  /** ★ R2 (PM 拍板): 本镜【实体在场】的角色名 —— 他本人提灯出镜的镜不得误伤 */
+  onScreenRoleNames?: string[] | null | undefined
 }): VoiceOnlyPropRewriteResult {
   const original = String(opts.text || '')
   const roles = opts.voiceOnlyRoles || []
@@ -280,9 +337,11 @@ export function rewriteVoiceOnlyPropLighting(opts: {
     text: original,
     voiceOnlyNames: roles.map(r => r.name),
     voiceOnlyRoles: roles,
+    onScreenRoleNames: opts.onScreenRoleNames,
   })
   // ★ 只有【角色归属的灯具写法】才改写; 通用场景灯具 (油灯/灯笼/提灯) 不动。
-  const needsFix = hit.some(h => isRoleBoundLamp(h.pattern))
+  // ★ R2 (PM 拍板): 归属角色本人实体在场的那个子句 ⇒ 合法 ⇒ 豁免 (逐子句判, 不连累同段其它子句)。
+  const needsFix = hit.some(h => isRoleBoundLamp(h.pattern) && !h.ownedByOnScreenRole)
   if (!needsFix) {
     return { text: original, applied: false, rewrites: [] }
   }
@@ -301,11 +360,14 @@ export function rewriteVoiceOnlyPropLighting(opts: {
       text: clause,
       voiceOnlyNames: roles.map(r => r.name),
       voiceOnlyRoles: roles,
+      onScreenRoleNames: opts.onScreenRoleNames,
     })
     const carriesLight = carriesLightingFunction(clause)
     const roleBound = clauseHit.some(h => isRoleBoundLamp(h.pattern))
+    // ★ R2 (PM 拍板): 该灯具的归属角色本人实体在场 (他本人提灯出镜) ⇒ 合法 ⇒ 该子句不改写。
+    const ownedOnScreen = clauseHit.some(h => h.ownedByOnScreenRole)
     out += original.slice(cursor, idx)
-    if (carriesLight && roleBound) {
+    if (carriesLight && roleBound && !ownedOnScreen) {
       // ★ 复用 009 的既有改写 (同措辞, 不另起一套)
       const fixed = ensureOwnerlessLamp(clause)
       out += fixed.text
@@ -336,4 +398,17 @@ const ROLE_BOUND_LAMP_PATTERNS: RegExp[] = [
 /** 该灯具写法是不是【某个画外声角色的标志物】(而非通用场景灯具) */
 function isRoleBoundLamp(text: string): boolean {
   return ROLE_BOUND_LAMP_PATTERNS.some(re => re.test(text))
+}
+
+/**
+ * ★ 角色归属的灯具写法 → 它锚定的【归属角色名】。
+ *   源 = 009 既有语义 (不新增事实源): ensureOwnerlessLamp() 的规则集把
+ *   『更灯 / 更夫的灯 / 更夫…灯』锚在【更夫】, 把『watchman…lantern/lamp/torch/light』锚在【watchman】。
+ *   ★ 只用于【实体在场豁免】判定: 归属角色本人就在画面里提灯 ⇒ 那盏灯合法 ⇒ 不得当成画外声标志物改写。
+ */
+function roleBoundLampOwnerNames(pattern: string): string[] {
+  const out: string[] = []
+  if (/更灯|更夫/.test(pattern)) out.push('更夫')
+  if (/watchman/i.test(pattern)) out.push('watchman')
+  return out
 }
