@@ -245,6 +245,8 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
       'mask', 'shell', 'costume', 'robe', 'dress', 'face', 'makeup', 'paint',
       'outfit', 'suit', 'uniform', 'head', 'hand', 'writer', 'story', 'tale',
       'lore', 'month', 'lights',
+      // ★ msg-20261218-005: "Ghost Form" = 角色形态名（画皮女·鬼形态）⇒ 不替换, 否则身份被洗淡
+      'form', 'forms', '形态',
     ],
   },
   {
@@ -257,6 +259,8 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
     nonFearSuffixes: [
       'mask', 'shell', 'costume', 'robe', 'dress', 'face', 'makeup', 'paint',
       'outfit', 'suit', 'uniform',
+      // ★ msg-20261218-005: 形态名（Xxx Form）不替换, 否则角色身份被洗淡
+      'form', 'forms',
     ],
   },
   {
@@ -484,6 +488,23 @@ function findProtectedRanges(text: string, terms: string[]): Array<[number, numb
   return ranges
 }
 
+/**
+ * ★ msg-20261218-005: 子串区间（大小写不敏感, 不加 \b —— 中文没有词边界, "画皮女·鬼形态" 要能被整段保护）
+ */
+function findSubstringRanges(text: string, phrases: string[]): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  const hay = text.toLowerCase()
+  for (const phrase of phrases) {
+    const needle = phrase.toLowerCase()
+    let idx = hay.indexOf(needle)
+    while (idx >= 0) {
+      ranges.push([idx, idx + needle.length])
+      idx = hay.indexOf(needle, idx + needle.length)
+    }
+  }
+  return ranges
+}
+
 function overlapsProtected(ranges: Array<[number, number]>, start: number, end: number): boolean {
   for (const [s, e] of ranges) {
     if (start < e && s < end) return true
@@ -532,11 +553,33 @@ function hasNonFearSuffix(text: string, afterIndex: number, suffixes: string[]):
  * @param prompt 最终英文提示词
  * @returns 软化结果 + 命中明细
  */
-export function softenImagePrompt(prompt: string): SoftenResult {
+export interface SoftenOptions {
+  /**
+   * ★ msg-20261218-005 (piweb 修改): 【角色名 / 形态名保护】—— 这些短语一律不软化。
+   *   事故: 角色 103 的形态名被翻成 "Ghost Form", 软化把 Ghost 换成 "a lone translucent figure…"
+   *   ⇒ 角色身份被洗淡（知识库里明确写过"不要把画皮女洗成普通人"）。
+   *   调用方（生图任务）传入角色名 + 形态标签, 这里当作【硬保护词】处理。
+   */
+  protectedPhrases?: string[]
+  /**
+   * ★ msg-20261218-005: 只跑指定类别（用于"组装层预防性软化"，只治裸露，不动恐怖词）。
+   */
+  onlyCategories?: SoftenCategory[]
+}
+
+export function softenImagePrompt(prompt: string, opts?: SoftenOptions): SoftenResult {
   if (!prompt) return { text: prompt, applied: [], changed: false }
 
-  const hardProtectedRanges = findProtectedRanges(prompt, HARD_PROTECTED_PROMPT_TERMS)
+  // ★ msg-20261218-005: 角色名 / 形态名 = 硬保护（任何规则都不许覆盖它）
+  const extraProtected = (opts?.protectedPhrases || [])
+    .map(p => String(p || '').trim())
+    .filter(p => p.length >= 2)
+  const hardProtectedRanges = [
+    ...findProtectedRanges(prompt, HARD_PROTECTED_PROMPT_TERMS),
+    ...findSubstringRanges(prompt, extraProtected),
+  ]
   const softProtectedRanges = findProtectedRanges(prompt, SOFT_PROTECTED_PROMPT_TERMS)
+  const allowedCategories = opts?.onlyCategories && opts.onlyCategories.length ? new Set(opts.onlyCategories) : null
 
   interface Hit {
     start: number
@@ -550,6 +593,7 @@ export function softenImagePrompt(prompt: string): SoftenResult {
   const hits: Hit[] = []
 
   for (const rule of SOFTEN_RULES) {
+    if (allowedCategories && !allowedCategories.has(rule.category)) continue
     for (const term of rule.terms ?? []) {
       // ★ msg-20261209-039: 只靠语义模式的规则没有顶层 replacement ⇒ 不参与短语通道
       const termReplacement = rule.replacement
@@ -641,6 +685,17 @@ export const MODERATION_HIT_SECTION_HEADER = '【本次软化命中的措辞】'
  * ★ msg-20261209-039: 把命中明细渲染成人能读的几行 (AC5)。
  *   没命中任何类别时明确说『未命中任何已声明的软化类别』—— 不能只含糊说『请手动调整』。
  */
+/**
+ * ★ msg-20261218-005 (piweb 修改): 只跑【裸露/无衣物】类软化 —— 供生图 prompt 组装层【预防性】使用。
+ *
+ * 为什么要预防性：review 结论是"被拒后才软化"每次都要先白跑一次请求（约 1-2 分钟 + 可能限速）。
+ * 裸露类是【确定性违规】（不是随机审核波动）⇒ 组装完 prompt 就先治一遍，第一次请求就能过。
+ * 恐怖/血腥类仍保留"被拒后软化 1 次"的既有策略（那些是概率性的, 过度软化会伤画面语义）。
+ */
+export function softenNudityPrompt(prompt: string, opts?: Omit<SoftenOptions, 'onlyCategories'>): SoftenResult {
+  return softenImagePrompt(prompt, { ...opts, onlyCategories: ['nudity'] })
+}
+
 export function describeSoftenHits(applied: SoftenAppliedEntry[]): string {
   if (!applied || applied.length === 0) return '（未命中任何已声明的软化类别）'
   return applied.map(a => `· [${a.label || a.ruleId}] 「${a.term}」→「${a.replacement}」`).join('\n')

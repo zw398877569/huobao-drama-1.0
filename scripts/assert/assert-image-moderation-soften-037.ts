@@ -157,8 +157,9 @@ async function main() {
   check('AC3 非审核错误仍只发 1 次 (不触发软化重试)', netErr.requestCount === 1 && netCalls === 1)
 
   // 服务端接线
+  // ★ msg-20261218-005: 软化调用带 opts（保护角色名/形态名）⇒ 允许第二个参数
   check('AC3 服务端把『软化后要送的那份 prompt』交给状态机 (resolveRetryPrompt)',
-    imgGenSrc.includes('resolveRetryPrompt') && imgGenSrc.includes('softenImagePrompt(base).text'))
+    imgGenSrc.includes('resolveRetryPrompt') && /softenImagePrompt\(base(?:,\s*\{[^}]*\})?\)\.text/.test(imgGenSrc))
   check('AC3 服务端用同一个纯函数算软化前原文 (与实际送出那份同源)',
     imgGenSrc.includes('resolveBasePrompt') && imgGenSrc.includes('await resolveBasePrompt(id, promptCache, baseCache)'))
   check('AC3 实际送出那份与软化前原文来自同一缓存 (逐字可比)',

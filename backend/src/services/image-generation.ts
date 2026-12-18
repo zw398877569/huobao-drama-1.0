@@ -37,6 +37,7 @@ import {
 } from '../utils/image-scare-words.js'
 import {
   softenImagePrompt,
+  softenNudityPrompt,
   isModerationRejection,
   runImageGenerationAttempts,
   MODERATION_BLOCKED_STATUS,
@@ -116,6 +117,34 @@ function resolveEpisodeLockedImageConfigId(storyboardId?: number): number | null
  * ★ 口径: 中文只在【内部/诊断】用途（flow-log 里留原文），落库的与送模型的都必须是英文。
  * ★ 翻译不成 ⇒ 抛错中止（绝不把中文 prompt 落库或送给模型）。
  */
+/**
+ * ★ msg-20261218-005 (piweb 修改): 软化时要保护的【名字】—— 角色名 + 形态标签。
+ *
+ * 事故: 角色 103（画皮女·鬼形态）的形态名被翻成 "Ghost Form",
+ *   软化把 Ghost 换成 "a lone translucent figure…" ⇒ 角色身份被洗淡（知识库明确写过别把画皮女洗成普通人）。
+ * 做法: 从 image_generations → characters 取名字, "画皮女·鬼形态" 拆成两段都保护; 引擎把它们当【硬保护词】。
+ */
+function loadProtectedNamePhrases(generationId: number): string[] {
+  try {
+const [gen] = db.select().from(schema.imageGenerations)
+  .where(eq(schema.imageGenerations.id, generationId)).all()
+const characterId = (gen as any)?.characterId
+if (!characterId) return []
+const [ch] = db.select().from(schema.characters)
+  .where(eq(schema.characters.id, Number(characterId))).all()
+const name = String((ch as any)?.name || '').trim()
+if (!name) return []
+const phrases = [name]
+for (const part of name.split(/[·・]/).map(x => x.trim()).filter(Boolean)) {
+  if (part.length >= 2 && !phrases.includes(part)) phrases.push(part)
+}
+return phrases
+  } catch {
+return []
+  }
+}
+
+
 async function ensureEnglishPrompt(prompt: string): Promise<string> {
   const text = String(prompt || '')
   if (!text || !hasNonEnglishOutsideScreenText(text)) return text
@@ -279,7 +308,8 @@ async function processImageGeneration(id: number, config: AIConfig) {
         resolveRetryPrompt: async () => {
           const base = await resolveBasePrompt(id, promptCache, baseCache)
           if (!base) return null
-          return softenImagePrompt(base).text
+          // ★ msg-20261218-005: 带上角色名/形态名保护（避免像 "Ghost Form" 那样被洗掉身份）
+          return softenImagePrompt(base, { protectedPhrases: loadProtectedNamePhrases(id) }).text
         },
       },
     )
@@ -549,10 +579,27 @@ async function runSingleImageAttempt(
         }
       }
 
+      // ★ msg-20261218-005 (piweb 修改): 【预防性】裸露类软化 —— 组装完 prompt、送模型之前先治一遍。
+      //   为什么: 裸露/无衣物是【确定性违规】(不是审核随机波动), 被拒后才软化 = 每次白跑一次请求。
+      //   只治 nudity 类; 恐怖/血腥类仍保留"被拒后软化 1 次"的既有策略(那些过度软化会伤画面语义)。
+      if (finalPrompt) {
+        const pre = softenNudityPrompt(finalPrompt, { protectedPhrases: loadProtectedNamePhrases(id) })
+        if (pre.changed) {
+          finalPrompt = pre.text
+          logTaskWarn('ImageTask', 'nudity-preemptive-soften', {
+            id,
+            attemptIndex: ctx.attemptIndex,
+            applied: pre.applied.map(a => ({ ruleId: a.ruleId, term: a.term, category: a.category })),
+            preview: truncateForLog(pre.text),
+            hint: '裸露/无衣物类措辞在【送审前】已改写（不靠被拒后的重试），省一次白跑请求',
+          })
+        }
+      }
+
       // ★ msg-20261207-027: 软化替换 —— 只作用【这一次送给模型的提示词】, 不改写库里的任何原文字段。
       //   第 1 次请求用原始 prompt; 第 2 次 (软化重试) 才用替换表处理过的 prompt。
       if (ctx.moderationRetry && finalPrompt) {
-        const softened = softenImagePrompt(finalPrompt)
+        const softened = softenImagePrompt(finalPrompt, { protectedPhrases: loadProtectedNamePhrases(id) })
         finalPrompt = softened.text
         // ★ msg-20261209-039: 命中明细留下来 —— 落库错误信息要指到【哪一类 / 原文哪一段】(AC5)。
         //   这里才是【真正送出去的那一次】软化 ⇒ 记的是实际送模型的版本。

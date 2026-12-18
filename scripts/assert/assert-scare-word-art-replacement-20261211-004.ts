@@ -183,7 +183,12 @@ async function main() {
   check('F 事前改写发生在【软化之前】（软化兜底仍在改写后的文本上跑）',
     (() => {
       const i = imgGenSrc.indexOf('replaceScareWords(finalPrompt)')
-      const j = imgGenSrc.indexOf('softenImagePrompt(finalPrompt)')
+      // ★ msg-20261218-005: 现在有两个软化点(预防性 nudity / 被拒后全量) ⇒ 取最早的, 且必须晚于 scare
+      const idx = [
+        imgGenSrc.indexOf('softenNudityPrompt(finalPrompt'),
+        imgGenSrc.indexOf('softenImagePrompt(finalPrompt'),
+      ].filter(x => x > 0)
+      const j = idx.length ? Math.min(...idx) : -1
       return i > 0 && j > i
     })())
 

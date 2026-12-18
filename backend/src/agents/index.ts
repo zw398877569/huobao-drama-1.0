@@ -290,6 +290,19 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
           {"category": "outfit", "value": "灰色旧夹克内搭褪色白 T 恤"}
         ]
 
+  ★★★ 维3 补充铁律 (msg-20261218-005): outfit / 裸露口径 —— 生图会被内容审核拒 ★★★
+    - 【禁止】把"无衣物 / 全裸 / 赤裸 / 全身裸露 / 一丝不挂 / 未见明确衣着 / 全身被皮肤覆盖"写进
+      permanent_traits 的 outfit 维度、permanent_outfit、或 description。
+      这些措辞会被翻成 "Nude, fully exposed…" / "no clothing visible" 送进生图模型 ⇒ 第三方审核直接判 NSFW
+      (2026-12-18 实测: 画皮女·鬼形态/人形态 两张图都因此生成失败)。
+    - 【必须】写成【有遮蔽物】的等价描述, 保留该形态的可辨识特征(肤色/皮肤纹理/材质), 例:
+        错: {"category":"outfit","value":"无衣物, 全身裸露翠色皮面"}
+        对: {"category":"outfit","value":"躯干覆暗色残旧缠布(胸腹遮盖), 翠色皮面纹理见于面部与四肢"}
+        错: {"category":"outfit","value":"未见明确衣着, 人皮覆盖全身呈肉色"}
+        对: {"category":"outfit","value":"身披陈旧薄麻外衣(及膝), 袖口破碎, 颈侧露出人皮质感"}
+    - 【血色措辞】face/body 里避免"挂红 / 血 / 渗血 / 带血的牙"这类词 → 改成形状描述
+      (例 "满口锯齿牙尖挂红" → "满口锯齿状牙")。形态辨识靠【形状】不靠血色。
+
   维4【personality】:性格(2-3 个核心特质)
     - 格式:"<特质1>, <特质2>, <特质3>"
     - 例:"内敛敏感, 观察力强, 略带自卑"

@@ -203,15 +203,19 @@ async function main() {
     && !providerSupportsNegativePrompt('nano-banana')
     && !providerSupportsNegativePrompt('openai')
     && !providerSupportsNegativePrompt(undefined))
+  // ★ msg-20261218-005: 软化调用现在带 opts（protectedPhrases 保护角色名/形态名）⇒ 允许第二个参数
   check('AC8 服务端按 moderationRetry 标志改用软化后的 prompt',
-    imgGenSrc.includes('ctx.moderationRetry') && imgGenSrc.includes('softenImagePrompt(finalPrompt)'))
+    imgGenSrc.includes('ctx.moderationRetry') && /softenImagePrompt\(finalPrompt(?:,\s*\{[^}]*\})?\)/.test(imgGenSrc))
   check('AC8 服务端用的是同一个状态机 (不是另写一份)', imgGenSrc.includes('runImageGenerationAttempts'))
   check('★ 软化重试不重复调文本模型 (翻译结果缓存复用 ⇒ 零额外 LLM 调用)',
     imgGenSrc.includes('promptCache.english') && imgGenSrc.includes('promptCache: { english: string | null }'))
   check('AC5 不改写库里任何原文字段 (没有任何 .set({ prompt: ... } 写回)',
     !/\.set\(\s*\{[^}]*\bprompt:/.test(imgGenSrc))
   check('AC5 软化只发生在送给模型之前 (在 stripScreenTextTags 之后)',
-    imgGenSrc.indexOf('softenImagePrompt(finalPrompt)') > imgGenSrc.indexOf('stripScreenTextTags(finalPrompt)'))
+    (() => {
+      const m = /softenImagePrompt\(finalPrompt(?:,\s*\{[^}]*\})?\)/.exec(imgGenSrc)
+      return !!m && m.index > imgGenSrc.indexOf('stripScreenTextTags(finalPrompt)')
+    })())
   check('AC9 仍被拒 ⇒ 落库 moderation_blocked', imgGenSrc.includes('MODERATION_BLOCKED_STATUS') && imgGenSrc.includes('status: failureStatus'))
   check('AC9 错误文案明确 (不是一句『生成失败』)', MODERATION_BLOCKED_MESSAGE.includes('触发内容审核，需人工调整'))
   check('AC9 被拒的 prompt + 所属对象记进日志 (便于复盘)',
