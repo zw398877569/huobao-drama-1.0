@@ -749,6 +749,99 @@ export async function runStep2(opts: {
   // ★ msg-20261214-013 (AC4): 单次输出体量不得越限 —— 整集镜头多时【分批生成】（每批 ≤ MAX_SHOTS_PER_STEP2_CALL 镜）
   //   ep42 实测: 36 镜单次输出 rawLen=80686 已顶到解析上限（json-parse-failed, 疑为尾部截断）
   //   ⇒ 分批后单次输出体量受控; 某批失败 ⇒ 只重跑那批（已完成批次的产出保留在 fullDetails ⇒ 进度不丢）。
+
+  // ★ msg-20261218-001 (piweb 修改): 分批【流水线并发】—— 只预取下一批（最多 2 个请求在飞）
+  //   实测 2026-12-17 ep43: 32 镜分 2 批【串行】= 702s（chunk1 5m11s + chunk2 6m31s）> 前端 600s 上限，
+  //   用户看到"失败"而后端其实成功。预取后墙钟 ≈ 最慢一批 + 收尾（≈6-7 分钟）。
+  //   ★ 只对【纯分批路径】预取（localScope 局部重生成 / feedback 回喂重跑都不预取 —— 那些每轮输入都不同）。
+  //   ★ 预取失败不致命: await 到 rejected 就退回"串行直调本批"，并记 WARN。
+  //   ★ 开关: STEP2_CHUNK_PREFETCH=0 关闭（默认开）。并发上限固定 2（再多容易撞 provider 限流）。
+  const step2Schema = tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>
+
+  const step2CharactersPayload = () => ctx.characters.map((c: any) => ({
+    id: c.id, name: c.name, role: c.role,
+    appearancePermanent: c.appearancePermanent.slice(0, 300),
+  }))
+
+  /** 某一批的 user prompt（与循环里 attemptPrompt 的 chunk 分支逐字一致） */
+  const buildChunkPromptText = (targetChunk: any) => JSON.stringify(
+    buildStep2ChunkPrompt(targetChunk, {
+      plan,
+      scenes: ctx.scenes,
+      characters: step2CharactersPayload(),
+      script: ctx.script,
+      script_dialogue: scriptDialogueLines,
+    }),
+    null, 2,
+  )
+
+  /** step2 的 LLM 调用（预取与直调共用同一套 opts） */
+  const callStep2LLM = (promptText: string, attemptIndex: number, scope: Step2LocalRetryScope | null) =>
+    callLLMJson(finalConfig, systemPrompt, promptText, step2Schema, {
+      ctx: {
+        dramaId, episodeId, step: 'step2', attempt: attemptIndex,
+        ...(scope ? {
+          mode: isStep2DurationScope(scope) ? 'local_retry_duration' : 'local_retry',
+          targetShotCount: scope.targetIndices.length,
+          targetShotNumbers: scope.targetShotNumbers,
+          ...(isStep2DurationScope(scope) ? { durationRound: scope.round } : {}),
+        } : {}),
+      },
+      // ★★ 单 qa-20261127-004: H3 step2 的 non_diegetic_music 缺失/null/空 → 按【该镜头】补 "N/A"
+      //   ★ 只兜底这一个字段 —— subject_definitions / detailed_description / overall_soundscape 仍严格必填
+      //   ★ 在校验【之前】补 → 不再出现 zod-validation-failed, 也不会因为一个字段重跑整包 49 镜
+      preprocess: (parsed) => {
+        if (tpl.id !== 'minimax-h3') return parsed
+        const r = defaultMissingNonDiegeticMusic(parsed)
+        if (r.defaultedShots.length) {
+          logTaskWarn('StoryboardPlanner', 'non_diegetic_music-defaulted', {
+            dramaId, episodeId, attempt: attemptIndex,
+            count: r.defaultedShots.length, shotNumbers: r.defaultedShots,
+            hint: 'H3 step2 个别镜头漏写 non_diegetic_music → 按镜头补 N/A (其它必填段仍严格校验)',
+          })
+        }
+        return r.parsed
+      },
+      // Sprint 44 FIX-061 follow-up: step 2 同样接 salvage hook, 跟 step 1 套路复用
+      //   zod fail 多是 character_traits 空数组 → 复用 salvageImagePromptPermanent 补 placeholder
+      //   character_ids 过滤非 int 元素 (salvageImagePromptPermanent 不处理 character_ids, 单独 inline)
+      salvage: (parsed) => {
+        if (!parsed || typeof parsed !== 'object') return parsed
+        const obj = parsed as Record<string, unknown>
+        if (!Array.isArray(obj.shot_details)) return parsed
+        const salvagedDetails = obj.shot_details.map((det: any, i: number) => {
+          if (!det || typeof det !== 'object') return det
+          const detCopy: Record<string, unknown> = { ...det }
+          if (Array.isArray(detCopy.character_ids)) {
+            detCopy.character_ids = (detCopy.character_ids as unknown[]).filter(
+              (n) => typeof n === 'number' && Number.isInteger(n),
+            )
+          }
+          if (detCopy.image_prompt_permanent) {
+            const salvaged = salvageImagePromptPermanent(detCopy.image_prompt_permanent, { episodeId, shotNumber: i + 1 })
+            detCopy.image_prompt_permanent = salvaged.imagePromptPermanent ?? undefined
+            if (salvaged.plotState) {
+              const prev = typeof detCopy.image_prompt_plot_state === 'string' ? detCopy.image_prompt_plot_state : ''
+              detCopy.image_prompt_plot_state = [prev, salvaged.plotState].filter(Boolean).join(' | ')
+            }
+          }
+          return detCopy
+        })
+        return { ...obj, shot_details: salvagedDetails }
+      },    })
+
+  const chunkPrefetchEnabled = (process.env.STEP2_CHUNK_PREFETCH ?? '1') !== '0'
+  /** key = 本批镜号; value = 已捕获拒绝的 settled promise ⇒ 不会触发 unhandledRejection */
+  const chunkPrefetch = new Map<string, Promise<{ ok: boolean; result?: any; error?: any }>>()
+  const chunkKeyOf = (c: any) => (c?.shotNumbers || []).join(',')
+
+  const startChunkPrefetch = (targetChunk: any, attemptIndex: number) => {
+    const settled = callStep2LLM(buildChunkPromptText(targetChunk), attemptIndex, null)
+      .then((result: any) => ({ ok: true, result }), (error: any) => ({ ok: false, error }))
+    chunkPrefetch.set(chunkKeyOf(targetChunk), settled)
+    return settled
+  }
+
   const chunkQueue = buildStep2Chunks(plan, MAX_SHOTS_PER_STEP2_CALL)
 
   for (;;) {
@@ -793,59 +886,42 @@ export async function runStep2(opts: {
 
     let llmResult: any
     try {
-    llmResult = await callLLMJson(finalConfig, systemPrompt, attemptPrompt, tpl.step2.schema as z.ZodType<z.infer<typeof Step2Schema>>, {
-      ctx: {
-        dramaId, episodeId, step: 'step2', attempt: attempt + 1,
-        ...(localScope ? {
-          mode: isStep2DurationScope(localScope) ? 'local_retry_duration' : 'local_retry',
-          targetShotCount: localScope.targetIndices.length,
-          targetShotNumbers: localScope.targetShotNumbers,
-          ...(isStep2DurationScope(localScope) ? { durationRound: localScope.round } : {}),
-        } : {}),
-      },
-      // ★★ 单 qa-20261127-004: H3 step2 的 non_diegetic_music 缺失/null/空 → 按【该镜头】补 "N/A"
-      //   ★ 只兜底这一个字段 —— subject_definitions / detailed_description / overall_soundscape 仍严格必填
-      //   ★ 在校验【之前】补 → 不再出现 zod-validation-failed, 也不会因为一个字段重跑整包 49 镜
-      preprocess: (parsed) => {
-        if (tpl.id !== 'minimax-h3') return parsed
-        const r = defaultMissingNonDiegeticMusic(parsed)
-        if (r.defaultedShots.length) {
-          logTaskWarn('StoryboardPlanner', 'non_diegetic_music-defaulted', {
-            dramaId, episodeId, attempt: attempt + 1,
-            count: r.defaultedShots.length, shotNumbers: r.defaultedShots,
-            hint: 'H3 step2 个别镜头漏写 non_diegetic_music → 按镜头补 N/A (其它必填段仍严格校验)',
+      if (chunk) {
+        // ★ msg-20261218-001: ① 先把【下一批】发出去 —— 必须在 await 本批之前,
+        //   否则等本批跑完才发下一批 = 串行, 并发等于没做。
+        //   (第 i 轮处理 chunkQueue[0] 时预取 chunkQueue[1]；下一轮处理 chunk1 时预取 chunk2 ⇒ 覆盖 3+ 批)
+        const nextChunk = chunkQueue[1]
+        if (chunkPrefetchEnabled && nextChunk && !chunkPrefetch.has(chunkKeyOf(nextChunk))) {
+          logTaskProgress('StoryboardPlanner', 'step2-chunk-prefetch', {
+            episodeId, attempt: attempt + 1,
+            currentChunkShotNumbers: chunk.shotNumbers,
+            prefetchChunkShotNumbers: nextChunk.shotNumbers,
+            hint: '★ 分批流水线: 边跑本批边把下一批发出去（并发上限 2）',
           })
+          startChunkPrefetch(nextChunk, attempt + 1)
         }
-        return r.parsed
-      },
-      // Sprint 44 FIX-061 follow-up: step 2 同样接 salvage hook, 跟 step 1 套路复用
-      //   zod fail 多是 character_traits 空数组 → 复用 salvageImagePromptPermanent 补 placeholder
-      //   character_ids 过滤非 int 元素 (salvageImagePromptPermanent 不处理 character_ids, 单独 inline)
-      salvage: (parsed) => {
-        if (!parsed || typeof parsed !== 'object') return parsed
-        const obj = parsed as Record<string, unknown>
-        if (!Array.isArray(obj.shot_details)) return parsed
-        const salvagedDetails = obj.shot_details.map((det: any, i: number) => {
-          if (!det || typeof det !== 'object') return det
-          const detCopy: Record<string, unknown> = { ...det }
-          if (Array.isArray(detCopy.character_ids)) {
-            detCopy.character_ids = (detCopy.character_ids as unknown[]).filter(
-              (n) => typeof n === 'number' && Number.isInteger(n),
-            )
+        // ② 再看这一批有没有【已经预取好/在飞】的结果
+        const pending = chunkPrefetch.get(chunkKeyOf(chunk))
+        if (pending) {
+          chunkPrefetch.delete(chunkKeyOf(chunk))
+          const settled = await pending
+          if (settled.ok) {
+            llmResult = settled.result
+          } else {
+            logTaskWarn('StoryboardPlanner', 'step2-chunk-prefetch-failed-fallback', {
+              episodeId, attempt: attempt + 1,
+              chunkShotNumbers: chunk.shotNumbers,
+              error: settled.error?.message || String(settled.error),
+              hint: '预取的那一批失败了 ⇒ 退回串行直调这一批（正确性不变, 只是慢一点）',
+            })
+            llmResult = await callStep2LLM(attemptPrompt, attempt + 1, null)
           }
-          if (detCopy.image_prompt_permanent) {
-            const salvaged = salvageImagePromptPermanent(detCopy.image_prompt_permanent, { episodeId, shotNumber: i + 1 })
-            detCopy.image_prompt_permanent = salvaged.imagePromptPermanent ?? undefined
-            if (salvaged.plotState) {
-              const prev = typeof detCopy.image_prompt_plot_state === 'string' ? detCopy.image_prompt_plot_state : ''
-              detCopy.image_prompt_plot_state = [prev, salvaged.plotState].filter(Boolean).join(' | ')
-            }
-          }
-          return detCopy
-        })
-        return { ...obj, shot_details: salvagedDetails }
-      },
-    })
+        } else {
+          llmResult = await callStep2LLM(attemptPrompt, attempt + 1, null)
+        }
+      } else {
+        llmResult = await callStep2LLM(attemptPrompt, attempt + 1, localScope)
+      }
     } catch (callErr: any) {
       // ★ msg-20261214-013 (AC4): 某批失败 ⇒ 只重跑这一批（已完成批次的产出仍在 fullDetails ⇒ 进度不丢）
       if (chunk && attempt < MAX_STEP2_VALIDATION_RETRIES) {
