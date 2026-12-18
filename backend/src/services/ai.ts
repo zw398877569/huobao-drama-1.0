@@ -446,8 +446,10 @@ function sleepMs(ms: number): Promise<void> {
  */
 function resolvePromptLLMConfigCandidates(
   preferFast: boolean,
-): Array<{ config: AIConfig; source: 'sanitizer' | 'text' }> {
-  const out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' }> = []
+): Array<{ config: AIConfig; source: 'sanitizer' | 'text' | 'translate' }> {
+  const out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' | 'translate' }> = []
+  // ★ msg-20261218-003: 用户显式选的「LLM 翻译模型」永远排第一（全局设置, 不跟随 active text 漂移）
+  pushUniqueCandidate(out, getTranslateOverrideConfig(), 'translate')
   if (preferFast) {
     const fast = getActiveConfig('sanitizer', { silent: true })
     pushUniqueCandidate(out, fast as any, 'sanitizer')
@@ -462,6 +464,22 @@ function resolvePromptLLMConfigCandidates(
   return out
 }
 
+
+
+/**
+ * ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」(global_default_models.service_type='translate')。
+ *
+ * 用途: 生图前的【中译英】+ 生图 prompt 的【去敏改写】都用它（用户拍板: 两条链路都要受影响）。
+ * 值格式 = 复合值 "configId:modelName"（跟 image/video 的全局默认一致）。
+ * 失效即返回 null（配置被停用/删除）⇒ 调用方自动退回 sanitizer → text 的既有候选链。
+ */
+export function getTranslateOverrideConfig(): AIConfig | null {
+  const preset = getGlobalDefaultModel('translate')
+  if (!preset?.configId) return null
+  const cfg = getConfigById(preset.configId)
+  if (!cfg) return null
+  return { ...cfg, model: preset.model || cfg.model }
+}
 
 /**
  * ★ msg-20261218-002 (piweb 修改): 列出【所有】active text 配置（按 priority 降序）。
@@ -490,9 +508,9 @@ function listActiveTextConfigs(): AIConfig[] {
 
 /** 同一份配置（baseUrl + model 都相同）只放一次 */
 function pushUniqueCandidate(
-  out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' }>,
-  config: AIConfig,
-  source: 'sanitizer' | 'text',
+  out: Array<{ config: AIConfig; source: 'sanitizer' | 'text' | 'translate' }>,
+  config: AIConfig | null | undefined,
+  source: 'sanitizer' | 'text' | 'translate',
 ) {
   if (!config?.apiKey || !config?.model) return
   if (out.some(c => c.config.model === config.model && c.config.baseUrl === config.baseUrl)) return
@@ -543,7 +561,7 @@ async function callTextLLMForPrompt(
  */
 async function requestPromptLLM(
   config: AIConfig,
-  source: 'sanitizer' | 'text',
+  source: 'sanitizer' | 'text' | 'translate',
   userPrompt: string,
   systemPrompt: string,
   configIndex: number,

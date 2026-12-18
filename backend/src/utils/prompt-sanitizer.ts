@@ -13,7 +13,7 @@
  *
  * 整个函数永不抛出,任何异常都会被吞掉并降级到下一档,确保生图流程不被打断。
  */
-import { getActiveConfig, getTextChatCompletionsUrl } from '../services/ai.js'
+import { getActiveConfig, getTextChatCompletionsUrl, getTranslateOverrideConfig } from '../services/ai.js'
 import { fetchWithReasoningEffortFallback, REASONING_EFFORT_BY_CHAIN } from './reasoning-effort.js'
 // ★ Sprint 31 追加 (PM msg-20261102-137): 画面内文字保护
 import { hasScreenText } from './screen-text.js'
@@ -722,11 +722,19 @@ async function attemptSanitizerLLM(url: string, config: any, rawPrompt: string, 
  *
  * ⚠️ 向后兼容: 没配 sanitizer 配置的老环境, 候选链 = 只有 text, 行为跟修前一致。
  */
-export function resolveSanitizerConfigCandidates(): Array<{ config: any; source: 'sanitizer' | 'text' }> {
-  const out: Array<{ config: any; source: 'sanitizer' | 'text' }> = []
+export function resolveSanitizerConfigCandidates(): Array<{ config: any; source: 'sanitizer' | 'text' | 'translate' }> {
+  const out: Array<{ config: any; source: 'sanitizer' | 'text' | 'translate' }> = []
+  // ★ msg-20261218-003 (piweb 修改): 用户显式选的全局「LLM 翻译模型」排第一
+  //   （用户拍板: 翻译 和 去敏改写【两条链路都要受影响】）
+  const override = getTranslateOverrideConfig()
+  if (override?.apiKey && override?.model) out.push({ config: override, source: 'translate' })
   // ⚠️ 这里【不用 silent】: 保留原来"没配 sanitizer 配置"的 warn 行为
   const fast = getActiveConfig('sanitizer')
-  if (fast?.apiKey && fast?.model) out.push({ config: fast, source: 'sanitizer' })
+  if (fast?.apiKey && fast?.model) {
+    if (!out.some(c => c.config.model === fast.model && c.config.baseUrl === fast.baseUrl)) {
+      out.push({ config: fast, source: 'sanitizer' })
+    }
+  }
   const text = getActiveConfig('text')
   if (text?.apiKey && text?.model) {
     // 同一个配置别放两遍 (sanitizer 和 text 可能配了同一个)

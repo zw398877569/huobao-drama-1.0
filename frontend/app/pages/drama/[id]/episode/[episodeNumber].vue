@@ -32,6 +32,16 @@
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 5.4L19.5 10l-5.4 1.6L12 17l-2.1-5.4L4.5 10l5.4-1.6z"/></svg>
               {{ recommendingStyle ? '推荐中…' : '按剧本推荐画风' }}
             </button>
+            <!-- ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」—— 生图/视频提示词的【中译英】+【去敏改写】都用它。
+                 不选 = 自动(sanitizer → 当前文本配置 → 其它可用文本配置)。存在 global_default_models(service_type='translate')。 -->
+            <button
+              class="btn btn-sm"
+              :title="(translateModelValue ? ('当前 LLM 翻译模型: ' + translateModelLabel) : '当前为自动: 优先 提示词无害化配置 → 当前文本配置 → 其它可用文本配置') + '（生图/视频提示词的 中译英 + 去敏改写 都用它）'"
+              @click="translateModelPopoverOpen = true"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+              LLM 翻译 · {{ translateModelLabel }}
+            </button>
           </div>
         </div>
       </div>
@@ -2853,6 +2863,17 @@
         @close="closeStoryboardModelPopover"
       />
 
+      <!-- ★ msg-20261218-003: 全局 LLM 翻译模型选择弹窗（翻译 + 去敏改写 两条链路都受影响） -->
+      <ModelSelector
+        :show="translateModelPopoverOpen"
+        title="选择 LLM 翻译模型（全局：翻译 + 去敏改写）"
+        :options="textConfigSelectOptions"
+        :model-value="translateModelValue"
+        empty-text="暂无文本模型配置，请先在设置中添加"
+        @update:model-value="onTranslateModelChange"
+        @close="translateModelPopoverOpen = false"
+      />
+
       <!-- ★ msg-20261217-004: 提取模型选择弹窗 (与分镜模型共用同一个选择) -->
       <ModelSelector
         :show="extractModelPopoverOpen"
@@ -3590,7 +3611,7 @@ async function switchAudioConfig() {
   }
 }
 
-onMounted(() => { checkBuildVersion(); loadGlobalDefaults() })
+onMounted(() => { checkBuildVersion(); loadGlobalDefaults(); loadTranslateModel() })
 
 // 视频/图片 config 显式 override 的 computed — 顶层 const, 模板 click handler 可访问
 // (放到 useImageGeneration deps 里的话只在 composable 闭包内, template scope 拿不到 → click 时传 undefined → config_id 漏)
@@ -3945,6 +3966,35 @@ const storyboardModelPopoverOpen = ref(false)
 // ★ msg-20261217-004 (piweb 修改): 提取步骤的模型选择器 —— 与「分镜模型」【共用同一个 selectedTextConfigId】
 //   (用户要求: 提取走的模型跟分镜模型一致); 只是弹窗开关单独一个, 两边可以各自打开。
 const extractModelPopoverOpen = ref(false)
+// ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」(global_default_models, service_type='translate')
+//   值 = 复合值 "configId:modelName"; null = 自动（后端按 提示词无害化 → 当前文本配置 → 其它 兜底）
+const translateModelValue = ref<string | null>(null)
+const translateModelPopoverOpen = ref(false)
+const translateModelLabel = computed(() => {
+  const v = translateModelValue.value
+  if (!v) return '自动'
+  const sep = v.indexOf(':')
+  return sep >= 0 ? v.slice(sep + 1) : v
+})
+
+async function loadTranslateModel() {
+  try {
+    const resp: any = await aiConfigAPI.defaultModels()
+    translateModelValue.value = resp?.translate?.value ?? null
+  } catch {
+    translateModelValue.value = null
+  }
+}
+
+async function onTranslateModelChange(v: string | null) {
+  translateModelValue.value = v
+  try {
+    await aiConfigAPI.setDefaultModel('translate', v || '')
+    toast.success(v ? `LLM 翻译模型已设为 ${translateModelLabel.value}` : 'LLM 翻译模型已恢复自动（优先提示词无害化配置）')
+  } catch (e: any) {
+    toast.error(`保存 LLM 翻译模型失败: ${e?.message || e}`)
+  }
+}
 
 /**
  * ★ msg-20261217-004: 把当前选中的文本模型 (复合值 "configId:model") 带给 agent 调用。
