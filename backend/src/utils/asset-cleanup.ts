@@ -35,8 +35,11 @@ export interface CollectAssetsInput {
   audioTrackFileNames?: string[]
 }
 
-/** 把一个值里的所有 'static/...' 相对路径收出来 (支持 JSON 串 / 数组 / 嵌套对象) */
-function collectPathsFrom(value: unknown, out: Set<string>, depth = 0): void {
+/**
+ * ★ 把一个值里的所有 'static/...' 相对路径收出来 (支持 JSON 串 / 数组 / 嵌套对象)
+ * ★ msg-20261219-002: 导出给【孤儿素材扫描】复用 ⇒ 孤儿扫描与「删剧集连带清」共用同一套路径解析 (不写两套)
+ */
+export function collectPathsFrom(value: unknown, out: Set<string>, depth = 0): void {
   if (depth > 6) return
   if (typeof value === 'string') {
     const s = value.trim()
