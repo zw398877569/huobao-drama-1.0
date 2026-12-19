@@ -56,3 +56,28 @@
 - 两个资产类型各自的 token 都只从 `VISUAL_STYLES` 进管线 ⇒ 画风表改一处，两边同时生效。
 
 断言：`cd backend && npx tsx ../scripts/assert/assert-folk-horror-style-preset-20261211-007.ts`
+
+## ⑥ 新增 preset 时的三个硬约束（2026-12-19 补）
+
+1. **`conflictWords` 必须【精选】，不能整体照抄 `PHOTOREAL_CONFLICT_WORDS` / `ILLUSTRATED_CONFLICT_WORDS`**。
+   那两族里含 `'cinematic'` / `'film grain'` / `'photographic'` / `'anime'` / `'hand-painted illustration'`，
+   而新画风自己的 token 很可能正好带这些词（例：`semi_realistic_2_5d` 带 `instead of photographic skin`、
+   `anime-influenced`；`game_cinematic_cg` 带 `game-cinematic` / `35mm film grain`）
+   ⇒ 照抄 = 预设把自己的风格词剥掉（剥词按词边界匹配，`game-cinematic` 会被剥成 `game-`）。
+   断言：`assert-add-two-visual-style-presets-20261219-003.ts` 用真实的 `stripConflictingStyleWords()` 判【自指不剥】。
+2. **`cinematic` 是提示词质量清单（SLOP）里的词**（`backend/src/services/prompt-quality.ts`）。
+   拆解入库前那一步会过 `applyQualityChecklist(image)` ⇒ 落库的镜头 image_prompt 里 `game-cinematic` 会变成 `game-`；
+   但生成期前置的是**完整 token** ⇒ 真正发给 provider 的提示词里仍带完整短（`composeFinalImagePrompt`）。
+3. **中文标签里带 '写实' / '厚涂' 这类既有 keywords 的字** ⇒ 用中文标签当 `drama.style` 会被先到的既有预设抢走
+   （`resolveVisualStyle` 按数组顺序先命中先赢，`'写实'` 在 `realistic`、`'厚涂'` 在 `oil_impasto`）。
+   ★ 界面下拉存的是 **slug**（`frontend/app/pages/index.vue` 的 `:value` = `s.slug`）⇒ 正常路径不受影响。
+
+### 现有 22 条（2026-12-19 起）
+
+| slug | label | 适合题材 |
+|---|---|---|
+| `semi_realistic_2_5d` | 半写实厚涂 | 2.5D 漫改 / 半写实人物 / 厚涂笔触 / 棱角分明的骨相 |
+| `game_cinematic_cg` | 游戏电影CG | 爱死机向 / 3D CGI / 脏锈工业 / 青橙对撞 / 胶片颗粒 |
+
+★ 这两条**不绑模型**（2026-12-19 用户拍板）：预设只描述画面风格，出图模型仍由剧集/用户单独选。
+措辞原文（用户已认可的验证提示词）留档：`docs/visual-style-preset-reference-prompts-20261219.md`。

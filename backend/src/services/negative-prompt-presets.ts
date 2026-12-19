@@ -78,6 +78,30 @@ export function getStylePreset(style?: string | null): StylePreset {
  */
 export const NEGATIVE_PROMPT_PRESETS: NegativePromptPreset[] = [
   {
+    // ★ msg-20261219-003 (AC4): 半写实厚涂 (2.5D 漫改向) 的反向词。
+    //   ★ 与 VISUAL_STYLES[].conflictWords 是【两套机制】—— 这里管“模型别画成什么”,
+    //     conflictWords 管“风格位里哪些画风词要剥掉”, 别混用。
+    //   ★ 放在表头: 'realistic' 那条的 keywords 含 '写实' / '电影' ⇒ 放在它后面会被抢走
+    //     (getPresetByStyle 按数组顺序先命中先赢)。
+    id: 'semi_realistic_2_5d',
+    label: '半写实厚涂',
+    keywords: ['semi_realistic_2_5d', '半写实厚涂', '2.5D 厚涂', '2.5D漫改', '厚涂漫改'],
+    prompt:
+      'photorealistic photo, photograph, realistic skin pores, 3d render, anime line art, flat cel shading, '
+      + 'oil painting on canvas, glossy plastic skin, text, watermark, logo, low quality, extra fingers, bad anatomy',
+  },
+  {
+    // ★ msg-20261219-003 (AC4): 游戏电影CG (爱死机向) 的反向词。
+    //   ★ 刻意【不写】'3d render': 本风格本身就是 3D CGI —— 把 3D 渲染写进反向词 = 自己打自己。
+    //     (AC4 的“与本风格相冲的词”三件套里, 3D 渲染对这一条不冲)。
+    id: 'game_cinematic_cg',
+    label: '游戏电影CG',
+    keywords: ['game_cinematic_cg', '游戏电影CG', '游戏电影 CG', '爱死机', 'game-cinematic cg'],
+    prompt:
+      'photorealistic photo, real human photo, realistic skin pores, anime, comic, cartoon, painting, '
+      + 'line art, flat cel shading, watercolor, plastic skin, extra limbs, text, watermark, logo, bad anatomy',
+  },
+  {
     id: 'anime',
     label: '动漫',
     keywords: ['anime', '二次元', '漫画', '卡通', 'manga', 'cartoon', '动漫'],

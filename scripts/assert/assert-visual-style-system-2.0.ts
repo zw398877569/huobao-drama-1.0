@@ -82,7 +82,7 @@ const ownTokens = (slug: string): string[] => {
 // ══════════════════════════════════════════════════════════════════════
 group('AC1 组 A: 19 种画风 + 每种自带完整一套')
 
-  check('风格预设共 20 种 (现有 7 + 新增 12 + 聊斋怪谈 1) ★ msg-20261211-007', VISUAL_STYLES.length === 20, { count: VISUAL_STYLES.length })
+  check('风格预设共 22 种 (现有 7 + 新增 12 + 聊斋怪谈 1 + 半写实厚涂 1 + 游戏电影CG 1) ★ msg-20261219-003', VISUAL_STYLES.length === 22, { count: VISUAL_STYLES.length })
 check('现有 7 种的 slug 一个不少', OLD7.every((s) => VISUAL_STYLES.some((x) => x.slug === s)))
 check('新增 12 种的 slug 一个不少', NEW12.every((s) => VISUAL_STYLES.some((x) => x.slug === s)), {
   missing: NEW12.filter((s) => !VISUAL_STYLES.some((x) => x.slug === s)),
@@ -338,7 +338,7 @@ check('未注册画风回落写实 (安全方向)', resolveVisualStyle('从没�
 group('AC8 组 C: 推荐画风 (3~5 候选 + 排序 + 理由/题材/长相; ★ 只展示不写入)')
 
 const opts = listStyleOptionsForPrompt()
-  check('候选清单来自风格预设表 (20 种, 单一事实源)', opts.length === 20, { len: opts.length })
+  check('候选清单来自风格预设表 (22 种, 单一事实源)', opts.length === 22, { len: opts.length })
 const rp = buildRecommendPrompt('第1集\n客服：您好')
 check('推荐提示词含剧本内容', rp.includes('客服：您好'))
 check('推荐提示词列出全部可选 slug (模型不许自造风格)',

@@ -188,7 +188,8 @@ check('角色美学选项清单本身逐字未改 (只修可达性)',
   fileAt(base, 'frontend/app/composables/useCharacterAesthetics.ts') === readSrc('frontend/app/composables/useCharacterAesthetics.ts'))
 check('剧集页逐字未改 (chip 文案 / 19 图网格 / 画风下拉 一律不动)',
   fileAt(base, 'frontend/app/pages/drama/[id]/index.vue') === readSrc('frontend/app/pages/drama/[id]/index.vue'))
-// ★ msg-20261211-007 (AC3): 画风库的口径变了 —— ① 新增【聊斋怪谈】preset (共 20 个)
+// ★ msg-20261211-007 (AC3): 画风库的口径变了 —— ① 新增【聊斋怪谈】preset；
+//   ★ msg-20261219-003 又新增 2 个 (半写实厚涂 / 游戏电影CG) ⇒ 共 22 个
 //   ② 固定尾巴不再无条件追加（写实/电影感/邵氏的 suffix 置空, 画风 token 承载观感）。
 //   ⇒ 整文件比对必然红 ⇒ 改成【语义比对】: 既有 19 个 preset 的 label/hint/keywords/tokens/conflictWords 逐字未改。
 // ★ qa-20261212-001: 语义比对要覆盖【多行字段的完整值】——
@@ -277,8 +278,9 @@ group('★ qa-20261212-001 自证: 注入漂移 ⇒ 断言必须变红')
     && (presetIdentity(injShot)['realistic']['shotTokens'] ?? '').includes('35mm grain'))
 }
 
-check('★ 新增 1 个画风预设 folk-horror（总数 20, 排在末尾 ⇒ 空画风回落仍是写实）',
-  Object.keys(nowPresetIdentity).length === 20 && !!nowPresetIdentity['folk-horror']
+check('★ 新增画风预设 folk-horror + 半写实厚涂 + 游戏电影CG（总数 22, 排在末尾 ⇒ 空画风回落仍是写实）',
+  Object.keys(nowPresetIdentity).length === 22 && !!nowPresetIdentity['folk-horror']
+  && !!nowPresetIdentity['semi_realistic_2_5d'] && !!nowPresetIdentity['game_cinematic_cg']
   && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
 check('角色美学 token 常量逐字未改 (do_not_touch)',
   fileAt(base, 'backend/src/constants/character-aesthetics.ts') === readSrc('backend/src/constants/character-aesthetics.ts'))

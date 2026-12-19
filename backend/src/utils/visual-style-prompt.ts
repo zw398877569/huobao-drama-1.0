@@ -451,6 +451,89 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     photorealFamily: false,
     conflictWords: [...PHOTOREAL_CONFLICT_WORDS, ...ILLUSTRATED_CONFLICT_WORDS],
   },
+  {
+    // ★ msg-20261219-003 (AC1): 半写实厚涂 (2.5D 漫改向) —— 用户 2026-12-19 拍板新增。
+    //   ★ 措辞逐字来自【用户已认可的那一版】提示词原文 (gpt-image-2.5 直连实测;
+    //   style-2d-c / style-2d-d 两张; 原文存 docs/visual-style-preset-reference-prompts-20261219.md)
+    //   ⇒ 不自创风格描述, 不做同义改写。
+    //   ★ conflictWords 必须【精选】(AC2): 禁止整体照抄 PHOTOREAL / ILLUSTRATED 两族 ——
+    //     那两张表含 'photographic' / 'anime' / 'hand-painted illustration' 等词,
+    //     而本预设的 token 恰好带 'instead of photographic skin' 与 'anime-influenced'
+    //     ⇒ 照抄 = 预设把自己的风格词剥掉。
+    slug: 'semi_realistic_2_5d',
+    label: '半写实厚涂',
+    hint: '2.5D 漫改 / 半写实人物 / 厚涂笔触 / 棱角分明的骨相',
+    keywords: ['semi_realistic_2_5d', '半写实厚涂', '2.5D 厚涂', '2.5D漫改', '厚涂漫改', 'semi-realistic thick paint'],
+    shotTokens: '2.5D anime-influenced semi-realistic illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
+      + 'stylized angular character design, strong defined bone structure, sharp cheekbones and jawline, crisp planar shapes, '
+      + 'dimensional volumes cut by hard rim light, hand-painted surface texture instead of photographic skin',
+    characterTokens: '2.5D semi-realistic character illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
+      + 'stylized angular character design, strong defined bone structure, sharp cheekbones and jawline, crisp planar shapes, '
+      + 'hand-painted surface texture instead of photographic skin',
+    // ★ 同风格安全尾 (逐字取自已认可提示词的 Finish 段)
+    suffix: 'visible brush grain, high-detail painted illustration',
+    photorealFamily: false,
+    conflictWords: [
+      // ── 写实 / 照片向 (★ 不含 'photographic' —— 本预设 token 自带 'instead of photographic skin') ──
+      //   ★ 也不含 'realistic' —— 本预设 token 自带 'semi-realistic'
+      //     (词边界匹配会把 'semi-realistic' 剥成 'semi-'); 中文 '写实' 那几个词仍在表里。
+      'photorealistic', 'photography', 'realism', 'lifelike', 'hyperrealistic',
+      'studio photography', 'dslr', 'hdr photo', 'octane render', 'film still', 'movie still', 'anamorphic',
+      //   ★ 不含 'film grain' —— 那是【电影感】preset 自己的 token
+      //     (跨预设: 相冲表不许含别的画风的 token, 否则选了 A 会被剥成 B)。
+      'cinematic', 'cinematography', 'cinematic lighting', 'dramatic lighting',
+      '3d render', '3d-rendered', 'digital art',
+      // ── 中文 写实 / 摄影向 ──
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感',
+      '摄影感', '实景拍摄', '高清摄影', '电影感', '电影风格', '电影剧照', '剧照',
+      // ── 插画 / 线稿 / 平涂 向 (★ 不含 'anime' —— token 自带 'anime-influenced') ──
+      'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'oil painting', 'gouache', 'line art', 'storyboard art',
+      'picture book illustration', 'flat cel shading',
+      // ── 中文 插画 / 线稿 / 平涂 向 (★ 不含 '厚涂' / '半写实' / '手绘' / '插画风' —— 都是本风格自己) ──
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意',
+      '绘本', '工笔画', '油画', '线稿', '平涂', '赛璐璐', '3D 渲染', 'CG 渲染',
+    ],
+  },
+  {
+    // ★ msg-20261219-003 (AC1): 游戏电影CG (爱死机向) —— 用户 2026-12-19 拍板新增。
+    //   ★ 措辞逐字来自【用户已认可的那一版】提示词原文 (gpt-image-2.5 直连实测;
+    //   style-ldr-a / style-ldr-b 的风格串一字未改; style-ldr-c / style-ldr-d 是【人物更 CG 化】那一版;
+    //   原文全部存 docs/visual-style-preset-reference-prompts-20261219.md)。
+    //   ★ 用户反馈『人物太像真人』⇒ 采用加了风格化/雕塑化措辞的那一版 (ldr-c/d 的 Visual style 段)。
+    //   ★ conflictWords 精选 (AC2): ★ 不含 'cinematic' —— token 自带 'game-cinematic'
+    //     (词边界匹配会把 'game-cinematic' 剥成 'game-'); 也不含 'photographic' / 'film grain'
+    //     (token 自带 'real photographic pores' / '35mm film grain')。
+    slug: 'game_cinematic_cg',
+    label: '游戏电影CG',
+    hint: '爱死机向 / 3D CGI / 脏锈工业 / 青橙对撞 / 胶片颗粒',
+    keywords: ['game_cinematic_cg', '游戏电影CG', '游戏电影 CG', '爱死机', 'game-cinematic cg', '3D CGI 游戏电影'],
+    shotTokens: 'high-budget 3D CGI game-cinematic character render, stylized angular facial proportions, sculpted planes, '
+      + 'clean stylized features, stylized skin shading with sculpted form instead of real photographic pores, volumetric haze, '
+      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm film grain',
+    characterTokens: 'high-budget 3D CGI game-cinematic character render, stylized angular facial proportions, sculpted planes, '
+      + 'clean stylized features, stylized skin shading with sculpted form instead of real photographic pores, volumetric haze, '
+      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm film grain',
+    // ★ 同风格安全尾 (逐字取自已认可提示词的 Finish 段)
+    suffix: 'mild chromatic aberration, desaturated teal-and-rust palette',
+    photorealFamily: false,
+    conflictWords: [
+      // ── 写实 / 照片向 (★ 不含 'photographic' / 'cinematic' / 'film grain' —— 都是本预设 token 自带) ──
+      'photorealistic', 'photography', 'realistic', 'realism', 'lifelike', 'hyperrealistic',
+      'studio photography', 'dslr', 'hdr photo', 'octane render', 'film still', 'movie still', 'anamorphic',
+      'cinematic lighting', 'dramatic lighting',
+      // ── 插画 / 线稿 / 平涂 向 ──
+      'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
+      'traditional chinese painting', 'xieyi', 'oil painting', 'gouache', 'line art', 'storyboard art',
+      'picture book illustration', 'flat cel shading',
+      // ── 中文 写实 / 摄影向 (★ 保留 '真人' —— 本风格明确不要真人感) ──
+      '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感',
+      '摄影感', '实景拍摄', '高清摄影',
+      // ── 中文 插画 / 线稿 / 平涂 向 (★ 不含 '电影感' —— 本风格本身就是游戏电影感) ──
+      '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意',
+      '绘本', '工笔画', '油画', '线稿', '平涂', '赛璐璐', '手绘', '插画风',
+    ],
+  },
 ]
 
 /**
