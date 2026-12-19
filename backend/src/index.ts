@@ -17,15 +17,18 @@ setGlobalDispatcher(new Agent({
 //     /app/data/llm-debug-resp.log  — 每响应 meta 一行 + 完整 response body (max 50KB truncate, 防膨胀)
 //   用法: docker exec huobao-drama-1.0 tail -f /app/data/llm-debug-{meta,body,resp}.log
 //   关闭: DEBUG_LLM_FILE_META/DEBUG_LLM_FILE_BODY/DEBUG_LLM_FILE_RESP 任一设空值, 或问题定位完删代码.
-import fs from 'fs'
+// ★ msg-20261219-001: llm-debug-* 改成【按天切】(每天一份 dated 文件, 保留期由脚本清)
+//   ★ 坑: 不能在外部进程里 rename 一个正被本进程持有的文件 (POSIX 下写入会继续落进被改名的 inode)
+//     ⇒ 轮转必须由持有 fd 的这侧做 ⇒ 这里直接按天写各自的 dated 文件 (不丢行的等价做法)
+import { RotatingDailyFile } from './utils/llm-debug-rotate.js'
 // ★ Sprint 57 T3: health 的构建标识格式化 (与前端同格式, 统一 UTC)
 import { formatBuildStamp } from './utils/response.js'
 const DEBUG_LLM_FILE_META = process.env.DEBUG_LLM_FILE_META ?? '/app/data/llm-debug-meta.log'
 const DEBUG_LLM_FILE_BODY = process.env.DEBUG_LLM_FILE_BODY ?? '/app/data/llm-debug-body.log'
 const DEBUG_LLM_FILE_RESP = process.env.DEBUG_LLM_FILE_RESP ?? '/app/data/llm-debug-resp.log'
-const metaStream = DEBUG_LLM_FILE_META ? fs.createWriteStream(DEBUG_LLM_FILE_META, { flags: 'a' }) : null
-const bodyStream = DEBUG_LLM_FILE_BODY ? fs.createWriteStream(DEBUG_LLM_FILE_BODY, { flags: 'a' }) : null
-const respStream = DEBUG_LLM_FILE_RESP ? fs.createWriteStream(DEBUG_LLM_FILE_RESP, { flags: 'a' }) : null
+const metaLogger = DEBUG_LLM_FILE_META ? new RotatingDailyFile(DEBUG_LLM_FILE_META) : null
+const bodyLogger = DEBUG_LLM_FILE_BODY ? new RotatingDailyFile(DEBUG_LLM_FILE_BODY) : null
+const respLogger = DEBUG_LLM_FILE_RESP ? new RotatingDailyFile(DEBUG_LLM_FILE_RESP) : null
 // response body truncate 上限 (50KB), 防 response 超大撑爆日志
 const RESP_LOG_MAX_BYTES = 50 * 1024
 const origFetch = globalThis.fetch
@@ -39,7 +42,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   try { b = bodyStr ? JSON.parse(bodyStr) : {} } catch {}
 
   // meta 文件: 每请求一行, 小
-  if (metaStream) {
+  if (metaLogger) {
     const meta = {
       bodySize: bodyStr.length,
       model: b?.model,
@@ -60,19 +63,19 @@ globalThis.fetch = (async (input: any, init?: any) => {
       maxTokens: b?.max_tokens,
       temperature: b?.temperature,
     }
-    metaStream.write(`[LLM-REQ] ${ts} ${JSON.stringify(meta)}\n`)
+    metaLogger.write(`[LLM-REQ] ${ts} ${JSON.stringify(meta)}\n`)
   }
 
   // body 文件: 完整请求, 便于分析 messages 累积 / tools schema 体积 / prompt 内容
-  if (bodyStream) {
-    bodyStream.write(`\n=== ${ts} ${url} ===\n`)
-    bodyStream.write(JSON.stringify(b, null, 2) + '\n')
+  if (bodyLogger) {
+    bodyLogger.write(`\n=== ${ts} ${url} ===\n`)
+    bodyLogger.write(JSON.stringify(b, null, 2) + '\n')
   }
 
   // ISSUE-024 (QA msg-20261010-006): 记录 response 实际内容, 方便定位 LLM 兼容问题
   //   fetch response.body 是 ReadableStream, 只能读一次 — clone 后读 clone, 原 response 返回给 caller
   const resp = await origFetch(input, init)
-  if (respStream) {
+  if (respLogger) {
     try {
       const cloned = resp.clone()
       const respText = await cloned.text()
@@ -80,13 +83,13 @@ globalThis.fetch = (async (input: any, init?: any) => {
         ? respText.slice(0, RESP_LOG_MAX_BYTES) + '\n... [truncated ' + RESP_LOG_MAX_BYTES + ' bytes]'
         : respText
       // meta 行: 时间 + url + status + bodyLen
-      respStream.write(`[LLM-RESP] ${ts} ${url} ${resp.status} ${respText.length}\n`)
+      respLogger.write(`[LLM-RESP] ${ts} ${url} ${resp.status} ${respText.length}\n`)
       // 完整 body (max 50KB)
-      respStream.write(`\n=== ${ts} ${url} ${resp.status} ===\n`)
-      respStream.write(truncated + '\n')
+      respLogger.write(`\n=== ${ts} ${url} ${resp.status} ===\n`)
+      respLogger.write(truncated + '\n')
     } catch (e) {
       // clone 失败不应阻塞 caller (例如某些 provider 的 SSE 流式 response clone 会失败)
-      try { respStream.write(`[LLM-RESP-ERROR] ${ts} ${url} ${resp.status} ${(e as Error)?.message || String(e)}\n`) } catch {}
+      try { respLogger.write(`[LLM-RESP-ERROR] ${ts} ${url} ${resp.status} ${(e as Error)?.message || String(e)}\n`) } catch {}
     }
   }
   return resp

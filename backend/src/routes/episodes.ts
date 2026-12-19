@@ -10,6 +10,8 @@ import { logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 // ★ msg-20261207-024 组 B/C: 重刷本集提示词 (零扣费) + 按剧本推荐画风 (只调文本模型, 只展示不写入)
 import { refreshShotImagePrompt } from '../services/image-prompt-refresh.js'
 import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
+// ★ msg-20261219-001: 删集连带清素材 (软删语义不变, 只多清磁盘文件)
+import { cleanupEpisodeAssets } from '../services/asset-cleanup-service.js'
 import { recommendStylesForScript } from '../services/style-recommendation.js'
 // ★ msg-20261216-001 (piweb 修改): 校验分镜模型名确实属于所选文本配置的模型清单
 import { getConfigModelList } from '../services/ai.js'
@@ -271,7 +273,14 @@ app.delete('/:id', async (c) => {
     .set({ deletedAt: now(), updatedAt: now() })
     .where(eq(schema.episodes.id, id))
     .run()
-  return success(c, { id })
+  // ★ msg-20261219-001: 删集连带清【该集引用的】素材文件 (images/videos/merged/composed/audio/subtitles)
+  //   ★ 软删语义不变 (deleted_at 照旧打、storyboards 行照旧不删) —— 这里只多清磁盘文件
+  //   ★ 只清该集自己的行里引用到的路径 ⇒ 不会误清别的集/别的剧的素材
+  const assets = cleanupEpisodeAssets(id)
+  return success(c, {
+    id,
+    assets_cleaned: { paths: assets.paths, files: assets.files, bytes: assets.bytes, skipped: assets.skipped, errors: assets.errors },
+  })
 })
 
 // GET /episodes/:id/characters — characters linked to this episode

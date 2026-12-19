@@ -7,6 +7,8 @@ import { DEFAULT_TEMPLATE_ID } from '../prompt-templates/index.js'
 import { success, badRequest, notFound, created, now } from '../utils/response.js'
 import { toSnakeCase, toSnakeCaseArray } from '../utils/transform.js'
 import { getActiveVideoConfigLabel } from '../services/ai.js'
+// ★ msg-20261219-001: 删剧连带清该剧所有集的素材 (软删语义不变, 只多清磁盘文件)
+import { cleanupDramaAssets } from '../services/asset-cleanup-service.js'
 // ★ Sprint 50 T2 (PM msg-20261117-201): 存量角色重算要有 flow-log 记录 (处理了哪些角色/新旧值)
 import { logTaskProgress, logTaskSuccess } from '../utils/task-logger.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数的批量自动推导
@@ -171,7 +173,13 @@ app.put('/:id', async (c) => {
 app.delete('/:id', async (c) => {
   const id = Number(c.req.param('id'))
   await db.update(schema.dramas).set({ deletedAt: now() }).where(eq(schema.dramas.id, id))
-  return success(c)
+  // ★ msg-20261219-001: 删剧连带清【该剧所有集引用的】素材文件
+  //   ★ 软删语义不变 (deleted_at 照旧打、storyboards 行照旧不删) —— 这里只多清磁盘文件
+  const assets = cleanupDramaAssets(id)
+  return success(c, {
+    id,
+    assets_cleaned: { paths: assets.paths, files: assets.files, bytes: assets.bytes, skipped: assets.skipped, errors: assets.errors },
+  })
 })
 
 // PUT /dramas/:id/characters - Save characters
