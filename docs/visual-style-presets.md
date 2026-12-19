@@ -71,13 +71,26 @@
 3. **中文标签里带 '写实' / '厚涂' 这类既有 keywords 的字** ⇒ 用中文标签当 `drama.style` 会被先到的既有预设抢走
    （`resolveVisualStyle` 按数组顺序先命中先赢，`'写实'` 在 `realistic`、`'厚涂'` 在 `oil_impasto`）。
    ★ 界面下拉存的是 **slug**（`frontend/app/pages/index.vue` 的 `:value` = `s.slug`）⇒ 正常路径不受影响。
+   ★ 004 起：两条新预设的 slug / 中文名 / keywords 全部改成【不含任何既有 keyword 作子串】的写法。
+4. **★【两套剥词口径，不同源】(2026-12-20 实测，msg-20261219-004)** ——
+   - **落库路径**（`storyboard-tools.ts:373/526` → `applyQualityChecklist` → `services/prompt-quality.ts`）
+     跑的是**提示词质量清单**（SLOP 词表：`cinematic` / `beautiful` / `zoom in` / `soft lighting` …）
+     + 落库文本里带的画风 token。
+   - **生成期**（`composeFinalImagePrompt` / `prepareStyleSlot` → `stripConflictingStyleWords`）
+     跑的是**各预设自己的 `conflictWords`**（逐风格独立那张表）。
+   - ★ 两张表**不是同一套** ⇒ 只验生成期那张表会漏掉落库那一步（003 就漏在这儿：
+     `game-cinematic` 在落库时被削成 `game-`，而 provider 侧拿到的是完整 token ⇒ 库里是脏的）。
+   - ⇒ **加画风时的硬要求**：token 不能含**任一张表**里的词（子串判定）——
+     `styleWordLexicon()`（全局词表 = 全部预设的 keywords + 全部 conflictWords）∪
+     提示词质量清单（`getSlopRules()`）。断言：`assert-fix-visual-style-preset-selfstrip-and-keyword-collision-20261219-004.ts`。
+   - ★ 本期**不统一这两套口径**（动它会影响既有 22 条的落库文本，回归面大）⇒ 取舍记在交付回执的【遗留观察】。
 
 ### 现有 22 条（2026-12-19 起）
 
 | slug | label | 适合题材 |
 |---|---|---|
-| `semi_realistic_2_5d` | 半写实厚涂 | 2.5D 漫改 / 半写实人物 / 厚涂笔触 / 棱角分明的骨相 |
-| `game_cinematic_cg` | 游戏电影CG | 爱死机向 / 3D CGI / 脏锈工业 / 青橙对撞 / 胶片颗粒 |
+| `2_5d_thick_paint` | 2.5D 漫改 | 半写实厚涂 / 2.5D 漫改向 / 厚涂笔触 / 棱角分明的骨相 |
+| `game_movie_cg` | 游戏电影CG | 3D CGI 游戏电影 / 脏锈工业 / 青橙对撞 / 胶片颗粒 |
 
 ★ 这两条**不绑模型**（2026-12-19 用户拍板）：预设只描述画面风格，出图模型仍由剧集/用户单独选。
 措辞原文（用户已认可的验证提示词）留档：`docs/visual-style-preset-reference-prompts-20261219.md`。

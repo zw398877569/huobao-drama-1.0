@@ -1,7 +1,10 @@
 /**
  * ★ msg-20261219-003 离线断言 —— 新增两个剧集画风预设
- *   ① 半写实厚涂 (2.5D 漫改向)   slug = semi_realistic_2_5d
- *   ② 游戏电影CG (爱死机向)       slug = game_cinematic_cg
+ *   ① 半写实厚涂 (2.5D 漫改向)   slug = 2_5d_thick_paint
+ *   ② 游戏电影CG (爱死机向)       slug = game_movie_cg
+ *
+ * ★ msg-20261219-004 返工后本文件的期望值已同步（不是静默改）：slug / label / keywords 与 token 措辞
+ *   都换了 —— 原因【落库路径自剥 + keywords 互抢】与新旧对照见 docs/visual-style-preset-reference-prompts-20261219.md §⑤。
  *
  *   cd backend && npx tsx ../scripts/assert/assert-add-two-visual-style-presets-20261219-003.ts
  *
@@ -51,12 +54,34 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const read = (rel: string) => readFileSync(resolve(ROOT, rel), 'utf8')
 const readOpt = (rel: string) => (existsSync(resolve(ROOT, rel)) ? read(rel) : '')
 
-const THICK = 'semi_realistic_2_5d'
-const GAME = 'game_cinematic_cg'
+const THICK = '2_5d_thick_paint'
+const GAME = 'game_movie_cg'
 const NEW_SLUGS = [THICK, GAME]
 
 /** ★ AC3 钉死的关键措辞（缺一即失败，防以后被"优化"掉） */
 const REQUIRED_PHRASES: Record<string, string[]> = {
+  [THICK]: [
+    '2.5D',
+    'semi-real',
+    'thick-paint impasto',
+    'visible sculpted brush strokes',
+    'stylized angular character design',
+    'sharp cheekbones and jawline',
+    'painted surface texture instead of photo-real skin',
+  ],
+  [GAME]: [
+    '3D CGI',
+    'game-movie character render',
+    'stylized angular facial proportions',
+    'sculpted planes',
+    'stylized skin shading with sculpted form instead of photo-real skin pores',
+    'volumetric haze',
+    '35mm analog grain',
+  ],
+}
+
+/** ★ 003 当时那版措辞（= 用户已认可的提示词原文里的说法）—— 留档文档里保持的就是这一版 */
+const ORIGINAL_PHRASES: Record<string, string[]> = {
   [THICK]: [
     '2.5D',
     'semi-realistic',
@@ -198,13 +223,13 @@ async function main() {
     check(`${slug}: 镜头 token 含全部关键措辞`, missingShot.length === 0, missingShot)
     check(`${slug}: 角色 token 含全部关键措辞`, missingChar.length === 0, missingChar)
   }
-  check('半写实厚涂: 措辞来自用户已认可那版（2.5D + anime-influenced + 棱角骨相）',
-    /2\.5D anime-influenced semi-realistic illustration/.test(byslug(THICK)!.shotTokens)
+  check('半写实厚涂: 措辞来自用户已认可那版（2.5D + semi-real + 棱角骨相）★ 004 已把含相冲词的措辞换成等义写法',
+    /2\.5D animation-influenced semi-real illustration/.test(byslug(THICK)!.shotTokens)
     && /stylized angular character design, strong defined bone structure, sharp cheekbones and jawline/.test(byslug(THICK)!.shotTokens),
     byslug(THICK)!.shotTokens)
-  check('游戏电影CG: 措辞来自用户已认可那版（game-cinematic + 雕塑化面部）',
-    /3D CGI game-cinematic character render/.test(byslug(GAME)!.shotTokens)
-    && /stylized skin shading with sculpted form instead of real photographic pores/.test(byslug(GAME)!.shotTokens),
+  check('游戏电影CG: 措辞来自用户已认可那版（game-movie + 雕塑化面部）★ 004 已把含相冲词的措辞换成等义写法',
+    /3D CGI game-movie character render/.test(byslug(GAME)!.shotTokens)
+    && /stylized skin shading with sculpted form instead of photo-real skin pores/.test(byslug(GAME)!.shotTokens),
     byslug(GAME)!.shotTokens)
 
   // ══════════════════════════════════════════════════════════════════════
@@ -223,8 +248,8 @@ async function main() {
   check('游戏电影CG 反向词含【照片级写实 / 线稿平涂】（★ 不含 3d render —— 本风格本身就是 3D CGI）',
     /photorealistic|real human photo/i.test(gameNeg) && /line art|cel shading/i.test(gameNeg)
     && !/3d render/i.test(gameNeg), gameNeg)
-  check('getPresetByStyle(半写实厚涂) 命中新条目（不被 realistic 的"写实"抢走）',
-    getPresetByStyle('半写实厚涂').id === THICK, getPresetByStyle('半写实厚涂').id)
+  check('getPresetByStyle(2.5D 漫改) 命中新条目（不被 realistic 的"写实"抢走）',
+    getPresetByStyle('2.5D 漫改').id === THICK, getPresetByStyle('2.5D 漫改').id)
   check('getPresetByStyle(游戏电影CG) 命中新条目（不被 realistic 的"电影"抢走）',
     getPresetByStyle('游戏电影CG').id === GAME, getPresetByStyle('游戏电影CG').id)
   check('getPresetByStyle(slug) 也命中（界面下拉传的是 slug）',
@@ -262,8 +287,12 @@ async function main() {
   check(`${docPath} 存在`, !!doc)
   check('留档含 6 篇原文（q_2d_c / q_2d_d / p_ldr_a / p_ldr_b / q_ldr_c / q_ldr_d）',
     ['q_2d_c', 'q_2d_d', 'p_ldr_a', 'p_ldr_b', 'q_ldr_c', 'q_ldr_d'].every((k) => doc.includes(k)))
-  check('留档含 AC3 的关键措辞（原文与预设 token 同源）',
-    REQUIRED_PHRASES[THICK].every((p) => doc.includes(p)) && REQUIRED_PHRASES[GAME].every((p) => doc.includes(p)))
+  // ★ 留档是【原文】⇒ 里面保持的是 003 当时那版措辞（原文逐字不改）；
+  //   预设 token 改成了等义措辞（004）⇒ 两者的对照记在留档 §⑤。
+  check('留档含【原文】的关键措辞（003 那版：semi-realistic / game-cinematic / 35mm film grain …）',
+    ORIGINAL_PHRASES[THICK].every((p) => doc.includes(p)) && ORIGINAL_PHRASES[GAME].every((p) => doc.includes(p)))
+  check('★ 留档 §⑤ 记着 004 的措辞对照（旧→新 + 为什么换）',
+    /§⑤/.test(doc) && doc.includes('semi-realistic') && doc.includes('semi-real') && doc.includes('game-cinematic') && doc.includes('game-movie'))
   check('留档写明怎么复现（gpt-image-2.5 直连 + 原文逐字）',
     /gpt-image-2\.5/.test(doc) && /复现/.test(doc))
 

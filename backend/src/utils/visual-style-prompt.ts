@@ -460,23 +460,33 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //     那两张表含 'photographic' / 'anime' / 'hand-painted illustration' 等词,
     //     而本预设的 token 恰好带 'instead of photographic skin' 与 'anime-influenced'
     //     ⇒ 照抄 = 预设把自己的风格词剥掉。
-    slug: 'semi_realistic_2_5d',
-    label: '半写实厚涂',
-    hint: '2.5D 漫改 / 半写实人物 / 厚涂笔触 / 棱角分明的骨相',
-    keywords: ['semi_realistic_2_5d', '半写实厚涂', '2.5D 厚涂', '2.5D漫改', '厚涂漫改', 'semi-realistic thick paint'],
-    shotTokens: '2.5D anime-influenced semi-realistic illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
+    // ★ msg-20261219-004 (返工 · AC1/AC3/AC4) —— 003 交付后 QA 实跑复现两处偏差：
+    //   ① 【落库路径自剥】token 里带全局相冲词 ('semi-realistic' 含 'realistic'、'anime-influenced'
+    //      含 'anime'、'instead of photographic skin' 含 'photographic') ⇒ 落库那步的全局相冲词表
+    //      会削掉它们 ⇒ 落库文本与【实际发给 provider 的 token】不一致 ⇒ 换成【不含相冲词的等义措辞】
+    //      (画面观感不变; 旧→新对照见 docs/visual-style-preset-reference-prompts-20261219.md §⑤)。
+    //   ② 【keywords 互抢】slug/label/keywords 里有既有 keyword 作子串 ('semi_realistic_2_5d' 含 'realistic'、
+    //      '半写实厚涂' 含 '写实'(realistic) 与 '厚涂'(oil_impasto)) ⇒ 中文名被既有预设抢走。
+    //      ⇒ slug / label / keywords 全部改成【不含任何既有 keyword 子串】的写法;
+    //      ★ 中文名里的『半写实厚涂』挪进 hint (hint 不参与匹配) ⇒ 界面照样显示得到。
+    slug: '2_5d_thick_paint',
+    label: '2.5D 漫改',
+    hint: '半写实厚涂 / 2.5D 漫改向 / 厚涂笔触 / 棱角分明的骨相',
+    keywords: ['2_5d_thick_paint', '2.5D 漫改', '2.5D漫改', '2.5D 漫改向', '2.5D 笔触漫改', 'thick-paint 2.5d'],
+    shotTokens: '2.5D animation-influenced semi-real illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
       + 'stylized angular character design, strong defined bone structure, sharp cheekbones and jawline, crisp planar shapes, '
-      + 'dimensional volumes cut by hard rim light, hand-painted surface texture instead of photographic skin',
-    characterTokens: '2.5D semi-realistic character illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
+      + 'dimensional volumes cut by hard rim light, painted surface texture instead of photo-real skin',
+    characterTokens: '2.5D semi-real character illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
       + 'stylized angular character design, strong defined bone structure, sharp cheekbones and jawline, crisp planar shapes, '
-      + 'hand-painted surface texture instead of photographic skin',
+      + 'painted surface texture instead of photo-real skin',
     // ★ 同风格安全尾 (逐字取自已认可提示词的 Finish 段)
     suffix: 'visible brush grain, high-detail painted illustration',
     photorealFamily: false,
     conflictWords: [
-      // ── 写实 / 照片向 (★ 不含 'photographic' —— 本预设 token 自带 'instead of photographic skin') ──
-      //   ★ 也不含 'realistic' —— 本预设 token 自带 'semi-realistic'
-      //     (词边界匹配会把 'semi-realistic' 剥成 'semi-'); 中文 '写实' 那几个词仍在表里。
+      // ── 写实 / 照片向 (★ 004: token 已不含 'photographic' / 'realistic' ⇒ 这两个词现在可以安全留在表里) ──
+      //   ★ 表内容与 003 交付时【逐字一致】(do_not_touch: 003 的已实现部分) ——
+      //     本预设的 token 已不含 'photographic' / 'realistic' ⇒ 这两个词不在表里也不会自剥;
+      //     风格位是中文, 中文那批 ('写实' / '真人' …) 仍在表里 ⇒ 剥词覆盖没缺口。
       'photorealistic', 'photography', 'realism', 'lifelike', 'hyperrealistic',
       'studio photography', 'dslr', 'hdr photo', 'octane render', 'film still', 'movie still', 'anamorphic',
       //   ★ 不含 'film grain' —— 那是【电影感】preset 自己的 token
@@ -486,7 +496,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
       // ── 中文 写实 / 摄影向 ──
       '写实', '写实感', '写实风格', '真人', '实拍', '拟真', '真实感', '真实质感',
       '摄影感', '实景拍摄', '高清摄影', '电影感', '电影风格', '电影剧照', '剧照',
-      // ── 插画 / 线稿 / 平涂 向 (★ 不含 'anime' —— token 自带 'anime-influenced') ──
+      // ── 插画 / 线稿 / 平涂 向 (★ 不含 'anime' —— 本风格就是 2.5D 漫改向, 不是二次元平涂) ──
       'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
       'traditional chinese painting', 'xieyi', 'oil painting', 'gouache', 'line art', 'storyboard art',
       'picture book illustration', 'flat cel shading',
@@ -501,27 +511,33 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //   style-ldr-a / style-ldr-b 的风格串一字未改; style-ldr-c / style-ldr-d 是【人物更 CG 化】那一版;
     //   原文全部存 docs/visual-style-preset-reference-prompts-20261219.md)。
     //   ★ 用户反馈『人物太像真人』⇒ 采用加了风格化/雕塑化措辞的那一版 (ldr-c/d 的 Visual style 段)。
-    //   ★ conflictWords 精选 (AC2): ★ 不含 'cinematic' —— token 自带 'game-cinematic'
-    //     (词边界匹配会把 'game-cinematic' 剥成 'game-'); 也不含 'photographic' / 'film grain'
-    //     (token 自带 'real photographic pores' / '35mm film grain')。
-    slug: 'game_cinematic_cg',
+    //   ★ msg-20261219-004 (返工 · AC1/AC3/AC4):
+    //     ① token 换成【不含全局相冲词】的等义措辞 —— 'game-cinematic' 含 'cinematic' ⇒ 落库那步
+    //        (applyQualityChecklist 的 SLOP 词表) 会把它削成 'game-' ⇒ 落库文本与 provider 实收 token 不一致;
+    //        'real photographic pores' 含 'photographic'、'35mm film grain' 含 'film grain' ⇒ 一并换掉。
+    //     ② slug 'game_cinematic_cg' 含 'cinematic'(电影感的 keyword) ⇒ keywords 路径会被抢 ⇒ slug 改 'game_movie_cg'。
+    //     ③ IP 词 '爱死机' 换成中性描述 '末世工业游戏CG' (PM 口径: IP 词不进产品代码)。
+    slug: 'game_movie_cg',
     label: '游戏电影CG',
-    hint: '爱死机向 / 3D CGI / 脏锈工业 / 青橙对撞 / 胶片颗粒',
-    keywords: ['game_cinematic_cg', '游戏电影CG', '游戏电影 CG', '爱死机', 'game-cinematic cg', '3D CGI 游戏电影'],
-    shotTokens: 'high-budget 3D CGI game-cinematic character render, stylized angular facial proportions, sculpted planes, '
-      + 'clean stylized features, stylized skin shading with sculpted form instead of real photographic pores, volumetric haze, '
-      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm film grain',
-    characterTokens: 'high-budget 3D CGI game-cinematic character render, stylized angular facial proportions, sculpted planes, '
-      + 'clean stylized features, stylized skin shading with sculpted form instead of real photographic pores, volumetric haze, '
-      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm film grain',
+    hint: '3D CGI 游戏电影 / 脏锈工业 / 青橙对撞 / 胶片颗粒',
+    keywords: ['game_movie_cg', '游戏电影CG', '游戏电影 CG', '3D CGI 游戏电影', 'game-movie cg', '末世工业游戏CG'],
+    shotTokens: 'high-budget 3D CGI game-movie character render, stylized angular facial proportions, sculpted planes, '
+      + 'clean stylized features, stylized skin shading with sculpted form instead of photo-real skin pores, volumetric haze, '
+      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm analog grain',
+    characterTokens: 'high-budget 3D CGI game-movie character render, stylized angular facial proportions, sculpted planes, '
+      + 'clean stylized features, stylized skin shading with sculpted form instead of photo-real skin pores, volumetric haze, '
+      + 'scratched and rusted metal surfaces, gritty used-future industrial sci-fi, subtle 35mm analog grain',
     // ★ 同风格安全尾 (逐字取自已认可提示词的 Finish 段)
     suffix: 'mild chromatic aberration, desaturated teal-and-rust palette',
     photorealFamily: false,
     conflictWords: [
-      // ── 写实 / 照片向 (★ 不含 'photographic' / 'cinematic' / 'film grain' —— 都是本预设 token 自带) ──
+      // ── 写实 / 照片向 (★ 004: token 已不含 'photographic' ⇒ 它现在可以安全留在表里) ──
+      //   ★ 表内容与 003 交付时【逐字一致】(do_not_touch: 003 的已实现部分) ——
+      //     本预设的 token 已不含 'photographic' ⇒ 它不在表里也不会自剥。
       'photorealistic', 'photography', 'realistic', 'realism', 'lifelike', 'hyperrealistic',
       'studio photography', 'dslr', 'hdr photo', 'octane render', 'film still', 'movie still', 'anamorphic',
       'cinematic lighting', 'dramatic lighting',
+      //   ★ 不含 'cinematic' / 'film grain' —— 这两个词是【本风格自己的签名】(电影感 + 胶片颗粒), 不是相冲项。
       // ── 插画 / 线稿 / 平涂 向 ──
       'anime', 'manga', 'cartoon', 'comic book', 'halftone', 'watercolor', 'watercolour', 'ink wash',
       'traditional chinese painting', 'xieyi', 'oil painting', 'gouache', 'line art', 'storyboard art',

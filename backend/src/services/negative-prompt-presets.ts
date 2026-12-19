@@ -83,9 +83,11 @@ export const NEGATIVE_PROMPT_PRESETS: NegativePromptPreset[] = [
     //     conflictWords 管“风格位里哪些画风词要剥掉”, 别混用。
     //   ★ 放在表头: 'realistic' 那条的 keywords 含 '写实' / '电影' ⇒ 放在它后面会被抢走
     //     (getPresetByStyle 按数组顺序先命中先赢)。
-    id: 'semi_realistic_2_5d',
-    label: '半写实厚涂',
-    keywords: ['semi_realistic_2_5d', '半写实厚涂', '2.5D 厚涂', '2.5D漫改', '厚涂漫改'],
+    // ★ msg-20261219-004: id / label / keywords 跟着 VISUAL_STYLES 改 (slug 改名 + 中文名去互抢),
+    //   反向词内容一字未动 (反向词不是画风 token ⇒ 不参与相冲词表的剥词)。
+    id: '2_5d_thick_paint',
+    label: '2.5D 漫改',
+    keywords: ['2_5d_thick_paint', '2.5D 漫改', '2.5D漫改', '2.5D 漫改向'],
     prompt:
       'photorealistic photo, photograph, realistic skin pores, 3d render, anime line art, flat cel shading, '
       + 'oil painting on canvas, glossy plastic skin, text, watermark, logo, low quality, extra fingers, bad anatomy',
@@ -94,9 +96,10 @@ export const NEGATIVE_PROMPT_PRESETS: NegativePromptPreset[] = [
     // ★ msg-20261219-003 (AC4): 游戏电影CG (爱死机向) 的反向词。
     //   ★ 刻意【不写】'3d render': 本风格本身就是 3D CGI —— 把 3D 渲染写进反向词 = 自己打自己。
     //     (AC4 的“与本风格相冲的词”三件套里, 3D 渲染对这一条不冲)。
-    id: 'game_cinematic_cg',
+    // ★ msg-20261219-004: id / keywords 跟着 VISUAL_STYLES 改 (slug 改名 + IP 词换中性词); 反向词内容一字未动。
+    id: 'game_movie_cg',
     label: '游戏电影CG',
-    keywords: ['game_cinematic_cg', '游戏电影CG', '游戏电影 CG', '爱死机', 'game-cinematic cg'],
+    keywords: ['game_movie_cg', '游戏电影CG', '游戏电影 CG', '3D CGI 游戏电影', '末世工业游戏CG'],
     prompt:
       'photorealistic photo, real human photo, realistic skin pores, anime, comic, cartoon, painting, '
       + 'line art, flat cel shading, watercolor, plastic skin, extra limbs, text, watermark, logo, bad anatomy',

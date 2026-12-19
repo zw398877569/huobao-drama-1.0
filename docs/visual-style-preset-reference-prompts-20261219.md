@@ -104,3 +104,45 @@ Constraints: stylized 3D CGI character render, game-cinematic, not a photorealis
 3. **中文标签含 '写实' / '厚涂'**：`resolveVisualStyle` 的 keywords 是「按数组顺序先命中先赢」，
    `'写实'`（realistic）和 `'厚涂'`（oil_impasto）都在既有表里 ⇒ 用中文标签当 `drama.style` 会被它们抢走；
    ★ 界面下拉存的是 **slug**（`frontend/app/pages/index.vue` 的 `:value` = `s.slug`）⇒ 正常路径不受影响。
+
+---
+
+## §⑤ 004 返工记录（2026-12-20）：落库自剥 + keywords 互抢 ⇒ 措辞与命名的改动
+
+> ★ msg-20261219-004（003 返工）。003 验收后 QA 用生产函数实跑复现两处**实现偏差**
+> （003 的 AC2「自指不剥」/ AC5「解析唯一」只验了一半）：
+>
+> ① **落库路径自剥** —— 两条预设的 token 自带全局相冲词 ⇒ 落库那步
+>    （`backend/src/agents/tools/storyboard-tools.ts:373/526` 的 `applyQualityChecklist`）
+>    会削掉它们 ⇒ **落库文本与实际发给 provider 的 token 不一致**（库里是脏的）。
+>    实测：`game-cinematic` → `game-`（`cinematic` 在提示词质量清单里）。
+> ② **中文名被既有预设抢** —— `resolveVisualStyle('半写实厚涂')` 返回 `realistic`
+>    —— 因为 `'写实'`（realistic 的 keyword）是 `'半写实厚涂'` 的子串，
+>    而匹配口径是「按 VISUAL_STYLES 遍历顺序先命中先赢」（既有的排在前面）。
+>
+> ⇒ 修法（**只改预设内容，不动两套剥词机制本身**）：token 换【等义措辞】+ slug / label / keywords 去互抢。
+
+### ⑤.1 token 措辞：旧 → 新（等义，画面观感不变）
+
+| 预设 | 旧（003） | 新（004） | 为什么必须换 |
+|---|---|---|---|
+| 半写实厚涂 | `anime-influenced semi-realistic illustration` | `animation-influenced semi-real illustration` | `anime` ⊂ `anime-influenced`（全局词表里的词）；`realistic` ⊂ `semi-realistic` |
+| 半写实厚涂 | `hand-painted surface texture instead of photographic skin` | `painted surface texture instead of photo-real skin` | `photographic` ⊂ 原句；`hand-painted` 还是【水彩】preset 的 keyword |
+| 游戏电影CG | `game-cinematic character render` | `game-movie character render` | ★ `cinematic` 是 SLOP 词 ⇒ **落库那步实测被削成 `game-`** |
+| 游戏电影CG | `instead of real photographic pores` | `instead of photo-real skin pores` | `photographic` ⊂ 原句 |
+| 游戏电影CG | `subtle 35mm film grain` | `subtle 35mm analog grain` | `film grain` ⊂ 原句；`film` 还是【电影感】preset 的 keyword |
+
+★ 上面 ①~⑥ 六篇**原文一字未改**（那是用户已认可的出图输入）；本节记的是【预设 token】为了不被剥词而做的等义改写。
+★ 改写后两条 token 都不含任何全局相冲词（`styleWordLexicon()` 全表 + 提示词质量清单全表，子串判定）⇒ 落库文本与 provider 实收 token 一致。
+
+### ⑤.2 slug / label / keywords 改名（互抢）
+
+| | 旧（003） | 新（004） | 为什么必须换 |
+|---|---|---|---|
+| 厚涂 slug | `semi_realistic_2_5d` | `2_5d_thick_paint` | 旧 slug 含 `realistic`（realistic 的 keyword）⇒ keywords 路径会被抢 |
+| 厚涂 中文名 | `半写实厚涂` | `2.5D 漫改` | `半写实厚涂` 含 `写实`（realistic）与 `厚涂`（oil_impasto）⇒ 中文名一定被抢 |
+| 厚涂 hint | `2.5D 漫改 / 半写实人物 / 厚涂笔触 / 棱角分明的骨相` | `半写实厚涂 / 2.5D 漫改向 / 厚涂笔触 / 棱角分明的骨相` | ★ `半写实厚涂` 挪进 hint（hint 不参与匹配）⇒ 界面照样显示得到 |
+| 游戏CG slug | `game_cinematic_cg` | `game_movie_cg` | 旧 slug 含 `cinematic`（电影感的 keyword） |
+| 游戏CG keyword | `爱死机` | `末世工业游戏CG` | IP 词不进产品代码（PM 口径）⇒ 换中性描述，按中文名搜照样搜得到 |
+
+★ 生产库核对（2026-12-20 只读）：**没有任何剧集在用这两个旧 slug** ⇒ 改名不会让谁的剧集画风掉回写实。

@@ -280,7 +280,7 @@ group('★ qa-20261212-001 自证: 注入漂移 ⇒ 断言必须变红')
 
 check('★ 新增画风预设 folk-horror + 半写实厚涂 + 游戏电影CG（总数 22, 排在末尾 ⇒ 空画风回落仍是写实）',
   Object.keys(nowPresetIdentity).length === 22 && !!nowPresetIdentity['folk-horror']
-  && !!nowPresetIdentity['semi_realistic_2_5d'] && !!nowPresetIdentity['game_cinematic_cg']
+  && !!nowPresetIdentity['2_5d_thick_paint'] && !!nowPresetIdentity['game_movie_cg']
   && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
 check('角色美学 token 常量逐字未改 (do_not_touch)',
   fileAt(base, 'backend/src/constants/character-aesthetics.ts') === readSrc('backend/src/constants/character-aesthetics.ts'))
