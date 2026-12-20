@@ -50,7 +50,7 @@
 - 注入点：`backend/src/routes/characters.ts`（立绘 single + batch）、
   `backend/src/routes/images.ts`（镜头图首/尾帧）、
   `backend/src/agents/tools/storyboard-tools.ts`（**拆解期镜头图** imagePrompt 的角色永久外貌块）。
-- ★ **视频链路不动**：同一文件里的 `charRoles`（videoPrompt 拼接）一个字没改。
+- ★ **视频链路（2026-12-20 起不再“不动”）**：`charRoles`（videoPrompt 拼接）现在**也**走非人豁免（msg-20261220-001 修的就是这条不对称：原先只有 image 侧豁免 ⇒ 非人角色在视频提示词里照样被注入人骨相 token） ⇒ 两条链路都调 `backend/src/utils/character-aesthetic-gate.ts` 的 `decideCharacterAestheticTokens()`（内部委托既有的 `decidePortraitAesthetic()` ⇒ 豁免语义全项目只此一处） ★ 两处的 **escape 行为仍然不同**（image 侧不 escape / video 侧 `escapeXml`）—— 刻意不统一（统一会改既有落库文本）。
 - 不动：19 个画风预设与其安全尾、024 组 B「按画风重刷提示词」、组 D② 拆解期写实词清理、
   027 负面词通道、028 年龄锚点拆分、配音链路、角色原文与库里任何其它字段。
 - 不自动重生成任何存量角色图 / 镜头图（重生成要扣费，由用户自己决定）。

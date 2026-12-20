@@ -185,12 +185,20 @@ check('AC2 024 的镜头图画风取值行没动 (024 单不回归)',
   imgRouteSrc.includes('isShotFrame ? resolveDramaCharacterAesthetic(body) : null'))
 
 const sbToolsSrc = readSrc('backend/src/agents/tools/storyboard-tools.ts')
-check('AC1 拆解期镜头图 (imagePrompt) 逐角色豁免',
-  sbToolsSrc.includes('const charAestheticTokens = c.isNonHuman ?') && sbToolsSrc.includes('charAestheticTokens ?'))
-check('AC5 视频链路 (videoPrompt/charRoles) 一个字没动',
-  !/const charRoles = charRefs\.map\(c => \{[\s\S]{0,400}isNonHuman/.test(sbToolsSrc))
+// ★ msg-20261220-001: 豁免判定抽成【共用判定】(resolveCharacterAestheticTokens) —— image / video 两条链路都调它。
+//   ⇒ 本文件这两条源码核对随之改口径 (改动内容/原因逐条列在 DEV_to_PM_msg-20261220-001.json)。
+check('AC1 拆解期镜头图 (imagePrompt) 逐角色豁免 —— 走共用判定',
+  sbToolsSrc.includes('decideCharacterAestheticTokens(characterAestheticTokens, c.isNonHuman, c.name)')
+  && sbToolsSrc.includes('aesthetic.tokens ?'))
+check('AC5 视频链路 (videoPrompt/charRoles) 现在也走【同一个】共用判定 ★ msg-20261220-001 修的就是这条不对称',
+  /const charRoles = charRefs\.map\(c => \{[\s\S]{0,400}decideCharacterAestheticTokens\(characterAestheticTokens, c\.isNonHuman, c\.name\)/.test(sbToolsSrc)
+  && !sbToolsSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').includes('isNonHuman ?'))
+// ★ msg-20261220-001: storyboard-tools 现在【import 了】角色美学闸门模块 ——
+//   两条链路共用同一个非人豁免判定 (这正是本单要修的) ⇒ 029 当年那条『闸门模块没被牵动』
+//   的源码核对随之改口径: 闸门逻辑本身没改 (只是被引用 + 新增一个委托入口), 改动见回执。
 check('AC5 do_not_touch: 负面词通道 / 年龄锚点 没被牵动',
-  !sbToolsSrc.includes('character-aesthetic-gate') && !charRouteSrc.includes('age-anchor') === false)
+  !charRouteSrc.includes('age-anchor') === false
+  && /import \{[^}]*decideCharacterAestheticTokens[^}]*\} from '\.\.\/\.\.\/utils\/character-aesthetic-gate'/.test(sbToolsSrc))
 
 const legacySrc = readSrc('backend/src/utils/shot-aesthetic-injection.ts')
 check('AC5 024 的旧模块保持原样 (024 断言仍绿)', legacySrc.includes('injectCharacterAestheticIntoPrompt')

@@ -16,6 +16,8 @@ import { now } from '../../utils/response'
 import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../../utils/task-logger'
 import { getPresetByStyle, getStylePreset } from '../../services/negative-prompt-presets'
 import { getCharacterAestheticTokens } from '../../constants/character-aesthetics'
+// ★ msg-20261220-001: decideCharacterAestheticTokens = 逐角色非人豁免的【单一事实源】(image / video 两条链路共用)
+import { decideCharacterAestheticTokens } from '../../utils/character-aesthetic-gate'
 // Import scene intention analysis function and templates
 import { analyzeSceneIntentionForScene } from '../scene-intention'
 import { applyQualityChecklist } from '../../services/prompt-quality'
@@ -1024,9 +1026,17 @@ export async function runGenerateShotPrompts(params: {
             return '人物'
           })()
         // ★ msg-20261208-029: 非人角色豁免 (默认关) —— 标记为非人的角色不注入角色美学正向 token。
-        //   ★ 只作用【镜头图 imagePrompt】这一条链路; 同文件的 videoPrompt (charRoles) 一个字没动。
-        const charAestheticTokens = c.isNonHuman ? '' : characterAestheticTokens
-        return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${charAestheticTokens ? '，' + charAestheticTokens : ''}`
+        //   ★ msg-20261220-001: 豁免判定抽成【共用判定】(decideCharacterAestheticTokens) ——
+        //     image / video 两条链路都调它 (别在两条链路里各写一份内联的非人判断)。
+        //   ★ 两侧的 escape 行为保持原样 (image 侧不 escape / video 侧 escapeXml) —— 本判定只管【要不要注入 token】。
+        const aesthetic = decideCharacterAestheticTokens(characterAestheticTokens, c.isNonHuman, c.name)
+        // ★ msg-20261220-001 AC6: 被豁免时留一行 flow-log (角色名 + 链路 + 被豁免的 token) ⇒ 排查不用读代码。
+        if (aesthetic.reason === 'character-marked-non-human' && characterAestheticTokens) {
+          logTaskWarn('StoryboardTool', 'nonhuman-aesthetic-exempted', {
+            character: c.name, chain: 'image', tokens: characterAestheticTokens,
+          })
+        }
+        return `${c.name}永久外貌(年龄/脸型/发色/体型/服装,仅参考角色立绘,不重复 plot 道具/高潮动作):${look}${aesthetic.tokens ? '，' + aesthetic.tokens : ''}`
       }).join('；')
 
       // 场景参考图
@@ -1087,7 +1097,17 @@ export async function runGenerateShotPrompts(params: {
       //   plot_state 来源改走 sp.video_prompt_plot_state (planner LLM 输出)
       const charRoles = charRefs.map(c => {
         const look = c.appearancePermanent || c.description || c.personality || '人物'
-        return `${escapeXml(c.name)}永久外貌(年龄/脸型/发色/体型/服装,仅参考立绘不重复 plot 道具/高潮动作):${escapeXml(look)}${characterAestheticTokens ? '，' + characterAestheticTokens : ''}`
+        // ★ msg-20261220-001: video 侧补上与 image 侧【同一个】非人豁免判定 (共用判定, AC3) ——
+        //   改动前这条链路没有 isNonHuman 判断 ⇒ 非人角色在视频提示词里照样被注入人骨相 token。
+        //   ★ escape 行为保持原样 (video 侧仍 escapeXml) —— 不与 image 侧统一 (AC4)。
+        const aesthetic = decideCharacterAestheticTokens(characterAestheticTokens, c.isNonHuman, c.name)
+        // ★ msg-20261220-001 AC6: 被豁免时留一行 flow-log (角色名 + 链路 + 被豁免的 token)。
+        if (aesthetic.reason === 'character-marked-non-human' && characterAestheticTokens) {
+          logTaskWarn('StoryboardTool', 'nonhuman-aesthetic-exempted', {
+            character: c.name, chain: 'video', tokens: characterAestheticTokens,
+          })
+        }
+        return `${escapeXml(c.name)}永久外貌(年龄/脸型/发色/体型/服装,仅参考立绘不重复 plot 道具/高潮动作):${escapeXml(look)}${aesthetic.tokens ? '，' + aesthetic.tokens : ''}`
       }).join('；')
       const charRolesPrefix = charRoles ? `${charRoles}. ` : ''
       // V2 治本: integrated 段在 permanent (LLM 决定) + plot_state (LLM 决定) 之间物理分隔

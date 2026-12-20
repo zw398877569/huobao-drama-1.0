@@ -196,3 +196,24 @@ export function ensureAestheticTokensInShotPrompt(
     text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}`,
   }
 }
+
+/**
+ * ★ msg-20261220-001: 角色美学 token 的【逐角色非人豁免】判定 —— 单一事实源。
+ *
+ *   拆解期的两条链路都调它:
+ *     · 镜头图 imagePrompt 的 charDesc 段
+ *     · 视频 videoPrompt 的 charRoles 段
+ *   ★ 改动前: 只有 image 侧写了内联的非人判断, video 侧没有 ⇒ 非人角色在视频提示词里
+ *     照样被注入人骨相 token (两侧不对称 = 隐患)。
+ *   ★ 实现直接【委托 decidePortraitAesthetic】—— 豁免语义全项目仍然只此一处,
+ *     这里只提供一个【链无关】的入口名 (原来那个名字带 Portrait, 用在视频链路上会误导)。
+ *   ★ 本函数只管【要不要注入 token】; 两侧的 escape 行为 (image 不 escape / video escapeXml)
+ *     保持原样, 不在本单范围内 (AC4)。
+ */
+export function decideCharacterAestheticTokens(
+  tokens: string,
+  isNonHuman?: boolean | null,
+  name?: string,
+): AestheticGateDecision {
+  return decidePortraitAesthetic(tokens, isNonHuman, name)
+}
