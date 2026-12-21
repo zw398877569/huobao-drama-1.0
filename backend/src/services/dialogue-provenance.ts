@@ -84,6 +84,25 @@ export function parseScriptBlocks(script: string): ScriptBlock[] {
   return blocks
 }
 
+/**
+ * ★ [piweb] msg-20261221-009: 机位 / 景别 / 运镜 / 字幕类"说话人标签"。
+ *
+ * 【为什么需要】(实测 drama 39 / ep46, 2026-12-21)
+ *   剧本为了写清机位，会写成 `过肩：老陈的侧脸在画面前景，…虚化到看不清五官。`（带冒号）
+ *   ⇒ 平铺解析按「说话人：台词」认成台词 ⇒ 44 字被算进【剧本台词总字数】
+ *   ⇒ 模型只输出真台词 57 字 ⇒ 覆盖率 57% < 80% 阈值 ⇒ step2 连试 3 次全被判违规 (整集卡死)。
+ *   ★ 这些词在任何剧本里都不是角色名（角色名单匹配优先，本表只兜底未知说话人）。
+ *   ★ 旁白 / 画外 不在表内 —— 它们是正经的台词来源。
+ */
+export const SHOT_DIRECTION_LABELS = new Set<string>([
+  '过肩', '过肩镜', '过肩镜头', '反打', '正反打', '越轴',
+  '特写', '大特写', '近景', '中景', '中近景', '中远景', '远景', '全景', '大全景', '远景镜', '空镜', '空镜头',
+  '主镜', '主观', '主观镜头', '视角', '俯拍', '仰拍', '俯视', '仰视', '平视', '航拍', '鸟瞰', '跟拍', '手持',
+  '推', '推近', '拉', '拉远', '摇', '摇镜', '移', '移镜', '升降', '镜头', '镜头推进', '镜头拉远', '变焦',
+  '转场', '闪回', '回忆', '插入', '切入', '切', '跳切', '硬切', '淡入', '淡出', '黑场', '定格', '慢动作', '快切', '加速', '延时',
+  '字幕', '贴字', '文字', '蒙太奇', '分屏', '构图', '竖构图', '横构图', '前景', '中景层', '背景',
+])
+
 /** 这一行是不是"真台词行": 说话人是本剧角色 / 粗体包裹 / 正文以状态括号开头 */
 function isConfidentDialogue(raw: string, sp: { speaker: string; text: string } | null, names: Set<string>): boolean {
   if (!sp) return false
@@ -149,6 +168,13 @@ export function buildScriptProvenance(script: string, characterNames: string[]):
     } else if (!sp) {
       // ★ 整行都不是『角色：台词』形式 → 画面描述/旁白 (markdown 标题与表格行也在此列, 但它们太短, 不会被匹配上)
       isDialogue = false
+      label = shotNumber !== null ? `第 ${shotNumber} 镜画面描述` : '剧本画面描述'
+    } else if (sp && !names.has(stripSpace(sp.speaker)) && SHOT_DIRECTION_LABELS.has(stripSpace(sp.speaker))) {
+      //   ★ 角色名单优先：万一真有个角色叫这类词，仍按台词算（只在"未知说话人"时才当机位提示）
+      // ★ [piweb] msg-20261221-009: 机位/景别提示（`过肩：…` / `特写：…` / `字幕：…`）不是台词
+      //   —— 台词行之后夹着的机位提示也要剔掉（之前只处理"第一条台词之前的描述"）
+      isDialogue = false
+      //   label 保持与"普通画面描述"完全一致 —— 下游按 label 匹配泄漏出处 (断言/报错文案), 不能加后缀
       label = shotNumber !== null ? `第 ${shotNumber} 镜画面描述` : '剧本画面描述'
     } else if (shotNumber !== null && blockHasDialogue && i < blockFirstDialogue) {
       // ★ 块里有真台词行, 而这行排在它前面 → 这行是画面描述 (例: '前景：门牌「42」…')
