@@ -15,6 +15,8 @@ import { assertVoiceInLibrary } from '../../services/voice-library.js'
 import { loadVoiceLibrary } from '../../services/voice-library-db.js'
 // ★ [piweb] msg-20261221-001: 音色性别硬闸门（老陈=男性 却被配了女声 事故的治本修复）
 import { decideVoiceGenderGuard } from '../../utils/voice-gender-guard.js'
+// ★ [piweb] msg-20261221-004: agent 提示词只给精选音色（库里可以更多，供前端手工挑）
+import { filterCuratedVoices } from '../../services/voice-catalog-curated.js'
 import { extractGenderTrait } from '../../utils/gender-guard.js'
 // ★ Sprint 47 T10 (PM msg-20261115-188): 试听样本的实测特征 (语速/音高/停顿)
 import {
@@ -67,7 +69,8 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       //   voice_id 写进 characters.voice_style (后面配音时才炸)。
       //   → 现在统一走 loadVoiceLibrary: 库里没有就是没有, 不编造; 上面 assign_voice 还有白名单校验兜底
       const library = loadVoiceLibrary(provider)
-      const voices = library.map((v) => ({
+      // ★ [piweb] msg-20261221-004: 只把精选音色给 agent（全量 597 会让提示词涨到 ~40KB）
+      const voices = filterCuratedVoices(library).map((v) => ({
         id: v.id,
         name: v.name,
         gender: v.gender,

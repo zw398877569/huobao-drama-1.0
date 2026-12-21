@@ -10,6 +10,8 @@ import {
   parseVoiceRows, buildVoiceGuide, sanitizeForeignVoiceNames, upsertVoiceGuide,
   type VoiceLibraryEntry,
 } from './voice-library.js'
+// ★ [piweb] msg-20261221-004: 注入提示词的音色清单只取精选（全量 597 会撑爆 prompt）
+import { filterCuratedVoices } from './voice-catalog-curated.js'
 
 /** 读当前 provider 的音色清单 */
 export function loadVoiceLibrary(provider: string): VoiceLibraryEntry[] {
@@ -38,7 +40,7 @@ export function getEpisodeAudioProvider(episodeId: number): string {
  */
 export function buildVoiceAssignerInstructions(rawInstructions: string, episodeId: number): string {
   const provider = getEpisodeAudioProvider(episodeId)
-  const voices = loadVoiceLibrary(provider)
+  const voices = filterCuratedVoices(loadVoiceLibrary(provider))
   const guide = buildVoiceGuide(voices)
   const sanitized = sanitizeForeignVoiceNames(rawInstructions)
   return upsertVoiceGuide(sanitized, guide)
