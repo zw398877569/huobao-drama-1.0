@@ -80,6 +80,12 @@ console.log('\n[D 接线]')
   const PAGE = read('frontend/app/pages/drama/[id]/episode/[episodeNumber].vue')
   check('前端有「格式化（不改原文）」按钮', PAGE.includes('格式化（不改原文）'))
   check('前端有预览弹窗 + 一键填待确认', PAGE.includes('fillPendingSpeakers') && PAGE.includes('applyFormat'))
+  // ★ 2026-12-21 事故: 第一次只加了 script 里的状态/处理函数, **template 里的弹窗没插进去** ⇒
+  //   点按钮后端 200 了但界面"没反应"。这里补上"弹窗真的在 template 里"的断言。
+  check('★ 预览弹窗真的在 template 里（v-if + modal-overlay + 绑 formatPreview）',
+    /v-if="formatDialog"[\s\S]{0,400}modal-overlay/.test(PAGE) && /v-model="formatPreview"/.test(PAGE))
+  check('★ 弹窗有「应用（写入剧本）」按钮', PAGE.includes('applyFormat">应用'))
+  check('按钮文案与 title 都表明「不改原文」', PAGE.includes('格式化（不改原文）') && PAGE.includes('不改原文'))
   check('前端配音空态指向「格式化」', /没有「角色：台词」行/.test(PAGE))
   const AGENTS_FE = read('frontend/app/composables/useEpisodeAgents.ts')
   check('拆解前前端二次确认（带 allow_no_dialogue）', AGENTS_FE.includes('countScriptDialogueLines') && AGENTS_FE.includes('allow_no_dialogue'))
