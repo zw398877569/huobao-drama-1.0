@@ -203,15 +203,21 @@ const ALLOWED_BACKEND = [
   'backend/src/db/migrations/manual-2026-12-08-character-aliases.sql',
   'backend/src/db/schema.ts',
   'backend/src/routes/characters.ts',
+  // ★ [piweb] msg-20261221-008: 拆解链路有意接入别名（剧本说话人 → 角色匹配；
+  //   只用于匹配/规范化送进提示词的说话人标签，不写进任何生图/视频/配音 prompt）
+  'backend/src/services/storyboard-planner-service.ts',
   'backend/src/services/tts-concat.ts',
   'backend/src/utils/character-alias.ts',
 ]
-check('backend 里提到别名的文件只有那 6 个 (别名不进任何生成链路)',
+check('backend 里提到别名的文件只有那 7 个 (别名不进任何生成链路)',
   JSON.stringify(backendAliasFiles) === JSON.stringify(ALLOWED_BACKEND), backendAliasFiles)
 
 const feAliasFiles = gitOut("grep -rli --include='*.vue' --include='*.ts' 'alias' frontend/app").split('\n').filter(Boolean)
-check('前端只有角色编辑页提到别名',
-  feAliasFiles.length === 1 && feAliasFiles[0].indexOf('characters/[id].vue') > 0, feAliasFiles)
+// ★ [piweb] msg-20261221-008: 剧集页（提取页）也加了「编辑角色（改名+别名）」入口 ⇒ 允许 2 个文件
+check('前端只有角色编辑页 + 剧集提取页提到别名',
+  feAliasFiles.length === 2
+    && feAliasFiles.some(f => f.indexOf('characters/[id].vue') > 0)
+    && feAliasFiles.some(f => f.indexOf('episode/[episodeNumber].vue') > 0), feAliasFiles)
 check('前端别名没有跟着生成请求走 (生成/试听调用里不含别名)',
   !/(generateImage|voiceSample|generate-voice-sample|batchImages)[\s\S]{0,120}alias/i.test(PAGE_SRC))
 
