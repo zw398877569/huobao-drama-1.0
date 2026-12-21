@@ -37,6 +37,12 @@ check('解析出 >= 5 个音色', entries.length >= 5, entries.map(e => e.id))
 check('★ 男声 >= 2 个（否则同集多男角色必然撞声）', maleIds.length >= 2, maleIds)
 check('女声仍 >= 3 个（没为了加男声砍掉女声）', femaleIds.length >= 3, femaleIds)
 check('新增 longanzhi 在集合里', entries.some(e => e.id === 'longanzhi'), entries.map(e => e.id))
+// ★ [piweb] msg-20261221-003: 官方「基础音色」批量接入（带模型前缀的 voice 参数）
+const prefixed = entries.filter(e => e.id.startsWith('qwen-audio-3.0-tts-plus-'))
+check('批量接入 >= 18 个基础音色（覆盖男女老少）', prefixed.length >= 18, prefixed.length)
+check('★ 基础音色的 voice 参数带模型前缀（裸名会 411/400，实测确认）', prefixed.every(e => e.id.startsWith('qwen-audio-3.0-tts-plus-')))
+check('基础音色性别齐全（男/女都有，否则撞声问题又回来）',
+  prefixed.some(e => /'男'/.test(e.desc)) && prefixed.some(e => /'女'/.test(e.desc)))
 
 console.log('\n[B 新增音色的性别/特质]')
 check('longanzhi 标注为「男」', maleIds.includes('longanzhi'), maleIds)

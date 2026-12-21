@@ -28,6 +28,31 @@ const BAILIAN_AUDIO_VOICES = [
   //   但实测 longanzhi / longanqian / longanlingxi / longanhuan_v3.6 也能跑；longanzhi 性别/特质有官方文档佐证）。
   //   探测方法见 claude-memory/projects/huobao-drama-voice-tts-chain.md。
   { voiceId: 'longanzhi', voiceName: '龙安智', description: ['睿智轻熟男', '男', '中文普通话'], language: '中文' },
+  // ★ [piweb] msg-20261221-003: 「qwen-audio-3.0-tts-plus 基础音色」批量接入（用户提供的官方 Excel，共 597 个，男178/女418）。
+  //   ★ voice 参数格式：**必须带模型前缀** `qwen-audio-3.0-tts-plus-<音色名>`（裸名会是 411 / 400，实测确认）。
+  //   ★ 这里只精选 21 个：覆盖 男/女 × 老(60-72)/中(40-55)/青(30-39)/壮(20-29)/童(5-15) + 特质去重。
+  //     全 597 个塞进 list_voices 会让 agent 提示词膨胀 ~40KB（成本/稳定性双输）⇒ 需要更多时按同一格式手动追加即可。
+  { voiceId: 'qwen-audio-3.0-tts-plus-longxianshuohui', voiceName: '龙弦朔晖', description: ['激昂朗诵音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longlingzhixing', voiceName: '龙岭芷杏', description: ['浑厚沉稳音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longliannirong', voiceName: '龙涟霓蓉', description: ['平稳陈述音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyuzhihe', voiceName: '龙羽芷荷', description: ['客观冷静音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyingsongliu', voiceName: '龙莹松柳', description: ['爽朗利落音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longzhengyaohe', voiceName: '龙筝瑶鹤', description: ['亢奋激昂音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longlanyufu', voiceName: '龙岚煜芙', description: ['温柔亲和音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longnixiulian', voiceName: '龙霓岫涟', description: ['内敛含蓄音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longxilingxuan', voiceName: '龙溪凌璇', description: ['不满犀利音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyanchelin', voiceName: '龙焱澈琳', description: ['激动振奋音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longxuanyixiao', voiceName: '龙暄漪霄', description: ['二次元活力音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyuhongche', voiceName: '龙羽鸿澈', description: ['神秘术士音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longhongfuxiu', voiceName: '龙鸿芙岫', description: ['标准播音音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longxinzhenghe', voiceName: '龙昕筝荷', description: ['温柔坚韧音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longlinjinying', voiceName: '龙琳瑾樱', description: ['耐心温和音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyixuanjun', voiceName: '龙漪暄珺', description: ['成熟沉稳音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longcanzhuyue', voiceName: '龙璨竹月', description: ['平实质朴音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longrongzhihe', voiceName: '龙蓉芷荷', description: ['电台质感音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longfengyueyao', voiceName: '龙风月瑶', description: ['直爽利落音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longjufuhe', voiceName: '龙菊芙荷', description: ['呆萌软糯音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longzhiluyan', voiceName: '龙芷露妍', description: ['直播带货音', '女', '中文'], language: '中文' },
 ]
 
 /**
