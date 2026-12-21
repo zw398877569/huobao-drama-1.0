@@ -13,6 +13,9 @@ import { generateTTS } from '../../services/tts-generation.js'
 // ★ Sprint 47 T4 (PM msg-20261115-188): 音色清单 (list_voices + assign_voice 的白名单校验)
 import { assertVoiceInLibrary } from '../../services/voice-library.js'
 import { loadVoiceLibrary } from '../../services/voice-library-db.js'
+// ★ [piweb] msg-20261221-001: 音色性别硬闸门（老陈=男性 却被配了女声 事故的治本修复）
+import { decideVoiceGenderGuard } from '../../utils/voice-gender-guard.js'
+import { extractGenderTrait } from '../../utils/gender-guard.js'
 // ★ Sprint 47 T10 (PM msg-20261115-188): 试听样本的实测特征 (语速/音高/停顿)
 import {
   analyzeAudioFeatures, formatAudioFeatures, cacheAudioFeatures, getCachedAudioFeatures,
@@ -128,6 +131,37 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       const [charRow] = db.select().from(schema.characters)
         .where(eq(schema.characters.id, character_id)).all()
       const charName = charRow?.name || `角色${character_id}`
+
+      // ★ [piweb] msg-20261221-001: 【性别硬闸门】—— 2026-12-21 实测「老陈（男性）被配龙安灵心（女声）」
+      //   原来这里只校验白名单，性别完全没人管；现在男↔女不匹配直接拒绝，把原因交回 agent 让它重选。
+      //   ① 角色性别：permanent_traits 的 gender 维度（档案里有「男性/女性/中性」）
+      //   ② 音色性别：音色库 entry 的 gender（'男声'|'女声'|'中性'，由 inferVoiceGender 推断）
+      //   中性 / 非人 / 判不出 ⇒ 放行（判不出时留 WARN，不阻断整批分配）
+      const voiceEntry = library.find((v) => v.id === voice_id)
+      const genderGuard = decideVoiceGenderGuard({
+        characterGender: extractGenderTrait(charRow?.permanentTraits),
+        voiceGender: voiceEntry?.gender,
+        characterName: charName,
+        voiceName: voiceEntry?.name || voice_id,
+      })
+      if (genderGuard.warn) {
+        logTaskWarn('VoiceTool', 'assign-gender-guard-warn', {
+          episodeId, dramaId, characterId: character_id, charName,
+          voiceId: voice_id, reason: genderGuard.reason,
+          hint: '性别判不出 ⇒ 放行；补全角色 permanent_traits.gender 可让闸门生效',
+        })
+      }
+      if (!genderGuard.ok) {
+        logTaskWarn('VoiceTool', 'assign-gender-mismatch-rejected', {
+          episodeId, dramaId, characterId: character_id, charName,
+          voiceId: voice_id, voiceName: voiceEntry?.name,
+          characterGender: extractGenderTrait(charRow?.permanentTraits),
+          voiceGender: voiceEntry?.gender,
+          reason: genderGuard.reason,
+          hint: '男角色配女声/女角色配男声 ⇒ 拒绝并交回 agent 重选（不落库、不生成试听样本）',
+        })
+        return { ok: false, error: genderGuard.reason }
+      }
       const sampleText = (sample_text || '').trim() || `你好，我是${charName}。很高兴认识你，这是我的声音试听。`
 
       let voiceSampleUrl: string | null = null

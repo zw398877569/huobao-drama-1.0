@@ -165,6 +165,14 @@ export function buildVoiceGuide(voices: VoiceLibraryEntry[]): string {
   lines.push('  ★ 只能从下面这份清单里选; 清单外的 voice_id 一律【不存在】(别的平台的音色名在当前库里也【不存在】)。')
   lines.push('  ★ 挑的时候看中文名 + 特征描述 (例如"傲娇御姐""憨憨萌兽""花甲奶奶"都是库里真实存在的音色)。')
   lines.push('  ★ 上文示例里出现的 〈音色〉 占位符 = 用下面清单里的真实音色替换。')
+  // ★ [piweb] msg-20261221-001: 性别硬规则（运行时注入 ⇒ DB 里的自定义 prompt 也能拿到，不需要用户再点"恢复默认"）
+  //   事故: 老陈（permanent_traits.gender=男性）被配了「龙安灵心」(女声) ⇒ 配音听起来是女声。
+  //   现在 assign_voice 里还有一道硬闸门兜底（不匹配直接拒绝），这里写清口径让模型一开始就选对。
+  lines.push('')
+  lines.push('  ★★ 性别硬规则 (必守): 男性角色【只能】选「男声」; 女性角色【只能】选「女声」。')
+  lines.push('     · 每个音色后面标了性别 (男声/女声/中性) —— 按角色的 permanent_traits.gender 对号入座。')
+  lines.push('     · 中性 / 非人 (宠物、机械、无性别) ⇒ 男声女声都可以, 但 reason 里要说明理由。')
+  lines.push('     · 违反这条会被 assign_voice 直接【拒绝】并报错 (你得重新挑一个性别匹配的音色再调一次)。')
   lines.push('')
   for (const v of voices) {
     lines.push(`  · ${v.name} (${v.id}) — ${v.gender} · ${v.traits || v.description}`)
