@@ -46,6 +46,8 @@ import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDura
 import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers, splitSpeakerLine } from './dialogue-preservation.js'
 // ★ [piweb] msg-20261221-008: 别名参与「说话人 → 角色」匹配（改名不改剧本也能对上）
 import { collectCharacterMatchNames, canonicalSpeakerName } from '../utils/character-alias.js'
+// ★ [piweb] msg-20261221-011: 短剧本不再用硬编码 100s 目标时长 (会逼模型把动作拆碎凑时长)
+import { auditShotPlanDuration, deriveTargetDurationFromScript } from './target-duration-estimator.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -615,8 +617,29 @@ export async function runStep1(opts: {
 
   const systemPrompt = tpl.step1.systemPrompt
 
+  // ★ [piweb] msg-20261221-011: 用户没手工设目标时长时, 按剧本长度推导 ——
+  //   旧口径硬编码兜底 100s ⇒ 1 场 17 行的短剧本被拆成 31 镜 (实测算出应为 38s / 6 镜)。
+  //   ★ 推导值 clamp 到 [12, 100], 上限 = 老默认值 ⇒ 长剧本【完全不变】。
+  const derivedTarget = deriveTargetDurationFromScript(
+    ctx.script,
+    collectCharacterMatchNames(ctx.characters as any[]),
+    (ctx.scenes || []).length,
+  )
+  const effectiveTargetDuration = ctx.targetDuration ?? derivedTarget.seconds
+  logTaskProgress('StoryboardPlanner', 'step1-target-duration', {
+    episodeId,
+    source: ctx.targetDuration != null ? 'episode-setting' : 'derived-from-script',
+    targetDuration: effectiveTargetDuration,
+    scriptChars: derivedTarget.scriptChars,
+    dialogueChars: derivedTarget.dialogueChars,
+    sceneCount: derivedTarget.sceneCount,
+    hint: ctx.targetDuration != null
+      ? '用户在剧集里手工设了目标时长'
+      : '按剧本长度推导 (台词 4.5 字/秒 + 描述 18 字/秒 + 每场 6s 地板, clamp 12~100)',
+  })
+
   const userPrompt = JSON.stringify({
-    targetDuration: ctx.targetDuration ?? 100,
+    targetDuration: effectiveTargetDuration,
     ctx: {
       script: ctx.script.slice(0, 8000),
       scenes: ctx.scenes,
@@ -628,18 +651,42 @@ export async function runStep1(opts: {
     },
   }, null, 2)
 
-  const result = await callLLMJson(finalConfig, systemPrompt, userPrompt, tpl.step1.schema as z.ZodType<z.infer<typeof Step1Schema>>, {
-    ctx: { dramaId, episodeId, step: 'step1' },
-    salvage: (parsed) => {
-      if (!parsed || typeof parsed !== 'object') return parsed
-      const obj = parsed as Record<string, unknown>
-      if (Array.isArray(obj.shot_plan)) {
-        const { shot_plan: salvagedPlan } = salvageShotPlanArray(obj.shot_plan, { episodeId })
-        return { ...obj, shot_plan: salvagedPlan }
-      }
-      return parsed
+  const callStep1Once = async (extraHint?: string) => callLLMJson(
+    finalConfig,
+    extraHint ? `${systemPrompt}\n\n★★ 上一次拆解不合格 (必须修正):\n${extraHint}` : systemPrompt,
+    userPrompt,
+    tpl.step1.schema as z.ZodType<z.infer<typeof Step1Schema>>,
+    {
+      ctx: { dramaId, episodeId, step: 'step1' },
+      salvage: (parsed) => {
+        if (!parsed || typeof parsed !== 'object') return parsed
+        const obj = parsed as Record<string, unknown>
+        if (Array.isArray(obj.shot_plan)) {
+          const { shot_plan: salvagedPlan } = salvageShotPlanArray(obj.shot_plan, { episodeId })
+          return { ...obj, shot_plan: salvagedPlan }
+        }
+        return parsed
+      },
     },
-  })
+  )
+
+  let result = await callStep1Once()
+
+  // ★ [piweb] msg-20261221-011: 时长/镜数体检 —— 超出 targetDuration 太多就【带反馈重出一次】
+  //   (实测 drama40/ep47: 剧本 585 字 / 台词 233 字 ⇒ 应为 ~71s, 模型却拆出 31 镜 Σ141s)
+  //   ★ 只重试 1 次; 仍不合规 → 照常落库 + 告警 (绝不因为时长判 step1 失败)
+  for (let attempt = 0; attempt < 1; attempt++) {
+    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration)
+    logTaskProgress('StoryboardPlanner', 'step1-duration-audit', {
+      episodeId, attempt: attempt + 1, ...audit,
+    })
+    if (audit.ok) break
+    result = await callStep1Once(audit.hint)
+  }
+  {
+    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration)
+    logTaskProgress('StoryboardPlanner', 'step1-duration-audit-final', { episodeId, ...audit })
+  }
 
   // ★ Sprint 33 T2 (PM msg-20261103-140): 校验层后处理 ——
   //   过渡镜 duration 强制 2s (不靠 LLM) + shot_number 连续 1..N + total_duration 重算成片真实总长。
