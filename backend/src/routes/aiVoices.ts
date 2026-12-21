@@ -8,6 +8,8 @@ import { eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, badRequest, now } from '../utils/response.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
+// ★ [piweb] msg-20261221-002: 补种音色时留日志（方便排查「新音色为什么没出现」）
+import { logTaskProgress } from '../utils/task-logger.js'
 
 const app = new Hono()
 
@@ -20,6 +22,12 @@ const BAILIAN_AUDIO_VOICES = [
   { voiceId: 'longanlufeng', voiceName: '龙安鲁风', description: ['明亮开朗音', '男', '中文普通话'], language: '中文' },
   { voiceId: 'longanlingxi', voiceName: '龙安灵希', description: ['可爱甜美音', '女', '中文普通话'], language: '中文' },
   { voiceId: 'longanhuan_v3.6', voiceName: '龙安欢', description: ['温暖音', '女', '中文普通话'], language: '中文' },
+  // ★ [piweb] msg-20261221-002: 补一个【男声】—— 2026-12-21 实测：原来 4 个音色里只有 longanlufeng 是男声，
+  //   同一集出现 2+ 个男角色时必然撞声（drama37 的老陈/铁门后的声音/兽医 全被配成同一个）。
+  //   这条是重新探测出来的可用音色（官方清单 qwen-audio-3.0-tts-plus 段只列了 2 个，
+  //   但实测 longanzhi / longanqian / longanlingxi / longanhuan_v3.6 也能跑；longanzhi 性别/特质有官方文档佐证）。
+  //   探测方法见 claude-memory/projects/huobao-drama-voice-tts-chain.md。
+  { voiceId: 'longanzhi', voiceName: '龙安智', description: ['睿智轻熟男', '男', '中文普通话'], language: '中文' },
 ]
 
 /**
@@ -27,11 +35,15 @@ const BAILIAN_AUDIO_VOICES = [
  * 幂等: 只要已有任意 provider=bailian 行就跳过, 不会重复插入。
  */
 function ensureBailianVoices() {
-  const existing = db.select({ id: schema.aiVoices.id }).from(schema.aiVoices)
+  // ★ [piweb] msg-20261221-002: 原来是「库里已有任意 bailian 行就整体跳过」⇒ 以后往固定集合里加音色，
+  //   老库永远拿不到（要么手工 SQL，要么删表重种）。改成【按 voice_id 补缺失】，幂等且能自动升级。
+  const existing = db.select({ voiceId: schema.aiVoices.voiceId }).from(schema.aiVoices)
     .where(eq(schema.aiVoices.provider, 'bailian')).all()
-  if (existing.length > 0) return
+  const have = new Set(existing.map(r => String(r.voiceId)))
+  const missing = BAILIAN_AUDIO_VOICES.filter(v => !have.has(v.voiceId))
+  if (!missing.length) return
   const ts = now()
-  db.insert(schema.aiVoices).values(BAILIAN_AUDIO_VOICES.map(v => ({
+  db.insert(schema.aiVoices).values(missing.map(v => ({
     voiceId: v.voiceId,
     voiceName: v.voiceName,
     description: JSON.stringify(v.description),
@@ -39,6 +51,10 @@ function ensureBailianVoices() {
     provider: 'bailian',
     createdAt: ts,
   }))).run()
+  logTaskProgress('AIVoices', 'bailian-voices-seeded', {
+    added: missing.map(v => `${v.voiceName}(${v.voiceId})`),
+    hint: '按 voice_id 补缺失（新加的音色无需删表/手工 SQL）',
+  })
 }
 
 // GET /ai-voices?provider=minimax
