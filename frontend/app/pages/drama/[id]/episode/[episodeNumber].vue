@@ -2458,39 +2458,6 @@
           </div>
         </div>
 
-        <!-- ★ [piweb] msg-20261221-006: 剧本格式化预览（纯规则，不改内容；逐字校验通过才允许应用） -->
-        <div v-if="formatDialog" class="modal-overlay" @click.self="formatDialog = false">
-          <div class="modal" style="max-width:860px">
-            <div class="modal-head">
-              <div class="modal-title">格式化剧本（不改原文）</div>
-              <button class="btn btn-sm btn-ghost" @click="formatDialog = false">关闭</button>
-            </div>
-            <div class="modal-body">
-              <div class="dim" style="font-size:12px;margin-bottom:10px">
-                纯规则转换，<b>不调 LLM</b>：把叙述拆成「动作行 + 角色：台词行」，台词逐字搬，一个字都不改；
-                逐字校验通过才允许应用。说话人判不出的行写成 <b>待确认：</b>，可手工改或点下面一键填。
-              </div>
-              <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
-                <span class="tag tag-success" v-if="formatStats">{{ formatStats.dialogueLines }} 句台词</span>
-                <span class="tag" :class="formatStats && formatStats.pendingSpeakers > 0 ? 'tag-warning' : ''" v-if="formatStats">
-                  {{ formatStats.pendingSpeakers }} 处待确认
-                </span>
-                <button
-                  v-if="formatStats && formatStats.pendingSpeakers > 0"
-                  class="btn btn-sm"
-                  @click="fillPendingSpeakers"
-                >一键填全部待确认（按上文最近角色）</button>
-                <span class="dim" style="font-size:12px">填完仍可手工改</span>
-              </div>
-              <textarea v-model="formatPreview" class="textarea" rows="18" spellcheck="false" />
-            </div>
-            <div class="modal-foot">
-              <button class="btn" @click="formatDialog = false">取消</button>
-              <button class="btn btn-primary" @click="applyFormat">应用（写入剧本）</button>
-            </div>
-          </div>
-        </div>
-
         <div v-if="editTarget" class="modal-overlay" @click.self="closeEditDialog">
           <div class="modal">
             <div class="modal-head">
@@ -3261,6 +3228,39 @@
         </div>
       </div>
     </Teleport>
+
+    <!-- ★ [piweb] msg-20261221-006: 剧本格式化预览（纯规则，不改内容；逐字校验通过才允许应用） -->
+    <div v-if="formatDialog" class="modal-overlay" @click.self="formatDialog = false">
+      <div class="modal" style="max-width:860px">
+        <div class="modal-head">
+          <div class="modal-title">格式化剧本（不改原文）</div>
+          <button class="btn btn-sm btn-ghost" @click="formatDialog = false">关闭</button>
+        </div>
+        <div class="modal-body">
+          <div class="dim" style="font-size:12px;margin-bottom:10px">
+            纯规则转换，<b>不调 LLM</b>：把叙述拆成「动作行 + 角色：台词行」，台词逐字搬，一个字都不改；
+            逐字校验通过才允许应用。说话人判不出的行写成 <b>待确认：</b>，可手工改或点下面一键填。
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+            <span class="tag tag-success" v-if="formatStats">{{ formatStats.dialogueLines }} 句台词</span>
+            <span class="tag" :class="formatStats && formatStats.pendingSpeakers > 0 ? 'tag-warning' : ''" v-if="formatStats">
+              {{ formatStats.pendingSpeakers }} 处待确认
+            </span>
+            <button
+              v-if="formatStats && formatStats.pendingSpeakers > 0"
+              class="btn btn-sm"
+              @click="fillPendingSpeakers"
+            >一键填全部待确认（按上文最近角色）</button>
+            <span class="dim" style="font-size:12px">填完仍可手工改</span>
+          </div>
+          <textarea v-model="formatPreview" class="textarea" rows="18" spellcheck="false" />
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="formatDialog = false">取消</button>
+          <button class="btn btn-primary" @click="applyFormat">应用（写入剧本）</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Sprint 13 Task E: 批量下载弹窗 (Nuxt 3 components/ auto-import, 无需显式 import) -->
     <BatchDownloadModal

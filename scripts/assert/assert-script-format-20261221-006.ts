@@ -84,6 +84,10 @@ console.log('\n[D 接线]')
   //   点按钮后端 200 了但界面"没反应"。这里补上"弹窗真的在 template 里"的断言。
   check('★ 预览弹窗真的在 template 里（v-if + modal-overlay + 绑 formatPreview）',
     /v-if="formatDialog"[\s\S]{0,400}modal-overlay/.test(PAGE) && /v-model="formatPreview"/.test(PAGE))
+  // ★★ 2026-12-21 第二次翻车: 弹窗插在了 `panel === 'production'` 里面, 而按钮在剧本面板 ⇒ 永远不渲染。
+  //   断言: 弹窗必须位于【最后一个面板之后】= 页面级（位置 > EXPORT PANEL 标记）。
+  check('★★ 弹窗在页面级（不在任何 panel 内, 位置晚于 EXPORT PANEL）',
+    PAGE.indexOf('v-if="formatDialog"') > PAGE.indexOf('===== EXPORT PANEL ====='))
   check('★ 弹窗有「应用（写入剧本）」按钮', PAGE.includes('applyFormat">应用'))
   check('按钮文案与 title 都表明「不改原文」', PAGE.includes('格式化（不改原文）') && PAGE.includes('不改原文'))
   check('前端配音空态指向「格式化」', /没有「角色：台词」行/.test(PAGE))
