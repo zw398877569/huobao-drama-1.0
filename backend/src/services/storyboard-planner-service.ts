@@ -44,6 +44,8 @@ import { normalizeDialogueForStorage } from '../utils/dialogue-parser.js'
 import { checkDialogueFloor, formatDialogueFloorViolations, fixDialogueFloorDurations, VIDEO_MAX_DURATION, CHINESE_SPEECH_RATE } from '../constants/shot-type-baseline.js'
 // ★ Sprint 48 T2 (PM msg-20261116-194): 拆解产出的台词必须原样引用剧本 (逐句比对)
 import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, findUnassignedScriptLines, normalizeShotDialogueSpeakers, splitSpeakerLine } from './dialogue-preservation.js'
+// ★ [piweb] msg-20261221-008: 别名参与「说话人 → 角色」匹配（改名不改剧本也能对上）
+import { collectCharacterMatchNames, canonicalSpeakerName } from '../utils/character-alias.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -696,7 +698,8 @@ export async function runStep2(opts: {
   //   ① 被当成台词喂进 ctx.script_dialogue → 模型照抄 → 【画面描述混进 dialogue】(msg-20261202-008 的现象);
   //   ② 被算进剧本台词总字数 → 保留率/覆盖率永远不达标 (ep31 实测 keepRate 只有 49%)。
   //   ★ 角色名单为空 → 一行都不滤 (宁可放过, 也不误伤)。
-  const characterNames: string[] = (ctx.characters || []).map((c: any) => String(c.name || ''))
+  // ★ [piweb] msg-20261221-008: 名单 = 角色名 + 别名（用户改名、剧本说话人没改时也能对上）
+  const characterNames: string[] = collectCharacterMatchNames(ctx.characters as any[])
   const realScriptLines = parseRealScriptDialogue(ctx.script, characterNames)
   const config = textConfigId
     ? (getConfigById(textConfigId) || getTextConfig())
@@ -711,7 +714,13 @@ export async function runStep2(opts: {
   //   ★ script_dialogue 不截断 (逐句比对按整集剧本算覆盖率, 截断了模型永远凑不齐 → 整轮必然失败)。
   // ★ msg-20261208-033 (AC13): 说话人标签【保留画外标记】⇒ 模型能判「本镜画面里有谁」
   //   (之前标记在 splitSpeakerLine 里被剥掉 ⇒ 模型只看到「王生：…」⇒ 以为他在画面里)
-  const scriptDialogueLines = realScriptLines.map((l) => `${promptSpeakerLabel(l.raw, l.speaker)}：${l.text}`)
+  // ★ [piweb] msg-20261221-008: 说话人标签统一成【角色正式名】（别名命中即替换；匹配不到保留原样）
+  //   —— 只影响送进提示词的标签, 台词正文与剧本原文都不动（逐字校验只比 text）。
+  const scriptDialogueLines = realScriptLines.map((l) => {
+    const canonical = canonicalSpeakerName(ctx.characters as any[], l.speaker)
+    const speaker = canonical || l.speaker
+    return `${promptSpeakerLabel(l.raw, speaker)}：${l.text}`
+  })
 
   const userPromptObj = {
     step1_plan: plan,

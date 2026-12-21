@@ -127,6 +127,45 @@ export interface SpeakerMatchOptions {
 }
 
 /**
+ * ★ [piweb] msg-20261221-008: 把角色的「名字 + 别名」摊平成一个名单。
+ *
+ * 用途（拆解链路）: `parseRealScriptDialogue(script, characterNames)` 用名单判断"哪些行是台词"。
+ *   用户把角色改名为「神秘人」而剧本说话人还是「手后面的声音」时，只要旧名进了 aliases，
+ *   这里就能把它当成"已知角色"⇒ 台词行不会被当描述行过滤掉。
+ *   ★ 只用于【匹配/过滤】；别名不会被写进任何 prompt（守 character-alias 的硬边界 AC4/AC5）。
+ */
+export function collectCharacterMatchNames(chars: readonly AliasCharacterRow[]): string[] {
+  const out: string[] = []
+  for (const c of chars || []) {
+    const name = String(c?.name || '').trim()
+    if (name && !out.includes(name)) out.push(name)
+    for (const a of parseAliases(c?.aliases)) {
+      if (!out.includes(a)) out.push(a)
+    }
+  }
+  return out
+}
+
+/**
+ * ★ [piweb] msg-20261221-008: 说话人 → 【规范角色名】（名字优先，再别名；命中不了返回 null）。
+ *
+ * 用途: 给拆解 LLM 的 `ctx.script_dialogue` 里把说话人标签统一成角色正式名，
+ *   这样"角色改名但剧本没改"也能正确绑定（例: 剧本写「手后面的声音」，角色叫「神秘人」→ 标签换成「神秘人」）。
+ *   ★ 只改【送进提示词的说话人标签】，不改 storyboard.dialogue 的台词正文，也不改剧本原文。
+ *   ★ 逐字校验只比 text、不比 speaker（dialogue-preservation:checkDialogueVerbatim 口径），所以安全。
+ */
+export function canonicalSpeakerName(
+  chars: readonly AliasCharacterRow[],
+  speaker: string,
+  opts: SpeakerMatchOptions = {},
+): string | null {
+  const m = findSpeakerCharacterMatch(chars, speaker, opts)
+  if (m.kind === 'none' || m.kind === 'ambiguous') return null
+  const name = String(m.character?.name || '').trim()
+  return name || null
+}
+
+/**
  * 说话人 → 角色 的匹配 (AC3): 【先角色名精确匹配 → 命中不了再按别名匹配】。
  *   - 名字命中优先 (哪怕某个角色名同时是别人的别名)。
  *   - 别名命中唯一一个 → kind='alias' (调用方用该角色的 voice_style, 与名字命中同一条代码路径)。

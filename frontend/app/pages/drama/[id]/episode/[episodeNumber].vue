@@ -335,6 +335,16 @@
                     <div class="extract-name-row">
                       <div class="extract-name">{{ c.name }}</div>
                       <span class="tag">{{ c.role || '角色' }}</span>
+                      <!-- ★ [piweb] msg-20261221-008: 角色改名 / 别名（改名时自动把旧名写进别名 ⇒ 剧本没改也能对上） -->
+                      <button
+                        class="btn btn-sm btn-ghost"
+                        style="margin-left:auto;padding:2px 6px"
+                        title="编辑角色名 / 别名（改名会自动把旧名加进别名，剧本里的旧说话人照样能匹配）"
+                        @click.stop="openCharEdit(c)"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                        编辑
+                      </button>
                     </div>
                     <!-- V2 治本 (msg-20261010-001): c.appearance 列已 DROP, 改读 appearance_permanent (snake/camel 双兼容) -->
                     <div class="extract-meta wrap">{{ c.description || (c as any).appearance_permanent || c.appearancePermanent || c.personality || '暂无描述' }}</div>
@@ -3262,6 +3272,34 @@
       </div>
     </div>
 
+    <!-- ★ [piweb] msg-20261221-008: 角色改名 / 别名（页面级弹窗） -->
+    <div v-if="charEditOpen" class="modal-overlay" @click.self="charEditOpen = false">
+      <div class="modal" style="max-width:520px">
+        <div class="modal-head">
+          <div class="modal-title">编辑角色 · {{ charEditForm.oldName }}</div>
+          <button class="btn btn-sm btn-ghost" @click="charEditOpen = false">关闭</button>
+        </div>
+        <div class="modal-body">
+          <div class="dim" style="font-size:12px;margin-bottom:10px">
+            改角色名不影响已有音色与镜头绑定；<b>旧名会自动加进别名</b>，所以剧本里还写着旧说话人（如「手后面的声音」）时，
+            配音和分镜拆解照样能匹配到这个角色。
+          </div>
+          <label class="field">
+            <span class="field-label">角色名</span>
+            <input v-model="charEditForm.name" class="input" placeholder="例: 神秘人" />
+          </label>
+          <label class="field">
+            <span class="field-label">别名 <span class="dim" style="font-weight:normal;font-size:11px">(逗号分隔；剧本里的旧说话人放这里)</span></span>
+            <input v-model="charEditForm.aliases" class="input" placeholder="例: 手后面的声音, 铁门后的声音" />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="charEditOpen = false">取消</button>
+          <button class="btn btn-primary" :disabled="charEditSaving" @click="saveCharEdit">{{ charEditSaving ? '保存中…' : '保存' }}</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Sprint 13 Task E: 批量下载弹窗 (Nuxt 3 components/ auto-import, 无需显式 import) -->
     <BatchDownloadModal
       v-model:open="batchDownloadOpen"
@@ -4016,6 +4054,55 @@ const storyboardModelPopoverOpen = ref(false)
 const extractModelPopoverOpen = ref(false)
 // ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」(global_default_models, service_type='translate')
 //   值 = 复合值 "configId:modelName"; null = 自动（后端按 提示词无害化 → 当前文本配置 → 其它 兜底）
+// ★ [piweb] msg-20261221-008: 角色改名 / 别名（改名自动把旧名写进别名）
+const charEditOpen = ref(false)
+const charEditSaving = ref(false)
+const charEditForm = reactive({ id: 0, name: '', aliases: '', oldName: '' })
+
+function parseAliasList(raw: any): string[] {
+  if (Array.isArray(raw)) return raw.map(x => String(x || '').trim()).filter(Boolean)
+  const text = String(raw || '').trim()
+  if (!text) return []
+  if (text.startsWith('[')) {
+    try {
+      const arr = JSON.parse(text)
+      if (Array.isArray(arr)) return arr.map((x: any) => String(x || '').trim()).filter(Boolean)
+    } catch { /* 落回分隔符解析 */ }
+  }
+  return text.split(/[，,；;\n\/]+/).map(x => x.trim()).filter(Boolean)
+}
+
+function openCharEdit(c: any) {
+  charEditForm.id = Number(c.id)
+  charEditForm.oldName = String(c.name || '')
+  charEditForm.name = String(c.name || '')
+  charEditForm.aliases = parseAliasList(c.aliases).join(', ')
+  charEditOpen.value = true
+}
+
+async function saveCharEdit() {
+  const name = charEditForm.name.trim()
+  if (!name) { toast.warning('角色名不能为空'); return }
+  const aliases = parseAliasList(charEditForm.aliases)
+  // ★ 改名 ⇒ 旧名自动进别名（避免剧本里的旧说话人匹配不上）
+  if (charEditForm.oldName && name !== charEditForm.oldName && !aliases.includes(charEditForm.oldName)) {
+    aliases.push(charEditForm.oldName)
+  }
+  charEditSaving.value = true
+  try {
+    await characterAPI.update(charEditForm.id, { name, aliases })
+    toast.success(charEditForm.oldName !== name
+      ? `已改名为「${name}」，旧名「${charEditForm.oldName}」已加入别名`
+      : '已保存角色名/别名')
+    charEditOpen.value = false
+    await refresh()
+  } catch (e: any) {
+    toast.error(`保存失败：${e?.message || e}`)
+  } finally {
+    charEditSaving.value = false
+  }
+}
+
 // ★ [piweb] msg-20261221-006: 剧本格式化（预览 → 应用）
 const formatDialog = ref(false)
 const formatPreview = ref('')
