@@ -116,9 +116,20 @@ comm -23 "$CAND_FILE" "$DEADONLY_FILE" > "$ORPHAN_FILE"
 
 file_bytes() {
   local f="$1" b=""
-  b="$(stat -f '%z' "$f" 2>/dev/null || true)"
-  if [ -z "$b" ]; then b="$(stat -c '%s' "$f" 2>/dev/null || true)"; fi
-  printf '%s' "${b:-0}"
+  # ★ [piweb] msg-20261221-007: 取文件大小必须【跨平台 + 输出必须是纯数字】。
+  #   旧写法先试 macOS 的 `stat -f '%z'`，但 GNU coreutils 的 `stat -f` 是 --file-system ——
+  #   它【不报错退出】（错误写 stderr、文件系统信息写 stdout）⇒ `2>/dev/null || true` 把错误吞了，
+  #   b 里拿到的是多行文件系统信息 ⇒ 后面的 $((orphan_bytes + bytes)) 直接把脚本打崩
+  #   （CI 实测: `line 133: File: unbound variable`），本地 macOS 却正常。
+  #   现在：先试 GNU 的 `stat -c %s`，拿到非纯数字再试 BSD/macOS 的 `stat -f %z`，最后兜底 0。
+  b="$(stat -c '%s' "$f" 2>/dev/null || true)"
+  case "$b" in
+    ''|*[!0-9]*) b="$(stat -f '%z' "$f" 2>/dev/null || true)" ;;
+  esac
+  case "$b" in
+    ''|*[!0-9]*) b=0 ;;
+  esac
+  printf '%s' "$b"
 }
 
 : > "$SIZE_FILE"
