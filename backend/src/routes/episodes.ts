@@ -6,7 +6,7 @@ import { success, notFound, badRequest, now } from '../utils/response.js'
 import { toSnakeCaseArray, toSnakeCase } from '../utils/transform.js'
 // ★ Sprint 47 单 189 (PM msg-20261115-189): 已有剧集补齐本镜剧情目的
 import { backfillEpisodeDramaticFunction } from '../services/dramatic-function-backfill.js'
-import { logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 // ★ msg-20261207-024 组 B/C: 重刷本集提示词 (零扣费) + 按剧本推荐画风 (只调文本模型, 只展示不写入)
 import { refreshShotImagePrompt } from '../services/image-prompt-refresh.js'
 import { episodeCharacterVisibility } from '../services/episode-character-visibility.js'
@@ -15,6 +15,8 @@ import { cleanupEpisodeAssets } from '../services/asset-cleanup-service.js'
 import { recommendStylesForScript } from '../services/style-recommendation.js'
 // ★ msg-20261216-001 (piweb 修改): 校验分镜模型名确实属于所选文本配置的模型清单
 import { getConfigModelList } from '../services/ai.js'
+// ★ [piweb] msg-20261221-006: 剧本格式化（不改原文，纯规则）—— 修「跳过 AI 改写 ⇒ 没有台词行 ⇒ 配音页 0 条」
+import { formatScriptForRecognition } from '../services/script-formatter.js'
 
 const app = new Hono()
 
@@ -67,6 +69,78 @@ app.post('/', async (c) => {
     // ★ msg-20261216-001 (piweb 修改): 具体模型名 (null = 用该配置的 models[0])
     text_model: ep.textModel ?? null,
     target_duration: ep.targetDuration,
+  })
+})
+
+/**
+ * ★ [piweb] msg-20261221-006 — 剧本格式化（不改原文）
+ *
+ * 用途：用户跳过「AI 改写」（怕 AI 顺句子）时，原始素材往往是小说式连续叙述（无「角色：台词」行）
+ *   ⇒ 拆解拿不到台词 ⇒ 配音页 0 条。这个接口【纯规则】把叙述转成「动作行 + 角色：台词行」。
+ *
+ * body:
+ *   source?: 'script_content' | 'content'   // 默认 script_content
+ *   apply?: boolean                          // false/缺省 = 只预览；true = 写入 script_content
+ *   script?: string                          // apply 时可选：用户在前端编辑后的最终文本（不传就用服务端生成的）
+ *
+ * 返回: { formatted, segments, stats, verify, applied }
+ *   ★ verify.ok=false 时【拒绝写入】（格式化前后内容必须逐字一致，保证"不改内容"）
+ */
+app.post('/:id/format-script', async (c) => {
+  const id = Number(c.req.param('id'))
+  const ep = getActiveEpisode(id)
+  if (!ep) return notFound(c, 'Episode not found')
+  const body = await c.req.json().catch(() => ({} as any))
+  const source = body?.source === 'content' ? 'content' : 'script_content'
+  const raw = String((source === 'content' ? (ep as any).content : (ep as any).scriptContent) || '')
+  if (!raw.trim()) return badRequest(c, `episodes.${source} 是空的，没有可格式化的内容`)
+
+  const names = db.select({ name: schema.characters.name }).from(schema.characters)
+    .where(eq(schema.characters.dramaId, (ep as any).dramaId)).all()
+    .map(r => String((r as any).name || '')).filter(Boolean)
+
+  const result = formatScriptForRecognition(raw, { characterNames: names })
+  logTaskProgress('ScriptFormat', 'format-preview', {
+    episodeId: id, source, rawChars: result.stats.rawChars,
+    dialogueLines: result.stats.dialogueLines, pendingSpeakers: result.stats.pendingSpeakers,
+    verifyOk: result.verify.ok,
+    hint: '纯规则格式化（不调 LLM）: 逐字校验通过才允许写入',
+  })
+
+  if (!body?.apply) {
+    return success(c, {
+      formatted: result.formatted,
+      segments: result.segments,
+      stats: result.stats,
+      verify: result.verify,
+      applied: false,
+    })
+  }
+
+  if (!result.verify.ok) {
+    logTaskWarn('ScriptFormat', 'format-verify-failed', { episodeId: id, reason: result.verify.reason })
+    return badRequest(c, `格式化校验未通过, 已拒绝写入: ${result.verify.reason || ''}`)
+  }
+
+  const finalText = typeof body?.script === 'string' && body.script.trim() ? String(body.script) : result.formatted
+  const ts = now()
+  const changed = finalText !== String((ep as any).scriptContent || '')
+  db.update(schema.episodes)
+    .set({ scriptContent: finalText, ...(changed ? { scriptUpdatedAt: ts } : {}), updatedAt: ts })
+    .where(eq(schema.episodes.id, id))
+    .run()
+  logTaskSuccess('ScriptFormat', 'format-applied', {
+    episodeId: id, source, dialogueLines: result.stats.dialogueLines,
+    pendingLeft: finalText.split('\n').filter(l => l.trim().startsWith('待确认：')).length,
+    edited: finalText !== result.formatted,
+  })
+
+  return success(c, {
+    formatted: finalText,
+    segments: result.segments,
+    stats: result.stats,
+    verify: result.verify,
+    applied: true,
   })
 })
 

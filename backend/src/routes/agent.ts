@@ -9,6 +9,8 @@ import {
   extractUsage, detectTokenExhaustion, describeEmptyModelResult, describeUsage,
 } from '../services/llm-token-guard.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
+// ★ [piweb] msg-20261221-006: 拆解前置校验 —— 剧本没有「角色：台词」行时明确报错（防白跑 12 分钟拆解）
+import { parseScriptDialogue } from '../services/dialogue-preservation.js'
 import { runGenerateShotPrompts } from '../agents/tools/storyboard-tools.js'
 import { runStep1, runStep2, runStep3, runAllStepsLegacy, getPlanningState, clearPlanningSteps } from '../services/storyboard-planner-service.js'
 import { success, badRequest } from '../utils/response.js'
@@ -84,6 +86,42 @@ function normalizeToolName(entry: any) {
 function normalizeToolResult(entry: any) {
   const result = entry?.result ?? entry?.output ?? entry?.data ?? entry?.payload?.result ?? entry?.payload?.output ?? null
   return typeof result === 'string' ? result : JSON.stringify(result)
+}
+
+/**
+ * ★ [piweb] msg-20261221-006 — 拆解前置校验：剧本里到底有没有「角色：台词」行
+ *
+ * 背景（2026-12-21 实测 drama37/ep1）: 用户跳过「AI 改写」，剧本是一整段 630 字小说式叙述（0 个换行），
+ *   `parseScriptDialogue` 按行解析 ⇒ 0 条台词 ⇒ step2 的 `ctx.script_dialogue` 为空（台词唯一来源）
+ *   ⇒ 29 个镜头 dialogue 全空 ⇒ 配音页「0 条可生成配音」，而拆解已经白跑了 12 分钟。
+ *
+ * 策略：硬拦 + 可带 `allow_no_dialogue: true` 显式放行（纯动作/空镜集确实没台词）。
+ */
+function countScriptDialogueLines(episodeId: number): number {
+  try {
+    const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId)).all()
+    const script = String((ep as any)?.scriptContent || '')
+    return parseScriptDialogue(script).length
+  } catch {
+    return -1   // 读不到就不拦（宁可放过）
+  }
+}
+
+/**
+ * 返回 409 响应体（调用方直接 return）。allow_no_dialogue=true ⇒ 返回 null（放行）。
+ */
+function guardScriptDialogueLines(body: any, episodeId: number): { code: number; message: string; error: string; style_code: string } | null {
+  if (body?.allow_no_dialogue === true) return null
+  const n = countScriptDialogueLines(episodeId)
+  if (n !== 0) return null
+  const message = '剧本里没有可识别的「角色：台词」行（当前剧本是连续叙述？）—— 台词是分镜/配音的来源，'
+    + '继续拆解只会得到一集没有台词的分镜。建议先点「格式化（不改原文）」把叙述转成「角色：台词」每行一句，'
+    + '或跑「AI 改写」，再回来拆解。（确实是无台词的空镜集可强制继续）'
+  logTaskWarn('Agent', 'script-has-no-dialogue-lines', {
+    episodeId,
+    hint: '剧本台词行=0 ⇒ 拆解产物 dialogue 会全空 ⇒ 配音页 0 条。前端应引导先「格式化（不改原文）」或「AI 改写」；带 allow_no_dialogue=true 可强制继续',
+  })
+  return { code: 409, message, error: message, style_code: 'NO_DIALOGUE_LINES' }
 }
 
 // POST /agent/:type/chat — 非流式 Agent 对话
@@ -408,6 +446,10 @@ app.post('/storyboard_breaker/planning', async (c) => {
   }
   opts.templateId = templateId
 
+  // ★ [piweb] msg-20261221-006: 剧本没有台词行 ⇒ 明确报错（防白跑整轮拆解后再发现配音页 0 条）
+  const noDialogue1 = guardScriptDialogueLines(body, Number(episode_id))
+  if (noDialogue1) return c.json(noDialogue1, 409)
+
   logTaskStart('Agent', 'storyboard_breaker-planning-v4', {
     dramaId: drama_id, episodeId: episode_id,
     textConfigId: opts.textConfigId ?? null,
@@ -508,6 +550,10 @@ app.post('/storyboard_breaker/planning/step1', async (c) => {
   } catch (err: any) {
     return badRequest(c, err?.message || '未知的 prompt 模板')
   }
+
+  // ★ [piweb] msg-20261221-006: 同上 —— step1 是拆解入口，先拦
+  const noDialogue2 = guardScriptDialogueLines(body, Number(episode_id))
+  if (noDialogue2) return c.json(noDialogue2, 409)
 
   try {
     const result = await runStep1({

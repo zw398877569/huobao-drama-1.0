@@ -212,6 +212,13 @@
             </div>
             <div class="toolbar-right">
               <span v-if="scriptLen" class="char-count">{{ scriptLen }} 字</span>
+              <!-- ★ [piweb] msg-20261221-006: 只做结构转换、不改原文（解决"跳过改写 ⇒ 剧本无台词行 ⇒ 配音页 0 条"） -->
+              <button v-if="rawContent || scriptContent" class="btn btn-sm" :disabled="formatting" @click="doFormatScript"
+                title="纯规则格式化：把叙述体转成「动作行 + 角色：台词行」，内容一字不改（逐字校验通过才允许应用）">
+                <Loader2 v-if="formatting" :size="11" class="animate-spin" />
+                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h13"/></svg>
+                格式化（不改原文）
+              </button>
               <button v-if="rawContent" class="btn btn-sm" @click="skipRewrite">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/><path d="M13 18l6-6-6-6"/></svg>
                 跳过改写
@@ -236,6 +243,10 @@
               <button class="btn btn-primary" @click="doRewrite">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                 开始改写
+              </button>
+              <button class="btn" :disabled="formatting" @click="doFormatScript" title="纯规则格式化：只调结构不改内容（逐字校验通过才允许应用）">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h13"/></svg>
+                格式化（不改原文）
               </button>
               <button class="btn" @click="skipRewrite">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/><path d="M13 18l6-6-6-6"/></svg>
@@ -1477,7 +1488,11 @@
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
               </div>
               <div class="empty-title">当前没有可生成的配音</div>
-              <div class="empty-desc">先在分镜里填写“角色名：台词”或“旁白：文案”，这里就会出现待生成的语音镜头。</div>
+              <div class="empty-desc">
+                先在分镜里填写「角色名：台词」或「旁白：文案」，这里就会出现待生成的语音镜头。
+                <br />
+                <span class="dim">如果整集都是 0 条：多半是【剧本里没有「角色：台词」行】—— 回「AI 改写」步骤点【格式化（不改原文）】把叙述转成台词行，再重跑拆解。</span>
+              </div>
             </div>
 
             <div v-else class="dub-grid">
@@ -3968,6 +3983,68 @@ const storyboardModelPopoverOpen = ref(false)
 const extractModelPopoverOpen = ref(false)
 // ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」(global_default_models, service_type='translate')
 //   值 = 复合值 "configId:modelName"; null = 自动（后端按 提示词无害化 → 当前文本配置 → 其它 兜底）
+// ★ [piweb] msg-20261221-006: 剧本格式化（预览 → 应用）
+const formatDialog = ref(false)
+const formatPreview = ref('')
+const formatStats = ref<any>(null)
+const formatting = ref(false)
+
+async function doFormatScript() {
+  formatting.value = true
+  try {
+    const resp: any = await episodeAPI.formatScript(epId.value, {})
+    if (!resp?.verify?.ok) {
+      toast.error(`格式化校验未通过，已拒绝：${resp?.verify?.reason || '内容前后不一致'}`)
+      return
+    }
+    formatPreview.value = resp.formatted || ''
+    formatStats.value = { ...(resp.stats || {}), verifyOk: true }
+    formatDialog.value = true
+  } catch (e: any) {
+    toast.error(`格式化失败：${e?.message || e}`)
+  } finally {
+    formatting.value = false
+  }
+}
+
+/** 一键填「待确认」：用该行之前最近提到的角色名（找不到 → 第一个角色） */
+function fillPendingSpeakers() {
+  const names: string[] = (chars.value || []).map((c: any) => String(c.name || '')).filter(Boolean)
+  if (!names.length) {
+    toast.warning('这一集还没有角色，先在「提取」步骤提取角色再填')
+    return
+  }
+  const lines = formatPreview.value.split('\n')
+  let filled = 0
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim().startsWith('待确认：')) continue
+    const before = lines.slice(0, i).join(' ')
+    let pick = names[0]
+    let best = -1
+    for (const n of names) {
+      const idx = before.lastIndexOf(n)
+      if (idx > best) { best = idx; pick = n }
+    }
+    lines[i] = lines[i].replace('待确认：', `${pick}：`)
+    filled++
+  }
+  formatPreview.value = lines.join('\n')
+  formatStats.value = { ...(formatStats.value || {}), pendingSpeakers: 0 }
+  toast.success(`已填充 ${filled} 处待确认说话人（可继续手工修改）`)
+}
+
+async function applyFormat() {
+  try {
+    await episodeAPI.formatScript(epId.value, { apply: true, script: formatPreview.value })
+    toast.success('剧本已格式化（内容未改），可以继续「AI 改写 / 提取 / 分镜」')
+    formatDialog.value = false
+    await refresh()
+    scriptStep.value = 2
+  } catch (e: any) {
+    toast.error(`应用失败：${e?.message || e}`)
+  }
+}
+
 const translateModelValue = ref<string | null>(null)
 const translateModelPopoverOpen = ref(false)
 const translateModelLabel = computed(() => {
@@ -4266,6 +4343,8 @@ const {
   dramaId,  // QA-012: dramaId 是 const number 不带 .value (主因: wizard 后端 400)
   episodeId: () => epId.value,
   selectedTextConfigId: () => selectedTextConfigId.value,
+  // ★ [piweb] msg-20261221-006: 拆解前检查剧本有没有台词行
+  scriptContent: () => String(localScript.value || rawContent.value || ''),
   // ★ qa-20261209-001: 拆解完成 ⇒ 落到【分镜】步骤 (既有体验不变: 跑完拆解直接看到新分镜)。
   //   这不是『自动刷新把人拽走』—— 是拆解结果的落地, 单独显式做。
   onComplete: () => { refresh(); scriptStep.value = EPISODE_STEP_STORYBOARD; closeWizard() },

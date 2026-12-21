@@ -68,6 +68,8 @@ export function useStoryboardPlanner(opts: {
   dramaId: number | (() => number)
   episodeId: number | (() => number)
   selectedTextConfigId?: () => string | null
+  /** ★ [piweb] msg-20261221-006: 当前剧本（用于拆解前检查有没有台词行） */
+  scriptContent?: () => string | null
   onComplete?: () => void
 }) {
   // reactive state (QA msg-20261010-008 ISSUE-A: 重命名 loading → wizardLoading 直接导出,
@@ -182,6 +184,12 @@ export function useStoryboardPlanner(opts: {
 
   // ─── Step 1: 跑 LLM plan, 存 step1Plan ──────────────────────────
   async function runStep1(): Promise<void> {
+    // ★ [piweb] msg-20261221-006: 剧本台词行=0 ⇒ 先确认（否则白跑 12 分钟, 配音页还是 0 条）
+    const dlg = countScriptDialogueLines(opts.scriptContent?.() ?? null)
+    if (dlg === 0) {
+      const go = confirm('剧本里没有可识别的「角色：台词」行。\n\n继续拆解会得到一集【没有台词】的分镜（配音页 0 条）。\n建议先回「AI 改写」点【格式化（不改原文）】。\n\n仍要强制继续吗？')
+      if (!go) return
+    }
     wizardLoading.value = true
     stepStatus.value[1] = 'running'
     error.value = null
@@ -192,6 +200,7 @@ export function useStoryboardPlanner(opts: {
       }
       const textConfigId = getTextConfigId()
       if (textConfigId) body.text_config_id = textConfigId
+      if (dlg === 0) body.allow_no_dialogue = true
       // Sprint 23 Task D: 带上 prompt 模板 id (后端会落库到 episodes.prompt_template)
       body.template_id = templateId.value
 

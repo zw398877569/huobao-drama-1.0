@@ -78,6 +78,8 @@ export const episodeAPI = {
   create: (data: any) => api.post('/episodes', data),
   get: (id: number) => api.get(`/episodes/${id}`),
   update: (id: number, data: any) => api.put(`/episodes/${id}`, data),
+  // ★ [piweb] msg-20261221-006: 剧本格式化（不改原文，纯规则）—— 预览/应用
+  formatScript: (id: number, body: any) => api.post(`/episodes/${id}/format-script`, body),
   // Step 4.E: 智能估算目标时长 (后端 heuristic: drama 平均 prior + 100s fallback)
   estimateTargetDuration: (dramaId: number) => api.post('/episodes/estimate-target-duration', { drama_id: dramaId }),
   characters: (id: number) => api.get(`/episodes/${id}/characters`),

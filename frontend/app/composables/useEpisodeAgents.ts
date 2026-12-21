@@ -2,6 +2,8 @@ import { toast } from 'vue-sonner'
 import { characterAPI, storyboardAPI, agentAPI } from '~/composables/useApi'
 // ★ qa-20261209-001: 拆解完成要落到【分镜】步骤 (常量口径与页面一致)。
 import { EPISODE_STEP_STORYBOARD } from '~/utils/episode-step-locate'
+// ★ [piweb] msg-20261221-006: 剧本没有台词行时先提醒（否则拆解产出 29 个空台词镜头, 配音页 0 条）
+import { countScriptDialogueLines } from '~/utils/script-dialogue-check'
 import type { Ref, ComputedRef } from 'vue'
 
 type Deps = {
@@ -64,6 +66,13 @@ export function useEpisodeAgents(deps: Deps) {
   }
 
   async function doBreakdown() {
+    // ★ [piweb] msg-20261221-006: 剧本台词行=0 ⇒ 拆解产物 dialogue 会全空 ⇒ 先确认
+    const scriptForCheck = String(ctx.localScript.value || ctx.rawContent.value || '')
+    const dlgLines = countScriptDialogueLines(scriptForCheck)
+    if (dlgLines === 0) {
+      const go = confirm('剧本里没有可识别的「角色：台词」行。\n\n台词是分镜/配音的来源，现在拆解会得到一集【没有台词】的分镜（配音页会显示 0 条）。\n\n建议先回到「AI 改写」步骤点【格式化（不改原文）】把叙述转成「角色：台词」每行一句。\n\n仍要强制继续拆解吗？')
+      if (!go) return
+    }
     const cfg = videoConfigs.value.find((c: any) => c.id === lockedVideoConfigId.value)
     const label = cfg ? `${cfg.name} (${cfg.provider})` : '默认'
     running.value = true
@@ -71,7 +80,7 @@ export function useEpisodeAgents(deps: Deps) {
     let currentTip = ''
     try {
       // Sprint 6 Task E — 分镜拆解模型选择 (复合格式 "configId:modelName", 后端 parseConfigIdWithModel 再拆一次)
-      const body: any = { drama_id: dramaId, episode_id: ctx.epId.value }
+      const body: any = { drama_id: dramaId, episode_id: ctx.epId.value, ...(dlgLines === 0 ? { allow_no_dialogue: true } : {}) }
       if (selectedTextConfigId?.value) body.text_config_id = selectedTextConfigId.value
       await agentAPI.streamPlanning(body, (event, data) => {
         if (event === 'status') {
