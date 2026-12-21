@@ -53,6 +53,15 @@ const BAILIAN_AUDIO_VOICES = [
   { voiceId: 'qwen-audio-3.0-tts-plus-longfengyueyao', voiceName: '龙风月瑶', description: ['直爽利落音', '女', '中文'], language: '中文' },
   { voiceId: 'qwen-audio-3.0-tts-plus-longjufuhe', voiceName: '龙菊芙荷', description: ['呆萌软糯音', '女', '中文'], language: '中文' },
   { voiceId: 'qwen-audio-3.0-tts-plus-longzhiluyan', voiceName: '龙芷露妍', description: ['直播带货音', '女', '中文'], language: '中文' },
+  // ★ [piweb] msg-20261221-005: 按角色类型补强（反派/御姐/老人/动漫/活泼）—— 同样是官方基础音色
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyanhuilu', voiceName: '龙燕辉露', description: ['客观冷静音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longmohuiling', voiceName: '龙沫晖翎', description: ['御姐成熟音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longyiqinghui', voiceName: '龙漪晴晦', description: ['慈祥祖母音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longluanxiche', voiceName: '龙鸾曦澈', description: ['不屑倨傲音', '男', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longzhuquanwang', voiceName: '龙竹泉望', description: ['撒娇甜蜜音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longlanghongmo', voiceName: '龙朗虹沫', description: ['温柔亲和音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longtongxuxian', voiceName: '龙彤旭弦', description: ['活泼灵动音', '女', '中文'], language: '中文' },
+  { voiceId: 'qwen-audio-3.0-tts-plus-longshuohuimei', voiceName: '龙朔辉梅', description: ['轻松闲聊音', '男', '中文'], language: '中文' },
 ]
 
 /**

@@ -41,6 +41,22 @@ export const CURATED_AGENT_VOICE_IDS: string[] = [
   'qwen-audio-3.0-tts-plus-longfengyueyao',
   'qwen-audio-3.0-tts-plus-longjufuhe',
   'qwen-audio-3.0-tts-plus-longzhiluyan',
+  // ★ 2026-12-21 补：龙燕辉露（27岁 · 客观冷静音）
+  'qwen-audio-3.0-tts-plus-longyanhuilu',
+  // ★ 2026-12-21 补：龙沫晖翎（26岁 · 御姐成熟音）
+  'qwen-audio-3.0-tts-plus-longmohuiling',
+  // ★ 2026-12-21 补：龙漪晴晦（60岁 · 慈祥祖母音）
+  'qwen-audio-3.0-tts-plus-longyiqinghui',
+  // ★ 2026-12-21 补：龙鸾曦澈（8岁 · 不屑倨傲音）
+  'qwen-audio-3.0-tts-plus-longluanxiche',
+  // ★ 2026-12-21 补：龙竹泉望（14岁 · 撒娇甜蜜音）
+  'qwen-audio-3.0-tts-plus-longzhuquanwang',
+  // ★ 2026-12-21 补：龙朗虹沫（25岁 · 温柔亲和音）
+  'qwen-audio-3.0-tts-plus-longlanghongmo',
+  // ★ 2026-12-21 补：龙彤旭弦（24岁 · 活泼灵动音）
+  'qwen-audio-3.0-tts-plus-longtongxuxian',
+  // ★ 2026-12-21 补：龙朔辉梅（70岁 · 轻松闲聊音）
+  'qwen-audio-3.0-tts-plus-longshuohuimei',
 ]
 
 /** 把音色库过滤成"agent 可见"的精选集；全都没命中（例如换了 provider）时退回全量，避免 agent 无音色可选 */
