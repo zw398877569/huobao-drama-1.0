@@ -1,3 +1,5 @@
+import { parseRealScriptDialogue } from './dialogue-provenance.js'
+
 /**
  * ★ [piweb] msg-20261221-011: 按【剧本长度】估算整集目标时长 (targetDuration 的默认值)。
  *
@@ -21,8 +23,15 @@ export const VISUAL_CHARS_PER_SEC = 18
 /** 每场最少的画面时长 (秒) */
 export const SCENE_FLOOR_SECONDS = 6
 export const MIN_TARGET_SECONDS = 12
-/** 老默认值 —— 同时作为上限, 保证长剧本零回归 */
+/** 老默认值 —— 默认上限 (短/中等剧本零回归: 只调小, 不调大) */
 export const MAX_TARGET_SECONDS = 100
+/**
+ * ★ [piweb] msg-20261221-012: 台词装不下时的硬上限。
+ *   实测 (ep47): 台词 233 字 ≈ 52s 的口播, 但目标被压到 33s ⇒ step2 反复判
+ *   「台词装不进单镜上限」→ 局部重试两轮 (每轮一整包 LLM, 3 分钟级) ⇒ 用户体感"step2 很久"。
+ *   ⇒ 目标时长【必须装得下台词】: 上限 = max(100, 台词秒数 × 1.15), 再夹到 180 封顶。
+ */
+export const ABSOLUTE_MAX_TARGET_SECONDS = 180
 
 function clampInt(n: number, lo: number, hi: number): number {
   const v = Math.round(Number.isFinite(n) ? n : lo)
@@ -46,9 +55,12 @@ export function estimateTargetDuration(opts: {
   const speechSeconds = dialogueChars / DIALOGUE_CHARS_PER_SEC
   const visualSeconds = Math.max(0, scriptChars - dialogueChars) / VISUAL_CHARS_PER_SEC
   const sceneFloorSeconds = scenes * SCENE_FLOOR_SECONDS
-  const raw = Math.max(speechSeconds + visualSeconds, sceneFloorSeconds)
+  // ★ [piweb] msg-20261221-012: 台词必须装得下 —— 上限随台词长度抬 (否则 step2 会反复局部重试)
+  const speechFloorSeconds = speechSeconds * 1.15
+  const hi = Math.min(ABSOLUTE_MAX_TARGET_SECONDS, Math.max(MAX_TARGET_SECONDS, Math.ceil(speechFloorSeconds)))
+  const raw = Math.max(speechSeconds + visualSeconds, sceneFloorSeconds, speechFloorSeconds)
   return {
-    seconds: clampInt(raw, MIN_TARGET_SECONDS, MAX_TARGET_SECONDS),
+    seconds: clampInt(raw, MIN_TARGET_SECONDS, hi),
     speechSeconds,
     visualSeconds,
     sceneFloorSeconds,
@@ -65,10 +77,11 @@ export function deriveTargetDurationFromScript(
 ): { seconds: number; scriptChars: number; dialogueChars: number; sceneCount: number } {
   const raw = String(script || '')
   const scriptChars = raw.replace(/\s/g, '').length
+  // ★ [piweb] msg-20261221-012: 这里以前用 require() 懒加载 —— ESM 构建里 require 不存在,
+  //   异常被 catch 吞掉 ⇒ dialogueChars 恒为 0 ⇒ 目标时长按"没有台词"算 (ep47 实测 33s, 应为 71s)。
+  //   改成顶部静态 import (dialogue-provenance 不依赖本模块, 无循环依赖)。
   let dialogueChars = 0
   try {
-    // 懒加载, 避免 utils 之间出现循环依赖
-    const { parseRealScriptDialogue } = require('./dialogue-provenance.js') as typeof import('./dialogue-provenance.js')
     const lines = parseRealScriptDialogue(raw, characterNames || [])
     dialogueChars = lines.reduce((sum, l) => sum + String(l.text || '').replace(/\s/g, '').length, 0)
   } catch {

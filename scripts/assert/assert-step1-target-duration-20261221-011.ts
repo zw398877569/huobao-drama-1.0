@@ -40,12 +40,40 @@ console.log('[A 估算器口径]')
   check('多场景 → 每场 6s 地板生效 (5 场 → 30s)', multi.seconds === 30, multi)
 }
 
+console.log('\n[A2 台词地板（台词必须装得下）]')
+{
+  // ★ [piweb] msg-20261221-012: ep47 实测 —— 目标被压到 33s (dialogueChars 恒 0 的 bug) ⇒
+  //   step2 反复判「台词装不进单镜上限」→ 局部重试两轮 → 用户体感"step2 很久"
+  const cramped = estimateTargetDuration({ scriptChars: 585, dialogueChars: 585, sceneCount: 2 })
+  check('★ 台词 585 字 (≈130s 口播) → 目标被台词地板抬到 ≥130s（不再压到 33s）', cramped.seconds >= 130, cramped)
+  const huge = estimateTargetDuration({ scriptChars: 5000, dialogueChars: 4000, sceneCount: 6 })
+  check('超长台词封顶 180s（ABSOLUTE_MAX）', huge.seconds === 180, huge)
+}
+
+console.log('\n[A3 剧本解析（dialogueChars 不再恒 0）]')
+{
+  const { deriveTargetDurationFromScript } = require('../../backend/src/services/target-duration-estimator.ts')
+  const script = [
+    '## S1 | 外景 · 巷 | 黄昏',
+    '',
+    '拦路者立在巷子中央，单刀垂在腿边。',
+    '',
+    '刀客：我走了三百里，不是来听这两个字的。',
+    '',
+    '拦路者：山门今晚封。你带的东西，交出来。',
+  ].join('\n')
+  const d = deriveTargetDurationFromScript(script, ['刀客', '拦路者'], 1)
+  check('★ 真台词字数被算进来（不再是 0）', d.dialogueChars === 33, d)
+  check('目标时长按台词 + 描述成立（小样本 → 抬到下限 12s）', d.seconds >= 12 && d.seconds <= 40, d)
+}
+
 console.log('\n[B 长剧本零回归（上限 = 老默认 100）]')
 {
-  const long = estimateTargetDuration({ scriptChars: 5000, dialogueChars: 2000, sceneCount: 8 })
+  const long = estimateTargetDuration({ scriptChars: 5000, dialogueChars: 300, sceneCount: 8 })
   check('★ 长剧本封顶 100s（与老默认一致 ⇒ 行为不变）', long.seconds === MAX_TARGET_SECONDS, long)
   const overDialogue = estimateTargetDuration({ scriptChars: 900, dialogueChars: 800, sceneCount: 2 })
-  check('台词超长时按台词速度算（800/4.5 ≈ 178 → 封顶 100）', overDialogue.seconds === 100, overDialogue)
+  // ★ msg-20261221-012 起: 台词装不下时会抬上限 (800/4.5≈178 ×1.15≈205) —— 不再是固定 100
+  check('台词超长时按台词速度算（800/4.5 ≈ 178 → 抬到封顶 180s）', overDialogue.seconds === 180, overDialogue)
 }
 
 console.log('\n[C 体检纯函数]')
@@ -68,6 +96,9 @@ console.log('\n[D 接线]')
   check('推导值进提示词', /targetDuration: effectiveTargetDuration/.test(PLANNER))
   check('★ 体检不合格 → 带反馈重出一次（只一次）', /for \(let attempt = 0; attempt < 1; attempt\+\+\)/.test(PLANNER) && /callStep1Once\(audit\.hint\)/.test(PLANNER))
   check('体检结果进 flow-log（可复盘）', /step1-duration-audit/.test(PLANNER) && /step1-target-duration/.test(PLANNER))
+  const EST = read('backend/src/services/target-duration-estimator.ts')
+  check('★ 估算器用静态 import 拿剧本解析（ESM 里 require 不存在 → 台词字数曾恒为 0）',
+    /^import \{ parseRealScriptDialogue \}/m.test(EST) && !/require\('\.\/dialogue-provenance/.test(EST))
 }
 
 console.log('\n[E prompt 硬规则]')
