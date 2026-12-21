@@ -37,6 +37,13 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
+      # ★ [piweb] msg-20261221-007: 断言台里有脚本要调 `sqlite3` CLI
+      #   （scripts/maintenance/orphan-asset-sweep.sh: `SQLITE="${SQLITE:-sqlite3}"`），
+      #   而 ubuntu runner 默认【不装】sqlite3 命令 → 该脚本固定失败、CI 长期红灯（与业务代码无关）。
+      #   这里补装 sqlite3（apt 已有包，秒级）。
+      - name: Install sqlite3 CLI (assert scripts depend on it)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3
+
       - name: Install backend deps
         working-directory: backend
         run: npm ci
