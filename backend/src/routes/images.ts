@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, now, badRequest } from '../utils/response.js'
-import { generateImage } from '../services/image-generation.js'
+import { generateImage, findReusableRemoteImage, materializeRemoteImage } from '../services/image-generation.js'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词) —— 只作用图片链路
 import { buildNegativePrompt } from '../services/negative-prompt-presets.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
@@ -99,6 +99,28 @@ app.post('/', async (c) => {
           hint: '过渡镜的尾帧 = 后一镜的首帧 (自动桥接) → 不单独生成尾帧 (未调 provider / 未落库)',
         })
         return badRequest(c, '过渡镜的尾帧＝后一镜首帧 (自动桥接), 不单独生成 —— 请先生成后一镜的首帧')
+      }
+    }
+
+    // ★ [piweb] msg-20261221-010: 【上游已出图、本地没下下来】→ 重试只补下载, 不重新生成 (不重复扣费)。
+    //   背景: 容器出网到 CDN 慢 (实测 118s/2MB) → 旧逻辑 60s×3 下载超时 → 整轮判 poll-timeout → 图白生成。
+    if (body.storyboard_id && body.frame_type) {
+      const reusable = findReusableRemoteImage(Number(body.storyboard_id), String(body.frame_type))
+      if (reusable) {
+        logTaskWarn('ImageAPI', 'reuse-remote-image', {
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          generationId: reusable.id,
+          imageUrl: reusable.imageUrl,
+          hint: '上一轮已生成成功但本地下载失败 → 本次只补下载, 未调 provider / 未扣费',
+        })
+        try {
+          const record = await materializeRemoteImage(reusable.id)
+          return created(c, record)
+        } catch (e: any) {
+          logTaskWarn('ImageAPI', 'reuse-remote-image-failed', { generationId: reusable.id, error: e?.message })
+          // 补下载还是失败 → 落回正常生成流程 (用户至少能拿到一张新图)
+        }
       }
     }
 
@@ -295,6 +317,18 @@ app.post('/', async (c) => {
   }
 })
 
+// ★ [piweb] msg-20261221-010: POST /images/:id/redownload —— 图已生成但本地缺文件时, 只补下载
+app.post('/:id/redownload', async (c) => {
+  const id = Number(c.req.param('id'))
+  try {
+    const record = await materializeRemoteImage(id)
+    return success(c, record)
+  } catch (err: any) {
+    logTaskError('ImageAPI', 'redownload', { id, error: err.message })
+    return badRequest(c, err.message)
+  }
+})
+
 // GET /images/:id
 app.get('/:id', async (c) => {
   const id = Number(c.req.param('id'))
@@ -325,7 +359,7 @@ app.get('/', async (c) => {
       .where(eq(schema.storyboards.episodeId, Number(episodeId)))
       .all()
       .map(r => r.id)
-    rows = rows.filter(r => r.dramaId === Number(dramaId) && (episodeStoryboardIds.includes(r.storyboardId) || !r.storyboardId))
+    rows = rows.filter(r => r.dramaId === Number(dramaId) && (r.storyboardId == null || episodeStoryboardIds.includes(r.storyboardId)))
   }
 
   return success(c, rows)

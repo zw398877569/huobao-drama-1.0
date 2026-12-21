@@ -18,7 +18,7 @@ import {
 } from './canonical-references.js'
 // ★ 单 msg-20261127-002 T3: 图片尺寸跟随剧集画幅 (9:16 → 竖屏尺寸)
 import { getDramaAspectRatio, imageSizeForAspect, lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
-import { eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { getActiveConfig, getConfigById, getGlobalDefaultModel, hasNonEnglishChars, translateImagePromptToEnglish } from './ai.js'
 import { now } from '../utils/response.js'
 import { downloadFile, readImageAsCompressedDataUrl, saveBase64Image } from '../utils/storage.js'
@@ -975,6 +975,11 @@ async function pollImageTask(
   const adapter = getImageAdapter(config.provider)
   const startedAt = Date.now()
   const maxDurationMs = 600_000
+  // ★ [piweb] msg-20261221-010: 把【下载图片】耗掉的时长从轮询预算里扣掉。
+  //   实测 (drama39 ep46 #1, 2026-12-21): 容器出网下载 2MB 要 118s (宿主机只要 1.8s) →
+  //   上游早就出图了 (poll-complete 已打出 imageUrl), 却被 60s×3 的下载超时拖过 10 分钟轮询上限
+  //   → 整轮判 poll-timeout → 图白生成 (钱白花)。生成和下载是两件事, 预算必须分开算。
+  let downloadPausedMs = 0
   // 预查询记录一次,3 处失败分支共用。markRelatedTablesFailed 只需 sceneId/storyboardId/characterId/frameType
   // (这些字段 update 前后不变),所以查一次够了
   const [imageRecord] = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
@@ -988,7 +993,7 @@ async function pollImageTask(
 
   for (let i = 0; i < 80; i++) {
     await new Promise(r => setTimeout(r, getPollIntervalMs(i + 1)))
-    if (Date.now() - startedAt >= maxDurationMs) {
+    if (Date.now() - startedAt - downloadPausedMs >= maxDurationMs) {
       logTaskError('ImageTask', 'poll-timeout', { id, taskId, error: 'Polling exceeded 10 minutes' })
       const failMsg = 'Timeout: Polling exceeded 10 minutes'
       // ★ msg-20261207-027: 终态统一由上层落库 (内容审核那类还要先决定要不要软化重试)
@@ -1004,7 +1009,7 @@ async function pollImageTask(
         url: redactUrl(url),
         attempt: i + 1,
       })
-      const remainingMs = Math.max(1_000, maxDurationMs - (Date.now() - startedAt))
+      const remainingMs = Math.max(1_000, maxDurationMs - (Date.now() - startedAt - downloadPausedMs))
       const resp = await fetch(url, {
         method,
         headers,
@@ -1036,7 +1041,24 @@ async function pollImageTask(
           .where(eq(schema.imageGenerations.id, id))
           .run()
         logTaskSuccess('ImageTask', 'poll-complete', { id, taskId, imageUrl: pollResp.imageUrl })
-        await handleImageComplete(id, config.provider, pollResp.imageUrl)
+        const downloadStartedAt = Date.now()
+        let downloadOut: { downloadFailed?: boolean; error?: string } | void
+        try {
+          downloadOut = await handleImageComplete(id, config.provider, pollResp.imageUrl)
+        } finally {
+          downloadPausedMs += Date.now() - downloadStartedAt
+        }
+        if (downloadOut && downloadOut.downloadFailed) {
+          // ★ [piweb] msg-20261221-010: 图【已经生成了】, 只是没下回本地 —— 不能说"生成失败"(会诱导用户重新扣费)
+          logTaskError('ImageTask', 'download-failed-kept-remote', {
+            id, taskId, imageUrl: pollResp.imageUrl, error: downloadOut.error,
+            hint: '上游已出图并已落 image_url；重试生成会【直接复用这张图】只补下载, 不重复扣费',
+          })
+          return {
+            failed: true,
+            error: `图已生成，但本地下载失败（${downloadOut.error || 'timeout'}）。已保留上游图片地址，重试会直接复用这张图下载，不会重新生成、不重复扣费`,
+          }
+        }
         return
       }
       if (pollResp.status === 'completed' && adapter.provider === 'gemini') {
@@ -1070,7 +1092,7 @@ async function pollImageTask(
         return { failed: true, error: errorMsg }
       }
     } catch (err: any) {
-      if (Date.now() - startedAt >= maxDurationMs) {
+      if (Date.now() - startedAt - downloadPausedMs >= maxDurationMs) {
         logTaskError('ImageTask', 'poll-timeout', { id, taskId, error: err.message })
         const failMsg = `Timeout: ${err.message}`
         // ★ msg-20261207-027: 终态统一由上层落库
@@ -1081,8 +1103,27 @@ async function pollImageTask(
   }
 }
 
-async function handleImageComplete(id: number, provider: string, imageUrl: string) {
-  const localPath = await downloadFile(imageUrl, 'images')
+async function handleImageComplete(
+  id: number, provider: string, imageUrl: string,
+): Promise<{ downloadFailed?: boolean; error?: string } | void> {
+  // ★ [piweb] msg-20261221-010: 图片下载单独给预算 (默认 150s × 4 次) —— 容器出网到 CDN 可能慢到 100s+/张,
+  //   旧的 60s × 3 会稳定失败; 且下载失败【绝不丢图】: 保留 image_url, 上层文案与重试路径都据此复用。
+  const downloadTimeoutMs = Number(process.env.HUOBAO_IMAGE_DOWNLOAD_TIMEOUT_MS || 150_000)
+  let localPath: string
+  try {
+    localPath = await downloadFile(imageUrl, 'images', { timeoutMs: downloadTimeoutMs, retries: 4 })
+  } catch (err: any) {
+    db.update(schema.imageGenerations)
+      .set({
+        imageUrl,
+        status: 'completed',
+        errorMsg: `图已生成，本地下载失败: ${err?.message || err}`,
+        updatedAt: now(),
+      })
+      .where(eq(schema.imageGenerations.id, id))
+      .run()
+    return { downloadFailed: true, error: String(err?.message || err) }
+  }
   const rows = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
   const record = rows[0]
 
@@ -1117,6 +1158,38 @@ async function handleImageComplete(id: number, provider: string, imageUrl: strin
     db.update(schema.props).set({ imageUrl: localPath, updatedAt: now() }).where(eq(schema.props.id, record.propId)).run()
     logTaskSuccess('ImageTask', 'prop-image-synced', { id, propId: record.propId, localPath })
   }
+}
+
+/**
+ * ★ [piweb] msg-20261221-010: 找一条【上游已出图、但本地还没下下来】的生成记录。
+ *
+ * 用途: 用户在页面上点"重试"时, 如果上一次其实是【生成成功、下载失败】,
+ *   就直接复用上游那张图补下载 —— 不重新提交 provider, 不重复扣费。
+ */
+export function findReusableRemoteImage(storyboardId: number, frameType: string) {
+  const rows = db.select().from(schema.imageGenerations)
+    .where(and(
+      eq(schema.imageGenerations.storyboardId, storyboardId),
+      eq(schema.imageGenerations.frameType, frameType),
+    ))
+    .orderBy(desc(schema.imageGenerations.id))
+    .limit(5)
+    .all()
+  return rows.find(r => !!r.imageUrl && !r.localPath && (r.status === 'failed' || r.status === 'completed')) || null
+}
+
+/**
+ * ★ [piweb] msg-20261221-010: 把某个生成记录的上游图片补下载到本地并回填关联表
+ *   (幂等: 复用 handleImageComplete 的全套回填逻辑, 含 storyboard/character/scene/prop)
+ */
+export async function materializeRemoteImage(id: number) {
+  const [row] = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
+  if (!row?.imageUrl) throw new Error('这条生成记录没有上游图片地址, 无法补下载')
+  const out = await handleImageComplete(id, row.provider || 'unknown', row.imageUrl)
+  if (out && (out as any).downloadFailed) throw new Error(`下载仍然失败: ${(out as any).error}`)
+  const [after] = db.select().from(schema.imageGenerations).where(eq(schema.imageGenerations.id, id)).all()
+  logTaskSuccess('ImageTask', 'materialized-remote', { id, localPath: after?.localPath })
+  return after
 }
 
 async function handleImageCompleteBase64(id: number, provider: string, base64Data: string, mimeType: string) {
