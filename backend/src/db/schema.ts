@@ -192,6 +192,11 @@ export const storyboards = sqliteTable('storyboards', {
   //   拼接 imagePrompt 时跟 LLM 输出的 image_prompt_permanent 段拼装,
   //   数据隔离后 LLM 不可能再把 plot_state 误塞进 character.appearance_permanent。
   imagePromptPlotState: text('image_prompt_plot_state'),
+  // ★ [piweb] msg-20261222-007（单2）: 三时点口径的【起势态】—— 本镜动作【开始前】的画面状态。
+  //   为什么单独一列: description / image_prompt_plot_state 写的是"动作过程+结果"（实测 880/899 与 result 语义重叠），
+  //   首帧图直接用它们 ⇒ 首帧画出来就是结果态（ep47 #6"被推两步后背撞墙"）⇒ 视频从结果态插值，观众看不到过程。
+  //   口径: start_state(动作前) → action(过程, 可空) → result(动作后)；同 scene 内 start_state 必须接上一镜 result。
+  startState: text('start_state'),
   videoPrompt: text('video_prompt'),
   // ★ Sprint 29 Task B (PM msg-20261028-129): 中文版视频提示词 (可空)。
   //   数据方向 (PM 决策 D3): 中文版 = 【源】(用户手写微调), 英文版 = 翻译产物。

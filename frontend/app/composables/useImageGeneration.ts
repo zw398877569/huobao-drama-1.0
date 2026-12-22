@@ -692,7 +692,16 @@ export function useImageGeneration(deps: Deps) {
 
   function buildShotImagePrompt(sb: any, frameType: string) {
     const title = sb.title || ''
-    const description = sb.image_prompt || sb.imagePrompt || sb.description || ''
+    // ★ [piweb] msg-20261222-007（单2）: 三时点取材 ——
+    //   首帧 = start_state（本镜动作开始前那一刻），【不取】image_prompt / image_prompt_plot_state
+    //   （那两个里面写的是"过程+结果"，实测 ep47 #6 首帧因此画成"已撞墙" ⇒ 视频看不到过程）。
+    //   尾帧继续用 image_prompt（含 result 差异句由 buildTailFrameComposition 负责）。
+    //   老数据没有 start_state ⇒ 回退 description（不是 image_prompt，避免把结果态带进首帧）⇒ 行为可解释。
+    const startState = (sb.start_state || sb.startState || '').trim()
+    const fullImagePrompt = sb.image_prompt || sb.imagePrompt || ''
+    const description = frameType === 'first_frame'
+      ? (startState || sb.description || fullImagePrompt)
+      : (fullImagePrompt || sb.description || '')
     const shotType = sb.shot_type || sb.shotType || ''
     const angle = sb.angle || ''
     const movement = sb.movement || ''

@@ -105,6 +105,8 @@ export const ShotDetailsItemSchema = z.object({
   intent_function: textOrLines.optional(),
   /** V3 zod enum 5 维结构化对象 — V2 free-text permanent 已废弃 */
   image_prompt_permanent: V3ImagePromptPermanentSchema.optional(),
+  /** ★ [piweb] msg-20261222-007（单2）: 本镜动作【开始前】的画面状态（三时点：start_state→action→result） */
+  start_state: textOrLines.optional(),
   image_prompt_plot_state: textOrLines.optional(),
   video_prompt_permanent: textOrLines.optional(),
   video_prompt_plot_state: textOrLines.optional(),

@@ -530,6 +530,8 @@ ensureColumn('props', 'appearance_count', "INTEGER DEFAULT 1")
 
 // P2 Event Density Firewall: density classification + detected events list
 ensureColumn('storyboards', 'event_density', "TEXT DEFAULT 'low'")
+// ★ [piweb] msg-20261222-007（单2）: 三时点口径的【起势态】（本镜动作开始前）。老数据 NULL ⇒ 首帧回退 description（零回归）。
+ensureColumn('storyboards', 'start_state', 'TEXT')
 ensureColumn('storyboards', 'event_list', 'TEXT')
 
 // P2 IP-safe 改写: original prompt + flag + rewrite notes

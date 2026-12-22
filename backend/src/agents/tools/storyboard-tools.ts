@@ -28,6 +28,22 @@ import { embedDialogueInline } from '../../utils/dialogue-timeline'
 import { checkPromptSafety } from '../../services/prompt-safety'
 import { autoFillSpeakerFromScript } from '../../utils/dialogue-parser'
 import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../director-intent-templates'
+
+/**
+ * ★ [piweb] msg-20261222-007（单2）: image_prompt 组装去重 —— description 与 plot_state 常常是同一件事
+ *   （实测 ep47 sb1665：description="拦路者被推得连退两步，后背重重撞上土墙，手中单刀脱手掉在碎石地上弹了一下。"
+ *     plot_state="拦路者被推退两步，后背撞上土墙，单刀脱手落地弹跳" ⇒ 拼出 "…弹了一下。。拦路者被推退两步…"）
+ *   重复强调"结果"会让首帧更倾向画结果态。这里做保守去重：一方是另一方的子串（去标点后）就不再追加。
+ */
+function dedupePlotState(description: string, plotState: string): string {
+  const norm = (t: string) => String(t || '').replace(/[\s，。,.、；;：:！!？?—\-…"'“”]/g, '')
+  const d = norm(description)
+  const p = norm(plotState)
+  if (!p) return ''
+  if (!d) return plotState
+  if (d.includes(p) || p.includes(d)) return ''
+  return plotState
+}
 // ★ [piweb] msg-20261222-006（单1）: 密度档规则只留共享表一处（本地副本已删）
 import { SCENE_DENSITY_RULES as SHARED_SCENE_DENSITY_RULES, tightestDensityTier, DENSITY_RANK as densityRank } from '../../services/shot-duration-rules.js'
 // Sprint 11 (PM msg-20261016-001 Task A + msg-20261016-002 R1/R2/R3):
@@ -526,6 +542,18 @@ export function createStoryboardTools(
       if ('action' in fields) updates.action = fields.action
       if ('result' in fields) updates.result = fields.result
       if ('atmosphere' in fields) updates.atmosphere = fields.atmosphere
+      // ★ [piweb] msg-20261222-007（单2）: 改了内容字段就必须让 image_prompt 缓存失效 ——
+      //   否则"手改某镜 → 重生成首帧"用的还是旧缓存（实测 image_prompt 只在显式传 image_prompt 时才更新）
+      const contentTouched = ['description', 'result', 'action', 'start_state'].some(k => k in fields)
+      if (contentTouched && !('image_prompt' in fields)) {
+        updates.imagePrompt = null
+        logTaskProgress('StoryboardTool', 'image-prompt-marked-stale', {
+          episodeId, storyboardId: storyboard_id,
+          touched: ['description', 'result', 'action', 'start_state'].filter(k => k in fields),
+          hint: '内容字段变了 ⇒ image_prompt 置空, 下次按新规则重拼（避免旧结果态缓存继续生效）',
+        })
+      }
+      if ('start_state' in fields) updates.startState = fields.start_state
       if ('image_prompt' in fields) {
         const cleanedImage = applyQualityChecklist(fields.image_prompt, 'image').cleaned
         const safetyResult = checkPromptSafety(cleanedImage, 'image')
@@ -1064,7 +1092,14 @@ export async function runGenerateShotPrompts(params: {
         salvageImagePromptPermanent(sp.image_prompt_permanent, { episodeId, shotNumber: sp.shot_number })
       const llmPermanentText = cleanedPermanent ? permanentToText(cleanedPermanent) : ''
       const llmPlotState = `${sp.image_prompt_plot_state?.trim() || ''}${salvagePlotState ? (sp.image_prompt_plot_state ? ' | ' : '') + salvagePlotState : ''}`
-      const imagePrompt = `${charDesc}。${sceneImgRef}${sceneLight}。${llmPermanentText}${llmPermanentText ? '。' : ''}${sp.description}。${llmPlotState}${llmPlotState ? '。' : ''}${stylePreset.positiveShotTokens}，${sp.atmosphere || ''}，${h3ImageHint}no text, no watermark`
+      const plotStateDedup = dedupePlotState(String(sp.description || ''), llmPlotState)
+      const imagePrompt = `${charDesc}。${sceneImgRef}${sceneLight}。${llmPermanentText}${llmPermanentText ? '。' : ''}${sp.description}。${plotStateDedup}${plotStateDedup ? '。' : ''}${stylePreset.positiveShotTokens}，${sp.atmosphere || ''}，${h3ImageHint}no text, no watermark`
+      if (!plotStateDedup && llmPlotState) {
+        logTaskProgress('StoryboardTool', 'plot-state-deduped', {
+          episodeId, shotNumber: sp.shot_number,
+          hint: 'image_prompt 里 plot_state 与 description 重复 ⇒ 已跳过追加（防首帧被双重强调结果态）',
+        })
+      }
 
       // H3 三段式 video_prompt 构造(对齐 backend/src/agents/index.ts storyboard_breaker DEFAULT_PROMPTS):
       //   1) Integrated multimodal description + 5D(景别/焦距/运镜/景深/视角) + 时间戳 <n>X-Ys</n>(s 缩写)
@@ -1169,6 +1204,7 @@ export async function runGenerateShotPrompts(params: {
         bgmPrompt: music,
         soundEffect: soundscape,
         sceneId: sp.scene_id,
+        startState: (sp as any).start_state || null,
         duration: sp.duration || 10,
         negativePrompt: autoNegativePrompt,
         eventDensity: densityResult.density,

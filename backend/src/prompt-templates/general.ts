@@ -236,6 +236,17 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
     · 缺时长就【加长前后动作镜】(单镜 ≤12s), 不许造空镜凑时长 —— 时长由内容决定。
   ★ 情绪景别 (轴2): 情绪越强 → 景别越近 + 运镜越慢 (ECU > CU > MS > MLS > WS)
   ★ 节奏控制 (轴3): 动静结合, 关键处制造停顿 —— 不要"全程加速", 用停顿/慢推替代连切
+  ★ [piweb] msg-20261222-007 【三时点字段 · start_state / action / result】(必填 start_state):
+    · start_state = 本镜动作【开始前】那一刻的画面状态（人物姿态/位置/朝向/手中物）——【不是】动作结果；
+      ★ 同一 scene 内, start_state 必须能接住【上一镜 result】(时间连续: 上镜收在什么状态, 本镜就从什么状态开始);
+    · action = 动作【过程】(谁 + 对谁 + 怎么做); 没有可见动作就留空;
+    · result = 动作【结束】时的画面状态 (收尾帧用)。
+    ★ 铁律: 同一镜里【不许】把"过程"和"结果"写进同一句 —— 例:
+      错: 「拦路者被推得连退两步，后背重重撞上土墙，手中单刀脱手」 ← 过程+结果挤一句 ⇒ 首帧只能画成撞墙后
+      对: start_state=「两人刀身相抵、拦路者重心前倾」action=「刀客顺着刀背把他往外推」result=「拦路者后背撞墙、刀脱手落地」
+    ★ 被动句必须写明【施动者】(「被谁推的」)，不许写成「被一股力量逼退」这类无主句 —— 否则首帧画不出施动者的手。
+    ★ description / image_prompt_plot_state 里【不要重复】result 的句子（重复会让首帧更倾向画结果态）。
+
 plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动作/表情/物件状态。
   ★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜 —— 一个镜头内完成状态切换的桥镜):
     step1_plan 里带 is_transition / transition_kind 两个字段 (★ 由代码层按规则插入, 不是你标的)。
@@ -257,7 +268,7 @@ plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动�
       「剧本原有镜」, 其余标成「从别镜拆细出来的多余分镜」(超预算删镜时只删后者 ⇒ 剧本原有镜的内容不会被删掉);
     · 剧本里没有「第N镜」标记 → 填 null (后端会退回改动前的删镜行为, 不会乱删剧本内容);
     · ★ source_shot 只用于【来源标注 + 删镜保护】, 不许写进 description / dialogue / image_prompt 等任何画面内容里。
-输出: 严格 JSON { shot_details: [{shot_number, source_shot, scene_id, character_ids, shot_type, angle, movement, location, time, duration, action, dialogue, description, result, atmosphere, intent_function, image_prompt_permanent, image_prompt_plot_state, video_prompt_permanent, video_prompt_plot_state, sound_effect, bgm_prompt}] }`
+输出: 严格 JSON { shot_details: [{shot_number, source_shot, scene_id, character_ids, shot_type, angle, movement, location, time, duration, action, dialogue, description, result, start_state, atmosphere, intent_function, image_prompt_permanent, image_prompt_plot_state, video_prompt_permanent, video_prompt_plot_state, sound_effect, bgm_prompt}] }`
 
 /**
  * Step3 的 prompt 组装 —— 从 storyboard-planner-service.ts 的 runStep3 逐字搬过来。
