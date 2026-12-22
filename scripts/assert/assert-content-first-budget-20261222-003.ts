@@ -89,6 +89,17 @@ console.log('\n[C P4 爆点镜强制非静镜]')
   check('★ 前端: 与后端一致（高潮镜 → 非静镜）', feBurst.isStatic === false)
 }
 
+console.log('\n[D2 P3 提示词层（两份 step2 模板都要有）]')
+{
+  const GEN = read('backend/src/prompt-templates/general.ts')
+  const H3 = read('backend/src/prompt-templates/minimax-h3.ts')
+  for (const [label, src] of [['general', GEN], ['minimax-h3', H3]] as const) {
+    check(`${label}: ★ 写明「动作进行中禁止插空镜」`, /动作进行中禁止插空镜/.test(src))
+    check(`${label}: 给出允许插空镜的三处位置`, /开场建立镜之前/.test(src) && /情绪停顿/.test(src) && /收尾余韵/.test(src))
+    check(`${label}: 要求"加长前后动作镜"而不是造空镜`, /加长前后动作镜/.test(src))
+  }
+}
+
 console.log('\n[D 接线]')
 {
   const PLANNER = read('backend/src/services/storyboard-planner-service.ts')
