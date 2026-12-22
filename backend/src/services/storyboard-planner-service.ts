@@ -47,7 +47,7 @@ import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, f
 // ★ [piweb] msg-20261221-008: 别名参与「说话人 → 角色」匹配（改名不改剧本也能对上）
 import { collectCharacterMatchNames, canonicalSpeakerName } from '../utils/character-alias.js'
 // ★ [piweb] msg-20261221-011: 短剧本不再用硬编码 100s 目标时长 (会逼模型把动作拆碎凑时长)
-import { auditShotPlanDuration, deriveTargetDurationFromScript } from './target-duration-estimator.js'
+import { auditShotPlanDuration, deriveTargetDurationFromScript, MIN_TARGET_SECONDS, MIN_SHOT_PLAN_COUNT, MIN_SHOT_SECONDS } from './target-duration-estimator.js'
 // ★ [piweb] msg-20261222-009（单4）: 把场景密度档注入 step2 —— 让模型知道这场该快切还是慢推
 import { computeSceneDensityMap, isLikelyMultiBeatShot } from './shot-duration-rules.js'
 import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../agents/director-intent-templates.js'
@@ -631,7 +631,20 @@ export async function runStep1(opts: {
     collectCharacterMatchNames(ctx.characters as any[]),
     (ctx.scenes || []).length,
   )
-  const effectiveTargetDuration = ctx.targetDuration ?? derivedTarget.seconds
+  // ★ [piweb] msg-20261222-010: 目标时长兜到【5 镜 × 4s = 20s】——
+  //   step1 有"主体镜 ≥5"的硬下限、单镜最小 4s ⇒ 目标 <20s 会让"体检压力"和"镜数下限"互相死锁
+  //   （实测 ep48：目标 18s → 模型 5 镜 29s 被判超 → 压成 3 镜 → zod 撞下限 → 整轮 400）。
+  const rawTarget = ctx.targetDuration ?? derivedTarget.seconds
+  const effectiveTargetDuration = Math.max(MIN_TARGET_SECONDS, rawTarget)
+  if (rawTarget !== effectiveTargetDuration) {
+    logTaskWarn('StoryboardPlanner', 'target-duration-clamped-to-floor', {
+      episodeId,
+      requested: rawTarget,
+      applied: effectiveTargetDuration,
+      source: ctx.targetDuration != null ? 'episode-setting' : 'derived-from-script',
+      hint: `目标时长低于物理下限（${MIN_SHOT_PLAN_COUNT} 镜 × ${MIN_SHOT_SECONDS}s = ${MIN_TARGET_SECONDS}s）⇒ 已抬到下限，避免与"主体镜 ≥5"死锁`,
+    })
+  }
   logTaskProgress('StoryboardPlanner', 'step1-target-duration', {
     episodeId,
     source: ctx.targetDuration != null ? 'episode-setting' : 'derived-from-script',

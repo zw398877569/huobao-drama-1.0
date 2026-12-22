@@ -22,7 +22,24 @@ export const DIALOGUE_CHARS_PER_SEC = 4.5
 export const VISUAL_CHARS_PER_SEC = 18
 /** 每场最少的画面时长 (秒) */
 export const SCENE_FLOOR_SECONDS = 6
-export const MIN_TARGET_SECONDS = 12
+/**
+ * ★ [piweb] msg-20261222-010: 目标时长下限 = 【5 镜 × 单镜最小 4s】= 20s。
+ *
+ * 【为什么】(2026-12-22 新建剧集 ep48 step1 直接失败)
+ *   step1 的 shot_plan 有【硬下限 5 个主体镜】（`prompt-templates/schemas.ts:54`），
+ *   而单镜最小 4s（`SPEC_MIN_DURATION`）⇒ 任何成片【最少 20s】。
+ *   原来的推导下限是 12s（空剧本/超短剧本会落到 12~18s）⇒ 目标 18s 时：
+ *     · 模型给 5 镜 29s → 体检判"超 ×1.61" → 带反馈重出
+ *     · 模型照反馈压缩 → 只剩 3~4 镜 → 撞「少于 5 镜」硬下限 → zod 失败
+ *     · 3 次重试后整轮 400（用户看到的就是"分部拆解 step1 报错"）
+ *   ⇒ 目标时长必须 ≥ 5×4=20s，否则两条硬约束互斥（死锁）。
+ */
+export const MIN_TARGET_SECONDS = 20
+
+/** step1 shot_plan 的主体镜硬下限（与 prompt-templates/schemas.ts 的校验同源） */
+export const MIN_SHOT_PLAN_COUNT = 5
+/** 单镜最小时长（与 storyboard-split-spec.ts 的 SPEC_MIN_DURATION 同源） */
+export const MIN_SHOT_SECONDS = 4
 /** 老默认值 —— 默认上限 (短/中等剧本零回归: 只调小, 不调大) */
 export const MAX_TARGET_SECONDS = 100
 /**

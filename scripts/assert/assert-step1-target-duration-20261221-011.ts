@@ -16,7 +16,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   estimateTargetDuration, auditShotPlanDuration,
-  MAX_TARGET_SECONDS, MIN_TARGET_SECONDS,
+  MAX_TARGET_SECONDS, MIN_TARGET_SECONDS, MIN_SHOT_PLAN_COUNT, MIN_SHOT_SECONDS,
 } from '../../backend/src/services/target-duration-estimator.ts'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -65,6 +65,15 @@ console.log('\n[A3 剧本解析（dialogueChars 不再恒 0）]')
   const d = deriveTargetDurationFromScript(script, ['刀客', '拦路者'], 1)
   check('★ 真台词字数被算进来（不再是 0）', d.dialogueChars === 33, d)
   check('目标时长按台词 + 描述成立（小样本 → 抬到下限 12s）', d.seconds >= 12 && d.seconds <= 40, d)
+}
+
+console.log('\n[A4 目标下限 = 5 镜 × 4s（防与 shot_plan 硬下限死锁）]')
+{
+  const ep48 = estimateTargetDuration({ scriptChars: 313, dialogueChars: 3, sceneCount: 1 })
+  check('★ 313 字/3 台词/1 场 → 20s（原来 18s 会与"主体镜≥5"死锁）', ep48.seconds === 20, ep48)
+  check('★ 下限常量 = 5 × 4s', MIN_TARGET_SECONDS === MIN_SHOT_PLAN_COUNT * MIN_SHOT_SECONDS, { MIN_TARGET_SECONDS, MIN_SHOT_PLAN_COUNT, MIN_SHOT_SECONDS })
+  check('空剧本也抬到 20s（不是 12s）', estimateTargetDuration({ scriptChars: 0, dialogueChars: 0, sceneCount: 1 }).seconds === 20)
+  check('5 镜在 20s 时每镜 4s = 单镜最小（刚好可行）', Math.round(ep48.seconds / MIN_SHOT_PLAN_COUNT) === MIN_SHOT_SECONDS)
 }
 
 console.log('\n[B 长剧本零回归（上限 = 老默认 100）]')
