@@ -70,10 +70,11 @@ console.log('\n[A3 剧本解析（dialogueChars 不再恒 0）]')
 console.log('\n[A4 目标下限 = 5 镜 × 4s（防与 shot_plan 硬下限死锁）]')
 {
   const ep48 = estimateTargetDuration({ scriptChars: 313, dialogueChars: 3, sceneCount: 1 })
-  check('★ 313 字/3 台词/1 场 → 20s（原来 18s 会与"主体镜≥5"死锁）', ep48.seconds === 20, ep48)
-  check('★ 下限常量 = 5 × 4s', MIN_TARGET_SECONDS === MIN_SHOT_PLAN_COUNT * MIN_SHOT_SECONDS, { MIN_TARGET_SECONDS, MIN_SHOT_PLAN_COUNT, MIN_SHOT_SECONDS })
-  check('空剧本也抬到 20s（不是 12s）', estimateTargetDuration({ scriptChars: 0, dialogueChars: 0, sceneCount: 1 }).seconds === 20)
-  check('5 镜在 20s 时每镜 4s = 单镜最小（刚好可行）', Math.round(ep48.seconds / MIN_SHOT_PLAN_COUNT) === MIN_SHOT_SECONDS)
+  // ★ msg-20261222-011（组A）: 下界从 20 → 25（物理下界 5×4=20 之上留 25% 余量）
+  check('★ 313 字/3 台词/1 场 → 25s（物理下界 20s 之上留余量）', ep48.seconds === 25, ep48)
+  check('★ 下限 25s > 物理下界 5 镜 × 4s', MIN_TARGET_SECONDS === 25 && MIN_TARGET_SECONDS > MIN_SHOT_PLAN_COUNT * MIN_SHOT_SECONDS, { MIN_TARGET_SECONDS })
+  check('空剧本也抬到 25s', estimateTargetDuration({ scriptChars: 0, dialogueChars: 0, sceneCount: 1 }).seconds === 25)
+  check('25s 下 5 镜平均 5s（单镜区间 4~15 内，可行）', Math.round(ep48.seconds / MIN_SHOT_PLAN_COUNT) === 5)
 }
 
 console.log('\n[B 长剧本零回归（上限 = 老默认 100）]')
@@ -87,15 +88,19 @@ console.log('\n[B 长剧本零回归（上限 = 老默认 100）]')
 
 console.log('\n[C 体检纯函数]')
 {
-  const ok = auditShotPlanDuration([{ duration: 7 }, { duration: 7 }], 14)
-  check('Σ14s / target 14s → 合格', ok.ok && ok.ratio === 1, ok)
-  const tooMany = auditShotPlanDuration(Array.from({ length: 31 }, () => ({ duration: 5 })), 71)
-  check('★ 31 镜 Σ155s / target 71s → 判不合格（×2.18）', !tooMany.ok && tooMany.shotCount === 31, tooMany)
-  check('★ 不合格 hint 明确要求「合并同类镜头」而不是砍台词', /合并同类镜头/.test(tooMany.hint || '') && !/砍台词/.test(tooMany.hint || ''), tooMany.hint)
-  const tooFew = auditShotPlanDuration([{ duration: 3 }], 20)
-  check('Σ3s / target 20s → 判太少（拆太粗）', !tooFew.ok, tooFew)
-  const withTransition = auditShotPlanDuration([{ duration: 10 }, { duration: 2, is_transition: true }], 10)
-  check('★ 过渡镜 2s 不计入 Σ 口径', withTransition.ok && withTransition.totalDuration === 10 && withTransition.shotCount === 1, withTransition)
+  // ★ msg-20261222-011（组A）: 体检改为【结构判据】—— 不再按 target 比例压
+  const ok = auditShotPlanDuration([{ duration: 6 }, { duration: 6 }, { duration: 6 }, { duration: 6 }, { duration: 6 }], 30, { targetSource: 'derived-from-script' })
+  check('5 镜合规 → 合格', ok.ok && ok.shotCount === 5, ok)
+  const manyShots = auditShotPlanDuration(Array.from({ length: 31 }, () => ({ duration: 5 })), 71, { targetSource: 'derived-from-script' })
+  check('★ 31 镜 Σ155s / target 71s → 现在【通过】（不再按 target 比例压）', manyShots.ok === true, manyShots)
+  const tooFewShots = auditShotPlanDuration([{ duration: 6 }, { duration: 6 }, { duration: 6 }], 30, { targetSource: 'derived-from-script' })
+  check('★ 主体镜 < 5 → 不合格（hard 下限）', !tooFewShots.ok && /下限/.test(tooFewShots.hint || ''), tooFewShots)
+  check('★ 不合格 hint 要求"补足镜头"且不砍台词', /补足镜头/.test(tooFewShots.hint || '') && !/砍台词/.test(tooFewShots.hint || ''), tooFewShots.hint)
+  const withTransition = auditShotPlanDuration([
+    { duration: 6 }, { duration: 6 }, { duration: 6 }, { duration: 6 }, { duration: 6 },
+    { duration: 2, is_transition: true },
+  ], 10, { targetSource: 'derived-from-script' })
+  check('★ 过渡镜 2s 不计入 Σ 口径（主体 5 镜 = 30s）', withTransition.ok && withTransition.totalDuration === 30 && withTransition.shotCount === 5, withTransition)
 }
 
 console.log('\n[D 接线]')

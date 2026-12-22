@@ -695,7 +695,10 @@ export async function runStep1(opts: {
   //   (实测 drama40/ep47: 剧本 585 字 / 台词 233 字 ⇒ 应为 ~71s, 模型却拆出 31 镜 Σ141s)
   //   ★ 只重试 1 次; 仍不合规 → 照常落库 + 告警 (绝不因为时长判 step1 失败)
   for (let attempt = 0; attempt < 1; attempt++) {
-    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration)
+    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration, {
+      targetSource: ctx.targetDuration != null ? 'episode-setting' : 'derived-from-script',
+      dialogueChars: derivedTarget.dialogueChars,
+    })
     logTaskProgress('StoryboardPlanner', 'step1-duration-audit', {
       episodeId, attempt: attempt + 1, ...audit,
     })
@@ -703,7 +706,10 @@ export async function runStep1(opts: {
     result = await callStep1Once(audit.hint)
   }
   {
-    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration)
+    const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration, {
+      targetSource: ctx.targetDuration != null ? 'episode-setting' : 'derived-from-script',
+      dialogueChars: derivedTarget.dialogueChars,
+    })
     logTaskProgress('StoryboardPlanner', 'step1-duration-audit-final', { episodeId, ...audit })
   }
 
@@ -1933,10 +1939,37 @@ export async function runStep3(opts: {
   validatedDetails.length = 0
   validatedDetails.push(...(specFinalDetails as any[]))
 
+  // ★ [piweb] msg-20261222-011（组B）: 成片口径体检 —— 落库 Σ vs step1 plan Σ。
+  //   为什么: step1 的体检只看 plan（ep47 plan 38s 判 ratio 1.00 通过），
+  //   而落库后 Σ 被五因子/密度 scale/过渡镜覆盖抬到 68s（1.79×）却【没有任何告警】。
+  //   这里把"plan → 落库"的漂移记下来（只告警，不阻断）。
+  {
+    const planSum = ((planningData.step1_plan || []) as any[]).filter(p2 => p2?.is_transition !== true)
+      .reduce((sum, p2) => sum + (Number(p2?.duration) || 0), 0)
+    const finalSum = (specFinalDetails as any[]).filter(d => d?.__specIsTransition !== true)
+      .reduce((sum, d) => sum + (Number(d?.duration) || 0), 0)
+    const drift = planSum > 0 ? finalSum / planSum : 1
+    if (planSum > 0 && drift > 1.3) {
+      logTaskWarn('StoryboardPlanner', 'episode-duration-drift', {
+        episodeId,
+        planSum,
+        finalSum,
+        drift: Number(drift.toFixed(2)),
+        targetDuration: specEffectiveTarget,
+        hint: '★ 落库总时长比 step1 plan 涨了 >30% —— 五因子/密度 scale/过渡镜覆盖都可能抬时长；'
+          + '这不是错误, 但说明"plan 的 Σ 不代表成片", 评估时长应以落库为准',
+      })
+    }
+  }
+
   // ★ msg-20261213-008 (AC4): 【模型值 vs 代码值】偏差 > 30% ⇒ 以代码值为准 + 留可查的告警记录。
   //   ★ 模型值 = step2 LLM 自报的 duration (det.__specModelDuration); 代码值 = 五因子统一入口算出来的。
   //   ★ 告警记录落在 logTaskWarn('StoryboardPlanner', 'duration-model-deviation') ⇒ 可查、可回溯。
   for (const det of validatedDetails as any[]) {
+    // ★ [piweb] msg-20261222-011（组B）: 过渡镜跳过偏差覆盖 ——
+    //   spec §9.2 规定过渡镜 duration 恒 2s，而这里是"以五因子代码值为准"的覆盖块,
+    //   过渡镜 2s 会被五因子（全景/跟镜≈8s）覆盖掉 ⇒ 实测 ep47 #7 过渡镜落库 8s（口径与成本双污染）。
+    if ((det as any).__specIsTransition === true) continue
     const modelSeconds = Number(det.__specModelDuration || 0)
     if (!modelSeconds) continue
     const codeSeconds = resolveShotDurationSec({

@@ -83,7 +83,9 @@ export const GENERAL_STEP1_SYSTEM_PROMPT = `你是资深影视分镜师 + 短剧
   · 过渡镜 duration 恒 2s, 不计入 targetDuration 口径 —— 你不用管它。
 输出: 严格 JSON { shot_plan: [{shot_number, scene_id, duration, intent_function, action, character_ids}], total_duration: number, scene_distribution: {scene_id_str: count} }
   total_duration = 成片真实总长 (主体镜头 Σ duration);
-  对齐 targetDuration ±10% 的是【主体镜头】的 Σ duration。`
+  ★ targetDuration 只是【兜底参考】(短剧本别拆碎 / 别长到失衡)，【不是必须凑够的配额】:
+    本集实际时长由你按【叙事节拍 + 动作实际需要】决定 —— 一镜演一个 beat, 该几秒就几秒;
+    台词装不下时以台词为准 (宁可长一点, 不许砍台词)。`
 
 // ─── Step2 prompt (原 storyboard-planner-service.ts runStep2, 逐字符搬过来) ────
 export const GENERAL_STEP2_SYSTEM_PROMPT = `你是资深影视分镜师。

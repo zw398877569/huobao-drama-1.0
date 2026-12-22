@@ -23,7 +23,7 @@ export const VISUAL_CHARS_PER_SEC = 18
 /** 每场最少的画面时长 (秒) */
 export const SCENE_FLOOR_SECONDS = 6
 /**
- * ★ [piweb] msg-20261222-010: 目标时长下限 = 【5 镜 × 单镜最小 4s】= 20s。
+ * ★ [piweb] msg-20261222-010: 目标时长下限 = 25s（物理下界 5×4=20s 之上留 25% 余量，避免与"对齐"要求死锁）。
  *
  * 【为什么】(2026-12-22 新建剧集 ep48 step1 直接失败)
  *   step1 的 shot_plan 有【硬下限 5 个主体镜】（`prompt-templates/schemas.ts:54`），
@@ -34,12 +34,14 @@ export const SCENE_FLOOR_SECONDS = 6
  *     · 3 次重试后整轮 400（用户看到的就是"分部拆解 step1 报错"）
  *   ⇒ 目标时长必须 ≥ 5×4=20s，否则两条硬约束互斥（死锁）。
  */
-export const MIN_TARGET_SECONDS = 20
+export const MIN_TARGET_SECONDS = 25
 
 /** step1 shot_plan 的主体镜硬下限（与 prompt-templates/schemas.ts 的校验同源） */
 export const MIN_SHOT_PLAN_COUNT = 5
 /** 单镜最小时长（与 storyboard-split-spec.ts 的 SPEC_MIN_DURATION 同源） */
 export const MIN_SHOT_SECONDS = 4
+/** 单镜最大时长（H3 平台硬上限） */
+export const MAX_SHOT_SECONDS = 15
 /** 老默认值 —— 默认上限 (短/中等剧本零回归: 只调小, 不调大) */
 export const MAX_TARGET_SECONDS = 100
 /**
@@ -109,16 +111,28 @@ export function deriveTargetDurationFromScript(
 }
 
 /**
- * ★ [piweb] msg-20261221-011: step1 产出的【时长/镜数体检】(纯函数, 可离线断言)。
+ * ★ [piweb] msg-20261221-011 起 / msg-20261222-011（组A）重写: step1 产出的【体检】。
  *
- * 判据 (与 step1 prompt 的 "对齐 targetDuration ±10%" 同一口径, 但给到 1.35 倍容忍):
- *   · 主体镜 Σ duration > target × 1.35 → 拆碎了 / 加戏了
- *   · 主体镜 Σ duration < target × 0.65 → 拆太粗 (会丢节拍)
- * ★ 超限只触发【一次带反馈重出】, 仍不合规照常落库 (不阻塞用户)。
+ * 【口径变更（PM 复核定稿）】
+ *   · 公式估的 target **不再当硬指标** —— 它只是"兜底/展示"；
+ *   · 体检只判【结构】: 主体镜数 / 单镜时长区间 / 台词装不装得下；
+ *   · 只有当 target 来自**用户手填**（episode-setting）时，才额外用 ±20% 做一次"明显偏离"检查；
+ *   · ★ 删掉了旧 hint 里的 "Σ 应落在 target×0.9~1.1"（那句话会把模型继续往 target 上逼，
+ *     与 prompt 里"targetDuration 只是上限参考"自相矛盾 —— 实测 ep48 因此压到 3~4 镜撞 zod 下限 400）。
+ *
+ * 【为什么不再按比例判】(实测 2026-12-22)
+ *   ep47 target=38(手填) → 模型 38（ratio 1.00）；ep48 target=18(公式) → 模型 29（ratio 1.61）。
+ *   模型一直在朝 target 对齐，问题在 target 本身离自然长度太远 ⇒ 拿它当硬指标只会逼出碎镜/截台词。
  */
 export function auditShotPlanDuration(
-  shotPlan: Array<{ duration?: number | null; is_transition?: boolean | null }>,
+  shotPlan: Array<{ duration?: number | null; is_transition?: boolean | null; dialogue?: string | null }>,
   targetDuration: number,
+  opts: {
+    /** target 的来源：用户手填（才做 ±20% 偏离检查）/ 公式推导（只做结构判据） */
+    targetSource?: 'episode-setting' | 'derived-from-script'
+    /** 本集台词字数（去空白）—— 用来判"主体镜 Σ 装不装得下台词" */
+    dialogueChars?: number
+  } = {},
 ): { ok: boolean; totalDuration: number; shotCount: number; ratio: number; hint?: string } {
   const plan = Array.isArray(shotPlan) ? shotPlan : []
   // 过渡镜 duration 恒 2s 且不计入 targetDuration 口径 (与 spec §9 一致)
@@ -127,20 +141,52 @@ export function auditShotPlanDuration(
   const shotCount = body.length
   const target = Number(targetDuration) || 0
   const ratio = target > 0 ? totalDuration / target : 1
-  if (ratio > 1.35) {
+
+  // ① 结构: 主体镜数下限（与 prompt-templates/schemas.ts 的 zod 同源）
+  if (shotCount > 0 && shotCount < MIN_SHOT_PLAN_COUNT) {
     return {
       ok: false, totalDuration, shotCount, ratio,
-      hint: `主体镜 Σ duration = ${totalDuration}s 远超目标 ${target}s (×${ratio.toFixed(2)})；镜数 ${shotCount} 偏多。`
-        + `请【合并同类镜头】: 同一动作 beat 拆成多镜的并回一镜 (每镜 4~12s), 删掉为凑时长凭空加的反应镜/空镜；`
-        + `镜数必须由叙事节拍决定, 不许按 targetDuration 硬凑。改造后 Σ duration 应落在 ${Math.round(target * 0.9)}~${Math.round(target * 1.1)}s。`,
+      hint: `主体镜只有 ${shotCount} 个（下限 ${MIN_SHOT_PLAN_COUNT}）。请按叙事节拍补足镜头：`
+        + `每个"动作 beat / 视角变化 / 说话人切换"都该是一镜，不要为了压时长把多拍合并（合并会丢过程与因果）。`,
     }
   }
-  if (ratio < 0.65) {
+
+  // ② 结构: 单镜时长区间（超界由代码 clamp，但体检要让它自己改对）
+  const bad = body
+    .map((s, i) => ({ i, d: Number(s?.duration) || 0 }))
+    .filter(x => x.d > 0 && (x.d < MIN_SHOT_SECONDS || x.d > MAX_SHOT_SECONDS))
+  if (bad.length) {
     return {
       ok: false, totalDuration, shotCount, ratio,
-      hint: `主体镜 Σ duration = ${totalDuration}s 明显少于目标 ${target}s (×${ratio.toFixed(2)})；`
-        + `节拍被压得太粗 → 请按动作 beat / 视角变化合理拆到每镜 4~12s, Σ duration 落在 ${Math.round(target * 0.9)}~${Math.round(target * 1.1)}s。`,
+      hint: `有 ${bad.length} 个镜头的 duration 超出 ${MIN_SHOT_SECONDS}~${MAX_SHOT_SECONDS}s：`
+        + bad.slice(0, 5).map(x => `#${x.i + 1}=${x.d}s`).join('、')
+        + `。请按"一镜一个动作 beat"重排时长（过短的并拍、过长的拆拍）。`,
     }
   }
+
+  // ③ 结构: 台词装不装得下（Σ 至少放得下口播时间）
+  const dialogueChars = Math.max(0, Number(opts.dialogueChars) || 0)
+  if (dialogueChars > 0) {
+    const needSeconds = dialogueChars / 4.5
+    if (totalDuration + 0.5 < needSeconds) {
+      return {
+        ok: false, totalDuration, shotCount, ratio,
+        hint: `台词约需 ${Math.ceil(needSeconds)}s 口播，但主体镜 Σ 只有 ${totalDuration}s ⇒ 台词装不下。`
+          + `请加长相关镜头或按"一镜一句"拆镜（台词原文必须逐字保留，不许压缩）。`,
+      }
+    }
+  }
+
+  // ④ 仅当 target 来自用户手填：允许 ±20%，超出才提示"与设定值偏离"（仍不许砍台词）
+  if (opts.targetSource === 'episode-setting' && target > 0) {
+    if (ratio > 1.2 || ratio < 0.8) {
+      return {
+        ok: false, totalDuration, shotCount, ratio,
+        hint: `主体镜 Σ duration = ${totalDuration}s，与你设定的目标 ${target}s 偏离 ${Math.round((ratio - 1) * 100)}%（允许 ±20%）。`
+          + `请微调镜头数或单镜时长向目标靠拢；★ 但台词装不下时以台词为准（宁可超一点，不许砍台词）。`,
+      }
+    }
+  }
+
   return { ok: true, totalDuration, shotCount, ratio }
 }
