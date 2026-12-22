@@ -1103,6 +1103,34 @@ async function pollImageTask(
   }
 }
 
+/**
+ * ★ [piweb] msg-20261221-015: 生图成功后必须把 storyboard.status 里【上一次失败】的残留清掉。
+ *
+ * 【事故】(2026-12-22 ep47 第 12 镜)
+ *   昨天首帧下载失败 → 后端把 storyboards.status 写成 'failed'（failed-backfill-storyboard）。
+ *   今天重生成: 图【生成成功、帧字段也回填了】，但 status 还是 'failed' →
+ *   前端轮询条件 `isImageGenerationFailedStatus(target.status)` 一上来就是 true
+ *   ⇒ 立刻判「首尾帧生成失败」并退出轮询 ⇒ 用户看到"失败了"，而库里图是好的。
+ * ★ 只清【失败/审核拦截】两种状态，其它状态一律不动（不干扰合成/视频链路）。
+ */
+const STALE_FAILURE_STATUSES = new Set(['failed', 'moderation_blocked', 'moderation-blocked'])
+function clearStaleStoryboardFailure(storyboardId: number) {
+  // ★ 必须读【storyboard 自己】的 status —— 传进来的 record 是 image_generations 行, 状态口径不同
+  const [sbRow] = db.select({ id: schema.storyboards.id, status: schema.storyboards.status })
+    .from(schema.storyboards).where(eq(schema.storyboards.id, storyboardId)).all()
+  const cur = String(sbRow?.status || '')
+  if (!STALE_FAILURE_STATUSES.has(cur)) return false
+  db.update(schema.storyboards)
+    .set({ status: 'pending', updatedAt: now() })
+    .where(eq(schema.storyboards.id, storyboardId))
+    .run()
+  logTaskProgress('ImageTask', 'storyboard-failure-status-cleared', {
+    storyboardId, previousStatus: cur, nextStatus: 'pending',
+    hint: '上一次的失败残留已清掉 —— 否则前端一上来就判失败 (msg-20261221-015)',
+  })
+  return true
+}
+
 async function handleImageComplete(
   id: number, provider: string, imageUrl: string,
 ): Promise<{ downloadFailed?: boolean; error?: string } | void> {
@@ -1140,6 +1168,8 @@ async function handleImageComplete(
     else if (record.frameType === 'last_frame') sbUpdate.lastFrameImage = localPath
     else sbUpdate.composedImage = localPath
     db.update(schema.storyboards).set(sbUpdate).where(eq(schema.storyboards.id, record.storyboardId)).run()
+    // ★ [piweb] msg-20261221-015: 清掉上一次失败的状态残留（否则前端立刻判失败）
+    clearStaleStoryboardFailure(record.storyboardId)
   }
   if (record?.characterId) {
     // ★ msg-20261210-043: 写回哪一列由【image_type】决定 —— 生成【面部三视图】(image_type='face_sheet')
@@ -1210,6 +1240,8 @@ async function handleImageCompleteBase64(id: number, provider: string, base64Dat
     else if (record.frameType === 'last_frame') sbUpdate.lastFrameImage = localPath
     else sbUpdate.composedImage = localPath
     db.update(schema.storyboards).set(sbUpdate).where(eq(schema.storyboards.id, record.storyboardId)).run()
+    // ★ [piweb] msg-20261221-015: 清掉上一次失败的状态残留（否则前端立刻判失败）
+    clearStaleStoryboardFailure(record.storyboardId)
   }
   if (record?.characterId) {
     // ★ msg-20261210-043: 同上 —— 面部三视图 (image_type='face_sheet') 写 face_image_url, 不覆盖 image_url
