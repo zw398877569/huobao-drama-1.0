@@ -48,6 +48,8 @@ import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, f
 import { collectCharacterMatchNames, canonicalSpeakerName } from '../utils/character-alias.js'
 // ★ [piweb] msg-20261221-011: 短剧本不再用硬编码 100s 目标时长 (会逼模型把动作拆碎凑时长)
 import { auditShotPlanDuration, deriveTargetDurationFromScript } from './target-duration-estimator.js'
+// ★ [piweb] msg-20261222-003 (P3): 动作 beat 进行中不许插环境空镜（否则打斗被劈成几截）
+import { removeEmptyShotsBetweenActionShots } from './action-beat-filler-guard.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -1851,6 +1853,21 @@ export async function runStep3(opts: {
     if (det.__specIsTransition === true) continue
     det.duration = roundUpToSegment(det.duration)
   }
+  // ★ [piweb] msg-20261222-003 (P3): 剔除【夹在两个动作实镜之间】的环境空镜 ——
+  //   实测 ep47: 抡刀(#6) → 空镜(#7,#8) → 两刀相撞(#9) → 空镜(#10,#11) → 撞墙(#12)
+  //   ⇒ 动作被劈成三截。LLM 自己写的空镜也要挡（代码兜底, 提示词只是第一层）。
+  const trimGuard = removeEmptyShotsBetweenActionShots(specFinalDetails as any[])
+  if (trimGuard.removed.length) {
+    logTaskWarn('StoryboardPlanner', 'action-beat-empty-shots-removed', {
+      episodeId,
+      removedCount: trimGuard.removed.length,
+      removedShotNumbers: trimGuard.removedShotNumbers,
+      hint: '夹在两个动作实镜之间的环境空镜已剔除（动作段必须连贯; 首/末位置的空镜不受影响）',
+    })
+    specFinalDetails.length = 0
+    specFinalDetails.push(...(trimGuard.kept as any[]))
+  }
+
   specFinalDetails.forEach((det, i) => { det.shot_number = i + 1 })
   validatedDetails.length = 0
   validatedDetails.push(...(specFinalDetails as any[]))
@@ -1896,7 +1913,8 @@ export async function runStep3(opts: {
     shotCount: specFinalDetails.length,
     lastShotIsCliffhanger: specLastIsCliffhanger,
     events: specSettlement.events,
-    hint: 'spec §5 新结算口径: 单镜 clamp(L_min,4,12) + 钩子独立下限 + Σ=Σ台词镜+4×无台词镜(过渡镜不进); 超预算删无台词镜(底线 0.9×target), 欠预算补无台词镜(停点确定性)',
+    budgetPolicy: 'content-first',
+    hint: '★ msg-20261222-003: content-first —— 只结算单镜时长(台词floor/钩子下限/五因子), 超预算只告警不删镜, 欠预算不补空镜; 动作段空镜另行剔除',
   })
 
   // ★ Sprint 47 T9 (PM msg-20261115-188): 收敛之后【再校验一次】—— 落库前保证没有装不下台词的镜

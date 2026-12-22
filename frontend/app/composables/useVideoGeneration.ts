@@ -396,12 +396,26 @@ const recheckingVideoId = ref<number | null>(null)
       movement: sb.movement,
       dialogue: sb.dialogue,
       characterIds: sb.character_ids || sb.characterIds || [],
+      // ★ [piweb] msg-20261222-003 (P4): 高潮/揭露镜强制非静镜（不许降级成只给首帧）
+      dramaticFunction: sb.dramatic_function || sb.dramaticFunction || null,
       result: sb.result,
       action: sb.action,
       description: sb.description,
     })
+    // ★ [piweb] msg-20261222-003 (P4): 降级留痕 —— "本该走首尾帧却没有尾帧" 必须让用户看得到、查得到
+    //   （以前静默降成 single, 事后完全无法判断"这镜为什么动作不连贯"）
+    if (first && !last && !staticDecision?.isStatic) {
+      const note = `镜#${sb.storyboard_number ?? sb.storyboardNumber ?? sb.id} 尾帧未就绪 → 本次只给首帧(single)，可能与前后镜不连贯`
+      videoBridgeNotes.value = { ...videoBridgeNotes.value, [sb.id]: note }
+      toast.warning(note)
+      params.reference_degrade_reason = 'missing_last_frame'
+    }
     if (first && last && !staticDecision?.isStatic) { Object.assign(params, { reference_mode: 'first_last', first_frame_url: first, last_frame_url: last }) }
-    else if (staticDecision?.isStatic && first) { Object.assign(params, { reference_mode: 'single', image_url: first }) }
+    else if (staticDecision?.isStatic && first) {
+      Object.assign(params, { reference_mode: 'single', image_url: first })
+      // 静镜是有意的 single（不是降级）—— 也留一条痕迹, 便于复盘"为什么这镜只有首帧"
+      params.reference_degrade_reason = 'static_shot_first_frame_only'
+    }
     else if (refs.length) { Object.assign(params, { reference_mode: 'multiple', reference_image_urls: [first, ...refs].filter(Boolean) }) }
     else if (first) { Object.assign(params, { reference_mode: 'single', image_url: first }) }
     // ★ Sprint 36: 桥接结果落到卡片上 (常驻, 不是一闪而过的 toast)

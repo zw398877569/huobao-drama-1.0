@@ -62,6 +62,22 @@ app.post('/', async (c) => {
       duration: body.duration,
     })
     logTaskPayload('VideoAPI', 'request body', body)
+
+    // ★ [piweb] msg-20261222-003 (P4): 参考模式降级留痕 ——
+    //   前端在"本该走首尾帧但尾帧未就绪"或"静镜只给首帧"时会上报原因;
+    //   这里落 flow-log 且写进 video_generations.fallback_reason（空才写, 不覆盖 adapter 记的真换工作流原因）
+    const degradeReason = typeof body.reference_degrade_reason === 'string' ? body.reference_degrade_reason.trim() : ''
+    if (degradeReason) {
+      logTaskWarn('VideoAPI', 'reference-mode-degraded', {
+        storyboardId: body.storyboard_id,
+        dramaId: body.drama_id,
+        referenceMode: body.reference_mode,
+        reason: degradeReason,
+        hint: degradeReason === 'missing_last_frame'
+          ? '尾帧未就绪 ⇒ 本次只给首帧, 可能与前后镜不连贯 (可回查本行)'
+          : '判为静镜 ⇒ 只给首帧(有意如此, 不是降级)',
+      })
+    }
     // 自由创作模式: source='free' 时不查 episode 锁定的 videoConfigId,
     // 避免误用正式分镜的配置; 同时 storyboardId/dramaId 保持 null 即可
     const source: 'storyboard' | 'free' = body.source === 'free' ? 'free' : 'storyboard'

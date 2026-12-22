@@ -169,8 +169,11 @@ const contentTarget = computeContentDrivenTargetSeconds({
   planDialogueSeconds: dialogSeconds,
   baseTarget: fx.legacy_state.target_before,
 })
+// ★ [piweb] msg-20261222-003: 生产默认已改为 content-first（不删不补）;
+//   本脚本断言的是 §5.2 的【删镜排序/来源判定】算术 ⇒ 显式走 legacy 口径
 const settled = settleSpecDurations(JSON.parse(JSON.stringify(planShots)) as any, contentTarget.target, {
   lastShotIsCliffhanger: false,
+  budgetPolicy: 'legacy',
 })
 check('★ ep40 现状 (来源已判出): 一镜都不删 (24 个剧本镜全部留得住)',
   settled.deleted === 0 && settled.shots.length === 24, { deleted: settled.deleted, n: settled.shots.length })
@@ -184,7 +187,7 @@ const SYNTH: any[] = [
   { index: 2, shotNumber: 3, dialogue: '', chars: 0, isTransition: false, sourceShot: 2, origin: 'derived' },
   { index: 3, shotNumber: 4, dialogue: '王生：三条街了。', chars: 7, isTransition: false, sourceShot: 3, origin: 'script' },
 ]
-const synthSettled = settleSpecDurations(JSON.parse(JSON.stringify(SYNTH)) as any, 12, { lastShotIsCliffhanger: false })
+const synthSettled = settleSpecDurations(JSON.parse(JSON.stringify(SYNTH)) as any, 12, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
 check('★ 超预算时优先删【拆细分镜】(origin=derived), 剧本原有镜不动',
   synthSettled.deleted === 1
   && synthSettled.shots.some((s: any) => s.sourceShot === 2 && s.origin === 'script')
@@ -219,7 +222,7 @@ check('★ planner 在来源判不出时打 WARN 且【不挂 origin】(不静�
 // 退回行为: 与改动前逐字一致 (生产 flow-log: sumBefore=102 → sumAfter=90, 删 3 个)
 const legacyShots = buildPlanShots(false)
 const legacySettled = settleSpecDurations(JSON.parse(JSON.stringify(legacyShots)) as any,
-  fx.legacy_state.target_before, { lastShotIsCliffhanger: false })
+  fx.legacy_state.target_before, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
 check('★ 来源判不出 ⇒ 删镜行为与改动前一致 (删 3 个, Σ 102→90, 落回 21 镜)',
   legacySettled.deleted === 3
   && legacySettled.sum === fx.legacy_state.sum_after

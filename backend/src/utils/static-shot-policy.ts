@@ -228,6 +228,12 @@ export function detectMotionSignals(texts: Array<string | null | undefined>): st
 export interface StaticShotInput {
   /** 本镜运镜 (movement 字段) —— undefined = 字段没给 ⇒ 判不了 */
   movement?: string | null
+  /**
+   * ★ [piweb] msg-20261222-003 (P4): 戏剧功能 (storyboards.dramatic_function) ——
+   *   『高潮 / 揭露』是动作/爆点镜, 即使运镜固定、台词为空, 也【禁止判静镜】
+   *   （静镜会被降级成"只给首帧", 模型只能自由发挥动作 ⇒ 与分镜内容不符、与尾帧不符）
+   */
+  dramaticFunction?: string | null
   /** 本镜台词 (dialogue 字段) —— undefined = 字段没给 ⇒ 判不了 */
   dialogue?: string | null
   /** 本镜出镜角色 id (storyboard_characters 关联表) */
@@ -271,6 +277,16 @@ export interface StaticShotDecision {
  *
  * ★ 判不出来 (movement/dialogue 字段没给) ⇒ 一律判【非静镜】(保持改动前的行为, 零回归)。
  */
+/**
+ * ★ [piweb] msg-20261222-003 (P4): 爆点类戏剧功能 —— 这类镜永远按"非静镜"处理。
+ *   判据只用现成字段, 不看运镜/台词（它们是"结果"不是"原因"）。
+ */
+export const BURST_DRAMATIC_FUNCTIONS = ['高潮', '揭露'] as const
+export function isBurstDramaticFunction(fn?: string | null): boolean {
+  const v = String(fn ?? '').trim()
+  return (BURST_DRAMATIC_FUNCTIONS as readonly string[]).includes(v)
+}
+
 export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
   // ★ PM 2026-12-14 追加口径 (qa-20261214-002): movement 为 undefined / null / 空串 /
   //   无法识别的运镜 ⇒ 一律【判不了 ⇒ 按非静镜处理】, 且不得按『固定类』参与静镜判定。
@@ -288,7 +304,10 @@ export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
   const missing: string[] = []
   if (!movementKnown) missing.push('movement')
   if (!dialogueKnown) missing.push('dialogue')
-  const isStatic = movementKnown && dialogueKnown && noVisibleMotion && noDialogue && noCharacterOrLockedCamera
+  // ★ [piweb] msg-20261222-003 (P4): 高潮/揭露镜强制按"非静镜"处理（防御: 词表将来漏词也不会退化）
+  const dramaticForceAnimated = isBurstDramaticFunction(input.dramaticFunction)
+  const isStatic = !dramaticForceAnimated
+    && movementKnown && dialogueKnown && noVisibleMotion && noDialogue && noCharacterOrLockedCamera
   const reasons: string[] = []
   reasons.push(movementKnown
     ? `运镜=${String(input.movement ?? '')} ⇒ 族=${cameraFamily}${lockedCamera ? '(固定类)' : ''}`
@@ -296,6 +315,7 @@ export function decideStaticShot(input: StaticShotInput): StaticShotDecision {
   reasons.push(`① 无可见运动=${noVisibleMotion}${motionSignals.length ? ` (动作线索: ${motionSignals.join('、')})` : ''}`)
   reasons.push(`② 无对白=${noDialogue}`)
   reasons.push(`③ 无出镜角色或固定类=${noCharacterOrLockedCamera} (出镜角色 ${input.characterIds?.length ?? 0} 个)`)
+  if (dramaticForceAnimated) reasons.push(`戏剧功能=${String(input.dramaticFunction)} ⇒ 爆点镜, 强制非静镜 (msg-20261222-003)`)
   if (missing.length) reasons.push(`判不了: ${missing.join('、')} ⇒ 按非静镜处理`)
   return {
     isStatic,

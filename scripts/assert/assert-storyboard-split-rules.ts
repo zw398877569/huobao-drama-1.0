@@ -199,7 +199,7 @@ function makeShots(n: number, chars: number, m: number): SpecShot[] {
 group('A4 / A5 · 单镜时长区间 + 台词 floor')
 {
   const shots = makeShots(6, 20, 3)
-  const r = settleSpecDurations(shots, 100, { lastShotIsCliffhanger: false })
+  const r = settleSpecDurations(shots, 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   const durs = r.shots.map(s => s.duration!)
   check('A4 → 没有镜 < 4s', durs.every(d => d >= SPEC_MIN_DURATION), durs)
   check('A4 → 没有镜 > 12s', durs.every(d => d <= SPEC_MAX_DURATION), durs)
@@ -219,22 +219,22 @@ group('A4 / A5 · 单镜时长区间 + 台词 floor')
 group('A9 · 钩子镜独立下限 (§5.0)')
 {
   const shots = makeShots(4, 6, 2)   // 末镜是【无台词】镜 → 正好检验钩子下限
-  const r = settleSpecDurations(shots, 100, { lastShotIsCliffhanger: false })
+  const r = settleSpecDurations(shots, 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   check('A9 → 首镜 ≥ 4s', r.shots[0]!.duration! >= 4, r.shots[0]!.duration)
   check('A9 → 末镜 (普通收尾) ≥ 8s', r.shots[r.shots.length - 1]!.duration! >= 8, r.shots[r.shots.length - 1]!.duration)
-  const r2 = settleSpecDurations(makeShots(4, 6, 2), 100, { lastShotIsCliffhanger: true })
+  const r2 = settleSpecDurations(makeShots(4, 6, 2), 100, { lastShotIsCliffhanger: true, budgetPolicy: 'legacy' })
   check('A9 → 末镜 (悬念) ≥ 10s', r2.shots[r2.shots.length - 1]!.duration! >= 10, r2.shots[r2.shots.length - 1]!.duration)
 }
 
 group('A6 / A10 · 预算等式 (Σ ∈ [0.9×target, 1.0×target])')
 {
   // 超预算 → 删无台词镜
-  const over = settleSpecDurations(makeShots(12, 20, 12), 100, { lastShotIsCliffhanger: false })
+  const over = settleSpecDurations(makeShots(12, 20, 12), 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   check('A6 超预算 → 真的删了无台词镜', over.deleted > 0, { deleted: over.deleted, sum: over.sum })
   check('A10 超预算 → Σ 落在 [90, 100]', over.sum >= 90 && over.sum <= 100, over.sum)
   check('A10 超预算 → 不再补镜 (不乒乓)', over.filled === 0, over.filled)
   // 欠预算 → 补无台词镜
-  const under = settleSpecDurations(makeShots(10, 20, 0), 100, { lastShotIsCliffhanger: false })
+  const under = settleSpecDurations(makeShots(10, 20, 0), 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   check('A6 欠预算 → 补了无台词镜', under.filled > 0, { filled: under.filled, sum: under.sum })
   check('A10 欠预算 → Σ 落在 [90, 100]', under.sum >= 90 && under.sum <= 100, under.sum)
   check('A10 欠预算 → Σ 不超过 target (补到 ≤ target 即停)', under.sum <= 100, under.sum)
@@ -244,7 +244,7 @@ group('A6 / A10 · 预算等式 (Σ ∈ [0.9×target, 1.0×target])')
     { index: 1, shotNumber: 2, dialogue: '', chars: 0, duration: 0, isTransition: true },
   ]
   // ★ target 选 6s: Σ=6 正好落在 [5.4, 6] → 不触发补齐/删镜 (只看 Σ 口径本身)
-  const r = settleSpecDurations(withTransition, 6, { lastShotIsCliffhanger: false })
+  const r = settleSpecDurations(withTransition, 6, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   const sum = computeSpecBudgetSum(r.shots)
   check('A6 → 过渡镜不进 Σ', sum === computeSpecShotDuration(20), { sum, shotDurations: r.shots.map(s => s.duration) })
   check('A11 → 过渡镜 duration 恒 2s', r.shots[1]!.duration === SPEC_TRANSITION_DURATION, r.shots[1]!.duration)
@@ -253,8 +253,8 @@ group('A6 / A10 · 预算等式 (Σ ∈ [0.9×target, 1.0×target])')
 group('AC8 · 补齐停点确定性 (同一份输入连跑两次完全一致)')
 {
   const input = makeShots(10, 20, 0)
-  const a = settleSpecDurations(input.map(s => ({ ...s })), 100, { lastShotIsCliffhanger: false })
-  const b = settleSpecDurations(input.map(s => ({ ...s })), 100, { lastShotIsCliffhanger: false })
+  const a = settleSpecDurations(input.map(s => ({ ...s })), 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
+  const b = settleSpecDurations(input.map(s => ({ ...s })), 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   const key = (r: typeof a) => JSON.stringify({
     sum: r.sum, filled: r.filled, deleted: r.deleted,
     shots: r.shots.map(s => ({ n: s.shotNumber, d: s.duration, c: s.chars })),
@@ -291,7 +291,7 @@ group('AC9 · 删镜底线 (删到 Σ ≥ 0.9×target 即停, 不乒乓)')
   const small = planSpecShotDeletions(makeShots(2, 20, 4), 30)
   check('AC9 → 触到删镜底线时停手', small.stoppedByFloor || small.sumAfter <= 30, small)
   // 全流程不乒乓: 删完之后不会再触发补齐
-  const r = settleSpecDurations(makeShots(12, 20, 12), 100, { lastShotIsCliffhanger: false })
+  const r = settleSpecDurations(makeShots(12, 20, 12), 100, { lastShotIsCliffhanger: false, budgetPolicy: 'legacy' })
   check('AC9 → 结算里删了但没补 (无乒乓循环)', r.deleted > 0 && r.filled === 0, { deleted: r.deleted, filled: r.filled })
 }
 

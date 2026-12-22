@@ -479,9 +479,21 @@ export interface SpecSettlementResult {
   events: SpecSettlementEvent[]
 }
 
+/**
+ * ★ [piweb] msg-20261222-003: 预算仲裁模式。
+ *
+ *   · 'content-first'（默认, 用户 2026-12-22 拍板）= 只结算单镜时长, 超预算【只告警不删镜】,
+ *     欠预算【不补空镜】 —— 时长由内容决定, 不再为了凑 targetDuration 凭空造分镜。
+ *   · 'legacy' = 老口径（§5.2① 删无台词镜 / §5.2b 补空镜）—— 只保留给历史断言与回归对照,
+ *     生产链路不再使用。
+ */
+export type SpecBudgetPolicy = 'legacy' | 'content-first'
+
 export interface SpecSettlementOptions {
   /** 末镜是不是悬念镜 (影响 §5.0 的下限: 8s / 10s) */
   lastShotIsCliffhanger?: boolean
+  /** ★ msg-20261222-003: 预算仲裁模式 (默认 'content-first': 不删不补, 只告警) */
+  budgetPolicy?: SpecBudgetPolicy
   /** 补齐时新镜的 id 起点 (默认 900000, 避免和真实镜号撞) */
   fillerIdStart?: number
   /** 补齐镜的生成函数 (默认: 纯占位 —— 上层负责填内容) */
@@ -493,8 +505,8 @@ export interface SpecSettlementOptions {
  *
  *   ① 每镜时长 = clamp(L_min, 4, 12), 钩子镜取独立下限 (§5 / §5.0)
  *   ② Σ = Σ(台词镜) + 4×count(无台词镜), 过渡镜不进 (§5.1)
- *   ③ 超预算 → 删无台词镜, 删到 0.9×target 即停 (§5.2①)
- *   ④ 欠预算 → 加无台词镜, 补到 ≤ target 的最近可达值即停 (§5.2b)
+ *   ③ 超预算 → legacy: 删无台词镜到 0.9×target 即停 (§5.2①) / content-first: 只告警
+ *   ④ 欠预算 → legacy: 加无台词镜补到 ≤ target (§5.2b) / content-first: 不补, 只告警
  *
  * ★ 过渡镜的 duration 不由本函数改 (恒 2s, §9.2 —— 由过渡镜那层强制)。
  */
@@ -526,10 +538,18 @@ export function settleSpecDurations(
     s.duration = Math.min(SPEC_MAX_DURATION, Math.max(SPEC_MIN_DURATION, floor, fiveFactorFloor, hookMin))
   }
 
-  // ③ 超预算 → 删无台词镜 (有底线)
+  const budgetPolicy: SpecBudgetPolicy = opts.budgetPolicy ?? 'content-first'
+
+  // ③ 超预算 → 删无台词镜 (有底线)  ★ 只有 legacy 模式才真删
   let sum = computeSpecBudgetSum(list)
   let deleted = 0
-  if (sum > bounds.upper) {
+  if (budgetPolicy === 'content-first' && sum > bounds.upper) {
+    events.push({
+      code: 'budget-over-warn-only',
+      detail: { sum, upper: bounds.upper, target, overSeconds: sum - bounds.upper },
+      note: '★ msg-20261222-003 content-first: 超预算只告警, 不删镜 (删镜会丢剧本内容)',
+    } as SpecSettlementEvent)
+  } else if (sum > bounds.upper) {
     const plan = planSpecShotDeletions(list, target)
     if (plan.deletedIndices.length) {
       const drop = new Set(plan.deletedIndices)
@@ -552,9 +572,15 @@ export function settleSpecDurations(
     sum = computeSpecBudgetSum(list)
   }
 
-  // ④ 欠预算 → 补无台词镜 (§5.2b)
+  // ④ 欠预算 → 补无台词镜 (§5.2b)  ★ content-first 模式【不补】
   let filled = 0
-  if (sum < bounds.lower) {
+  if (budgetPolicy === 'content-first' && sum < bounds.lower) {
+    events.push({
+      code: 'budget-under-warn-only',
+      detail: { sum, lower: bounds.lower, target, underSeconds: bounds.lower - sum },
+      note: '★ msg-20261222-003 content-first: 欠预算不补空镜 —— 时长由内容决定, 不为凑时长凭空造分镜',
+    } as SpecSettlementEvent)
+  } else if (sum < bounds.lower) {
     const plan = planSpecFillerShots(list, target)
     if (plan.count > 0) {
       const make = opts.makeFiller
