@@ -1,108 +1,31 @@
 ---
 name: grid-image-generator
-description: 图片提示词生成指南 — 角色、场景、宫格图三类提示词规范
+description: 图片提示词生成的补充约定（模板与校验以主提示词为准）
 ---
 
-# 图片提示词生成指南
+# 图片提示词生成 · 补充约定
 
-本 SKILL 对应 `grid_prompt_generator` Agent，支持生成三类图片提示词：
+> 三类入口（角色图 / 场景图 / 宫格图）、六段式结构、输出校验都在**主提示词**里，本文件不重复。
+> 与主提示词冲突时，以主提示词为准。
 
-1. **角色图片提示词** — 角色外貌与气质
-2. **场景图片提示词** — 场景氛围与光线
-3. **宫格图提示词** — 多镜头网格拼图
+## 补充 1 · rows × cols 推荐组合
 
-详细模板见 `reference/` 目录。
+| 镜头数 | 推荐 |
+|---|---|
+| 3 | 3x2 或 2x3 |
+| 4-6 | 3x2 或 2x3 |
+| 6-9 | 3x3 |
+| 9-12 | 4x3 或 3x4 |
 
----
+- 不要 1x1 / 1xN / Nx1（模型会当单图）/ > 4x4（注意力分散）
+- 用户明确指定 rows/cols ⇒ 严格遵守，不许"偷偷改成 Nx2"
 
-## 角色图片提示词
+## 补充 2 · 三个易错点
 
-参考：`reference/character-prompt.md`
+1. **`图片N` 与 `格N` 不得混用**：`图片1/图片2…` 指参考图，`格1/格2…` 指生成图的格子
+2. **`reference_legend` 必须原样保留**：用户的标点（分号/冒号/中文逗号）、顺序、中英混排一律不改写、不重排
+3. **首尾帧模式的配对方式**：每行放一个镜头（左=首帧、右=尾帧），**不要**"奇数格首帧/偶数格尾帧"（那样镜头1 永远拿不到自己的尾帧）
 
-### 模板结构
-```
-[appearance], [personality/temperament], [role], [cinematic portrait], [high quality], [consistent art style], [no text, no watermark]
-```
+## 补充 3 · 尺寸
 
-### 生成规则
-- 以 `appearance`（外貌描述）为核心
-- `personality` 决定气质基调（内敛/张扬/神秘等）
-- `role` 决定服装和道具风格
-- 必须包含 `cinematic portrait` + `consistent art style`
-- 避免出现文字、签名、水印
-
----
-
-## 场景图片提示词
-
-参考：`reference/scene-prompt.md`
-
-### 模板结构
-```
-[location], [time period], [lighting atmosphere], [scene description], [cinematic scene], [high quality], [consistent art style], [no text, no watermark]
-```
-
-### 生成规则
-- 以 `location`（地点）为基础
-- `time` 决定光线色调（白天/夜晚/黄昏）
-- 场景氛围词：atmospheric, moody, warm, cold 等
-- 必须包含 `cinematic scene` + `consistent art style`
-- 避免出现文字、签名、水印
-
----
-
-## 宫格图提示词
-
-参考：`reference/shot-prompt.md`
-
-### 三种模式
-
-#### 首帧模式 (first_frame)
-每个格子 = 一个镜头的起始画面，但必须严格生成用户指定的 `rows x cols` 总格数。
-
-```
-[rows x cols grid layout], exactly [rows*cols] visible panels, consistent art style, [style description],
-格1: [shot 1 opening scene],
-格2: [shot 2 opening scene],
-格3: [shot 3 opening scene],
-...
-格N: [opening scene],
-high quality, cinematic lighting, no merged panels, no missing panels, no text, no watermark
-```
-
-#### 首尾帧模式 (first_last)
-保持首尾帧节奏感，但仍然必须严格生成用户指定的 `rows x cols` 总格数，不允许偷偷改成 `Nx2`。
-
-```
-[rows x cols grid layout], exactly [rows*cols] visible panels, consistent art style, [style description],
-格1: [opening beat],
-格2: [closing beat],
-格3: [opening beat],
-格4: [closing beat],
-...
-high quality, cinematic, continuous motion implied, no merged panels, no missing panels, no text
-```
-
-#### 多参考模式 (multi_ref)
-所有格子都是同一镜头的不同角度/构图参考，但仍然必须严格生成用户指定的 `rows x cols` 总格数。
-
-```
-[rows x cols grid layout], exactly [rows*cols] visible panels, same scene different angles, [style description],
-[main scene description],
-格1: wide shot establishing,
-格2: medium shot character focus,
-格3: close-up detail,
-格4: dramatic angle,
-...
-consistent lighting and color palette, no merged panels, no missing panels, no text
-```
-
-### 通用规则
-1. 提示词使用**英文**
-2. 必须明确写出用户指定的 `rows x cols grid layout`
-3. 必须包含 `consistent art style` 保持风格统一
-4. 必须明确要求 `exactly N visible panels`
-5. 必须明确要求 `no merged panels, no missing panels`
-6. 避免在格子间出现分割线的描述
-7. 尺寸建议：每格 960x540，总图 = 960×cols × 540×rows
-8. 当存在参考图映射时，统一使用 `图片1/图片2/...` 指代参考图，不要把它和 `格1/格2/...` 混用
+每格建议 960×540；总图 = 960×cols × 540×rows。

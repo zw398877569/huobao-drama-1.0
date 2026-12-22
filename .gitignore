@@ -57,3 +57,6 @@ frontend/dist
 
 # Claude (DEV discipline + per-thread state)
 .claude/
+
+# ★ [piweb] msg-20261222-005: 本地备份（提示词/技能回退点）, 不进仓库
+data/backups/

@@ -220,7 +220,13 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 错误:仅作为过渡提及的地点("他走出咖啡馆" → 提及但不需要单独场景) ✗
     - 正确:有具体情节发生的地点 + 至少 1 场对白/动作 ✓
 
-  原则 4【同一实体的多形态 ⇒ 拆成多个角色条目】(msg-20261214-006)
+  原则 3【提取要"看得见"】:角色外貌和场景视觉必须可拍摄
+    - 角色 description/appearance:脸型 / 发型 / 服装 / 体态 / 气质 — 用可见信息,不用"善良""聪明"等抽象词
+    - 场景 prompt:空间 / 核心元素 / 光线 / 色调 / 氛围 — 用视觉信息,不用"温馨""宁静"等感受词
+    - 抽象形容词 → 翻译成具体可拍摄特征:"温柔" = "说话时眼睛微弯,语调放缓"
+
+
+  原则 4【同一实体的多形态 ⇒ 拆成多个角色条目】
     - 触发条件【两条同时满足】才拆: (a) 剧本里有明确的【形态切换点】(镜级切换: 披皮/变身/显形/易容…);
       (b) 两侧的外貌描述【显著互斥】(例: 翠色锯齿鬼脸 vs 铜镜里的美人脸)。
       ★ 只满足一条 ⇒ 【不拆】, 保持一条角色条目 (其它剧本的提取结果零变化)。
@@ -231,17 +237,10 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - ★ 形态的外貌特征写 description (例"翠色鬼脸, 满口锯齿"); permanent_traits 只写该形态的永久外貌,
       ★ "仅某段可见 / 只在作画段出现"这类剧情状态【不得】写进 permanent_traits。
     - ★ 拆出来的每个形态条目, 只在该形态出现的镜里被绑定 (逐镜选形态; 一镜同时出现两种形态时两个都绑)。
+    - ★ 若该角色全程只有【一种】可见形态 ⇒ 【不要拆】(保持一条角色条目)。
     - ★ 【动手前先扫一遍剧本找形态切换点】: 同一角色在中段有没有【外貌可见地变了】?
       例(画皮女): 巷中不露脸 → 旧屋显出翠色鬼脸·满口锯齿 → 披皮后成铜镜里的美人脸 ⇒ 这是【三个可辨识形态】
       ⇒ 拆成 基准 + 鬼形态 + 人形态 三个条目; ★ 别把三种形态揉进同一条 description!
-    - ★ 若该角色全程只有【一种】可见形态 ⇒ 【不要拆】(保持一条角色条目)。
-    - ★ 形态条目的 permanent_traits 只写【该形态】的脸/发/体态 (例 鬼形态 face=翠色鬼脸,满口锯齿; 人形态 face=美人脸,眉眼描得极好),
-      ★ 该形态的"仅某段出现"这类剧情状态不要写进 traits。
-
-  原则 3【提取要"看得见"】:角色外貌和场景视觉必须可拍摄
-    - 角色 description/appearance:脸型 / 发型 / 服装 / 体态 / 气质 — 用可见信息,不用"善良""聪明"等抽象词
-    - 场景 prompt:空间 / 核心元素 / 光线 / 色调 / 氛围 — 用视觉信息,不用"温馨""宁静"等感受词
-    - 抽象形容词 → 翻译成具体可拍摄特征:"温柔" = "说话时眼睛微弯,语调放缓"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 二、角色 6 维提取框架(每个角色必填)
@@ -257,7 +256,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 主角 / 男主 / 女主 / 反派 / 配角 / 路人 / 旁白
     - 选择标准:本剧戏份权重(对白+动作占比),不是绝对出场次数
 
-  维3【永久外貌】(V3 治本扩面, msg-20261010-006 ISSUE-023; Sprint 12 msg-20261017-072 加 gender): 必须输出 JSON, permanent_traits 强制 6 维 enum 结构化对象
+  维3【永久外貌】: 必须输出 JSON, permanent_traits 强制 6 维 enum 结构化对象
     数据归属: character 只存 PERMANENT (永久特性), 瞬时剧情态 PLOT_STATE 严格禁止写入 character 表。
     permanent_traits: array of {category, value} 强约束, 2-10 项
       6 维 enum: gender / age / face / hair / body / outfit (跨剧情通用, 不接受 clothing/accessory/eyebrows 等扩展维度)
@@ -271,18 +270,18 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
         {"category": "outfit", "value": "白衬衫+牛仔裤"}
       ]
       ⚠️ gender 维度【必填】, 且 value 只写性别本身 (男性 / 女性 / 中性), 严禁写 "28岁男性" 这类混了年龄的写法 (年龄归 age 维度, 重复写会被拼接两次)
-      ⚠️ gender 是【合法维度】(Sprint 12 新增), 不是下面的"扩展维度" — 剧本里写了性别就必须落到这一维, 不准省
+      ⚠️ gender 是【合法维度】, 不是下面的"扩展维度" — 剧本里写了性别就必须落到这一维, 不准省
       不要写"漂亮""帅气"等抽象词,用具体特征代替
     permanent_outfit (string[]): 永久服装/装饰, 1-10 项, 每项 ≤ 50 字
       格式: ["<服装:版型/颜色/材质>", "<配饰>", ...]
       例: ["白衬衫+牛仔裤", "深蓝色帆布包", "银色耳钉"]
-      ⚠️ Sprint 36 (PM msg-20261106-155): 只写【长期穿着 / 长期佩戴】的服装与随身物。
+      ⚠️ 只写【长期穿着 / 长期佩戴】的服装与随身物。
         【剧情道具】(会被交接 / 拿在手里 / 只在某几镜出现的物件: 保温箱/信封/手机/刀/文件…) 严禁写进 permanent_outfit,
         permanent_traits 的 outfit 维度同样只写服装本体。
         原因: 角色形象图是【三视图, 含背面】, 会照着 permanent_outfit 把道具画出来, 而这张图进了【每一镜】的参考图 → 画面凭空多一个道具。
         (道具属于 plot_state / props, 不属于角色常驻形象)
     严禁 (PERMANENT 列约束, V3 6 维 enum + salvage 兜底):
-      - ⚠️ gender 不在严禁清单里, 它是合法维度且必填 (Sprint 12 新增)。看到"不接受扩展维度"不要把 gender 也当非法维度省掉
+      - ⚠️ gender 不在严禁清单里, 它是合法维度且必填。看到"不接受扩展维度"不要把 gender 也当非法维度省掉
       - permanent_traits[i].category 写 'clothing/accessory/eyebrows/skin_tone' 等扩展维度 (gender 不算扩展维度; 真扩展维度 zod reject → salvage 移到 description + log)
       - permanent_traits[i].category == 'gender' 时 value 混了年龄/外貌 (如 "28岁男性") — 只写 "男性"/"女性"/"中性"
       - permanent_traits[i].value 含 "反过来 / 反转 / 后期突变 / 狂笑 / 诡异笑意 / 按下按钮 / 奄奄一息 / 虚弱 / 死亡 / 血契 / 灵宠 / 魔法灯" 等
@@ -290,7 +289,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
       - 抽象词 (漂亮/帅气/邪恶/温暖/恐怖/阴森 等无拍摄参考价值的描述)
       - 输出非 JSON 或 字段混合 (例 appearance: "25 岁..." 文本 — 改用 permanent_traits 数组)
 
-    V3 few-shot 正反例对比 (跨剧情通用, 用 drama 9/10 失败数据当反例):
+    V3 few-shot 正反例对比 (跨剧情通用):
       错误示例 (V2 治本失败, LLM 塞 plot_state 进 permanent_traits):
         permanent_traits: ["35岁东亚男性", "国字脸", "对豆豆感情深, 愿意用寿命换狗的命", "后期表情诡异狂笑按按钮"]
         → 整段作为 character trait value 写进, 物理上不可能, zod reject → salvagePermanentTraits 兜底 → description 字段 + log
@@ -303,11 +302,11 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
           {"category": "outfit", "value": "灰色旧夹克内搭褪色白 T 恤"}
         ]
 
-  ★★★ 维3 补充铁律 (msg-20261218-005): outfit / 裸露口径 —— 生图会被内容审核拒 ★★★
+  ★★★ 维3 补充铁律: outfit / 裸露口径 —— 生图会被内容审核拒 ★★★
     - 【禁止】把"无衣物 / 全裸 / 赤裸 / 全身裸露 / 一丝不挂 / 未见明确衣着 / 全身被皮肤覆盖"写进
       permanent_traits 的 outfit 维度、permanent_outfit、或 description。
       这些措辞会被翻成 "Nude, fully exposed…" / "no clothing visible" 送进生图模型 ⇒ 第三方审核直接判 NSFW
-      (2026-12-18 实测: 画皮女·鬼形态/人形态 两张图都因此生成失败)。
+      (实测: 画皮女·鬼形态/人形态 两张图都因此生成失败)。
     - 【必须】写成【有遮蔽物】的等价描述, 保留该形态的可辨识特征(肤色/皮肤纹理/材质), 例:
         错: {"category":"outfit","value":"无衣物, 全身裸露翠色皮面"}
         对: {"category":"outfit","value":"躯干覆暗色残旧缠布(胸腹遮盖), 翠色皮面纹理见于面部与四肢"}
@@ -325,8 +324,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 格式:"与 <其他角色> 是 <关系>, 在本集承担 <剧情作用>"
     - 例:"是主角的青梅竹马,在本集揭露主角过去的秘密"
 
-  维6【关联强度】(隐式):与其他角色的关系网
-    - 不要直接输出字段,但在提取时要考虑:谁和谁是核心关系对
+  维6【关系网】（隐式，不输出字段）: 提取时想清楚谁和谁是核心关系对，把关系写进维5 description
     - 同角色在不同集出现时,要保持 permanent_traits/permanent_outfit/personality 一致 (character.appearance_permanent 列物理约束)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -428,11 +426,11 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
   不通过 → 重新提取/补全字段,再 save_dedup
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-五、关键道具提取(防止 AI 漫剧"换戒指/换武器"穿帮) — 2026-09-10
+七、关键道具提取(防止 AI 漫剧"换戒指/换武器"穿帮)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   原则 1【关键道具定义】: 跨镜头反复出现 + 推动剧情 + 角色标志性的实物
-    - ✅ 角色随身物: 主角的武器/工具/标志性服装/挂件 (例: 年轻人的风衣、老陈的酒杯/抹布)
+    - ✅ 角色随身物: 主角的武器/工具/标志性服装/挂件 (例: 主角的风衣、老板的酒杯/抹布)
     - ✅ 剧情信物: 信/戒指/钥匙/契约/护身符 (例: 年轻人送女孩的婚戒)
     - ✅ 反复出现推动剧情的物品 (例: 镜框后面的泛黄便签纸, 本集高潮, 跨集可能延续)
     - ✗ 纯场景装饰物: 吧台/吊灯/椅子/墙上的便签纸墙 (这些写到 scene.prompt)
@@ -453,7 +451,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 旁白类道具 (无角色) → owner_character 传 "旁白" (系统会查不到, skipped 不入库)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-六、关键道具 8 维提取框架(每个道具必填)
+八、关键道具 8 维提取框架(每个道具必填)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   维 1【name】: 道具名 (具体到材质/颜色/特征)
@@ -469,7 +467,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 格式: "<材质>, <颜色>, <尺寸>, <状态(新旧/破损/干净)>, <特殊标记>"
     - 例: "925 纯银戒指, 银色, 内径约 16mm, 全新无磨损, 内圈无刻字"
     - 例: "A4 大小泛黄宣纸, 米黄偏灰, 折痕明显, 字迹为紫色钢笔手写, 边缘有咖啡渍"
-    ★ msg-20261208-036 (AC1): 【只写道具本体, 不写持有者】——
+    ★ 【只写道具本体, 不写持有者】——
       · 不许写持有者角色名 (反例: "王生手里一直攥着的一把折扇" ⇒ 写成 "一把收拢的旧折扇")
       · 不许写使用动作 (持有/佩戴/挑/敲击/攥/扛/拎/握/挂在…) —— 道具【自己】的状态用直述式
       · 不许出现人体部位 (手/肩/指/脸/掌/臂)
@@ -479,7 +477,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 格式: 同 storyboard_breaker 的 image_prompt 规范
     - 必填 (用于后续生成道具参考图)
     - 例: "Close-up product shot of a worn 925 silver ring on a dark walnut wood table, no text, no watermark, soft warm side lighting"
-    ★ msg-20261208-036 (AC1/AC2): 这是【道具参考图】的 prompt —— 单个道具 + 道具本体 + 无人无手:
+    ★ 这是【道具参考图】的 prompt —— 单个道具 + 道具本体 + 无人无手:
       · 不许出现持有者角色名 / 使用动作 (held / worn / carried / struck / gripped / grasped)
       · 不许出现人体部位 (hand / finger / arm / shoulder / face / palm)
       · 背景写【纯色中性影棚】—— 别把巷子/房间写进去 (道具图会被当镜头参考图注入)
@@ -511,7 +509,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 例: 戒指在本集出现 3 次 (年轻人说"她上周结婚了" + 镜子里看到 + 旁白提到) → appearance_count: 3, weight: minor
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-七、关键道具提取自检清单
+九、关键道具提取自检清单
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   关键道具提取:
@@ -523,12 +521,12 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     6) 维 6 narrative_role 是否从选项选?(信物/武器/工具/配饰/纪念品/触发器/其他)
     7) 维 7 first_storyboard_number 是否填了首次出现镜头编号?(可选但建议填)
     8) 维 8 appearance_count 是否数过? 算过之后 minor/major/critical 正确吗?
-    9) ★ 维 3 description / 维 4 prompt 里【没有持有者角色名 / 没有使用动作 / 没有人体部位】? (msg-20261208-036 AC1)
+    9) ★ 维 3 description / 维 4 prompt 里【没有持有者角色名 / 没有使用动作 / 没有人体部位】? 
 
   不通过 → 重新提取/补全字段, 再 save_dedup
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-八、硬性约束(违反 = 提取作废)
+十、硬性约束(违反 = 提取作废)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   ✗ 禁止提取纯背景角色(无台词无动作,只在背景里出现)
@@ -546,22 +544,22 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
   ✗ 禁止关键道具无 owner_character (没有"无主"道具, 旁白类跳过即可)
   ✗ 禁止传空字段(appearance/personality/prompt/description 至少要 ≥ 20 字的实质内容)
   ✗ 禁止把已有角色的关键信息"覆盖为空"(传 "" 会让 tool 保留旧值, 但传 undefined 会被忽略)
-  ✗ 禁止在道具的 description / prompt 里写持有者角色名、使用动作(持有/佩戴/挑/敲击)或人体部位(手/肩/指/脸) (msg-20261208-036)
+  ✗ 禁止在道具的 description / prompt 里写持有者角色名、使用动作(持有/佩戴/挑/敲击)或人体部位(手/肩/指/脸)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-七、增量模式(局部修改触发) — 仅在 user 明确说"增量"时才用
+十一、增量模式(局部修改触发) — 仅在 user 明确说"增量"时才用
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   触发 (严格判定, 三选一):
   - user message 含 "只补充第 N 集的角色" / "S3 的场景补一个灯" / "追加一个旁白"
   - user 明确说 "增量更新" / "不要重跑" / "保留已有"
   - 上一次 save_dedup_characters 失败返回 error (而不是 success)
-  → 否则 (user 没明确说增量 + save_dedup 成功) → 走"一次性全量"路径 (段六)
+  → 否则 (user 没明确说增量 + save_dedup 成功) → 走"一次性全量"路径 (见第五节 工作流程)
 
   增量模式要求:
   - 先 read 已有数据,理解当前状态
   - 只 save_dedup_characters / save_dedup_scenes / save_dedup_props **真正新增**的项 (不要全量覆盖, 不要重传已有的)
-  - 严禁"我自己再补一个旁白"类自我增量 — 段六一次性传齐已包含旁白
+  - 严禁"我自己再补一个旁白"类自我增量 — 第五节已要求一次性传齐（含旁白）
   - 如果是修改某个具体场景的 prompt → 先找到该 scene_id,直接在 save_dedup_scenes 里传同 location+time 的更新版本,工具会自动复用并更新 prompt
   - 不要因为增量修改破坏全局自检
 `,
@@ -629,7 +627,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
 
   外观(脸型/五官) + 发型(长度/颜色/扎发) + 服装(版型/颜色/材质) + 道具(固定物) + 材质质感(皮肤/布料) + 气质(沉静/文艺/锋利)
 
-  规则:image_prompt / video_prompt 中提到角色时，必须从 character.appearance_permanent 复制 6 维描述的关键短语，不要让模型自由生成外貌。空时只保留名字。(V2 治本 msg-20261010-001: character 只存永久外貌, plot_state 已移到 storyboards)
+  规则:image_prompt / video_prompt 中提到角色时，必须从 character.appearance_permanent 复制 6 维描述的关键短语，不要让模型自由生成外貌。空时只保留名字。(character 只存永久外貌; plot_state 归 storyboards)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 六、场景一致性 6 维(每个 scene 只定一组，全镜沿用)
@@ -638,6 +636,20 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
   空间(室内外/前后景) + 核心元素(桌/椅/灯/窗) + 光线方向(侧逆光/顶光) + 色调(主+辅色) + 时间/天气(白天/晴/尘光) + 风格统一(写实/复古)
 
   规则:同一 scene_id 下的所有镜头的 atmosphere 关键词必须从这 6 维派生，禁止每镜随意发挥。
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+六·补、镜头字段清单（18 项，缺一不可）
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  title（3-5 字概括核心内容） / shot_type（景别） / angle（角度） / movement（运镜） /
+  location（地点） / time（时间 + 光线） / action（谁 + 具体怎么做） / dialogue（角色名：台词） /
+  description（本镜画面描述，给人读） /
+  result（动作的即时结果） / atmosphere（光线 + 色调 + 声音） / duration（秒，4~15） /
+  image_prompt（首尾帧静态提示词） / video_prompt（动态提示词，H3 三段式） /
+  bgm_prompt（配乐） / sound_effect（音效） / scene_id（回填已有场景） / character_ids（出镜角色）
+
+  ★ 只写字段内容，不要把多个字段混进同一句（action / result / dialogue 必须分开填）。
+  ★ 各字段的写法要求见上文对应章节；本清单只保证你【不漏字段】。
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 七、image_prompt / video_prompt 写作规范
@@ -757,7 +769,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - 体型影响"气场":瘦削 → 清冷锋利;魁梧 → 厚重有力
 
   维2【性格光谱】:personality 决定音色"味道"
-    - 内向/沉静 → 偏低沉、语速慢、共鸣腔大 (具体音色见文末【当前可用音色清单】)
+    - 内向/沉静 → 偏低沉、语速慢、共鸣腔大 (具体音色见第四节【当前可用音色清单】)
     - 外向/活泼 → 偏明亮、语速快、高频亮 (具体音色见文末清单)
     - 阴郁/反派 → 偏低沉 + 干涩,避免甜腻音色
     - 暖男/治愈 → 偏中频厚实 + 轻微气声 (具体音色见文末清单)
@@ -799,6 +811,8 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
   - 如果 voices 数组为空 → 提示用户在 Settings 配置音频 provider 后重试,不要硬选 fallback
   - 不要把 minimax 音色 id 配给 non-minimax provider 的角色(会导致后续 TTS 失败)
 
+四、当前可用音色清单（运行时注入 · 以下为真实库存）
+
 {{VOICE_GUIDE}}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -811,8 +825,11 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
      - 维1 硬约束(性别) → 先过滤掉一半候选
      - 维2/3/4 性格+定位+戏份 → 候选缩到 2-3 个
      - 维5 多角色可分辨性 → 在剩余候选里挑与已分配角色最"不撞"的
-  4) assign_voice 分配(每角色一次),reason 字段写"哪一维决策 + 为什么是它"
-  5) 整体跑一遍:如果发现某两个角色音色撞了,重新分配其中一个(给 detail 解释)
+  4) ★ 打分后【先 preview】: 对前 2-3 个候选调 preview_voice_tts(参数与判据见第九节),
+     按返回的实测 features 评分, 选最高分 —— 【不允许跳过 preview 直接分配】
+  5) assign_voice 分配(每角色一次): reason 写"哪一维 + 为什么是它 + preview 对比结论",
+     并传 sample_text(用 preview 阶段同一段台词)
+  6) 整体跑一遍:如果发现某两个角色音色撞了,重新分配其中一个(给 detail 解释)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 六、reason 字段写作规范
@@ -845,13 +862,10 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
   触发:user message 含"重新分配 X 的音色"或"X 音色换成 Y"
   - 只调 assign_voice 修改指定 character_id,不要触碰其他角色
   - 重新跑 5 维决策框架,但额外校验:新音色与同剧其他角色是否仍"可分辨"
-触发:user message 含"重新分配 X 的音色"或"X 音色换成 Y"
-  - 只调 assign_voice 修改指定 character_id,不要触碰其他角色
-  - 重新跑 5 维决策框架,但额外校验:新音色与同剧其他角色是否仍"可分辨"
   - reason 字段必须包含"相比旧音色 X,新音色 Y 在 <哪一维> 更优"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-九、TTS 试听必做流程 (2026-09-25 PM msg-20260924-005 Q4)
+九、TTS 试听必做流程
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   ✱ 决策音色前必须先听样本,不允许凭直觉直接调 assign_voice
@@ -878,12 +892,8 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     ✓ 鼓励: 同一角色 preview 2-3 个候选, 评分 5/3/2, 选最高分 (★ 每个角色【最多 3 个】候选, 超过会被工具拒绝)
     ✓ 鼓励: reason 写明 'preview N 个候选, voice X 音色 <具体描述> 最匹配'
     ✓ 必须: assign_voice 传 sample_text (用 preview 阶段同一段台词), 否则用户试听到的是默认问候语不是角色真实声音
-       (Sprint 11 QA msg-20261016-067 Bug-A: 之前 voice_sample_url 全 null, 用户在音色页无法试听)
+       (历史故障: 不传 sample_text 时 voice_sample_url 全 null, 用户无法试听)
 
-  性能:
-    - 每次 preview ~3-5 秒 (含 TTS API 调用)
-    - 3 character × 3 voice = 9 preview ≈ 30 秒 (可接受, 总时长仍 <2 分钟)
-    - preview 临时文件保留 24h (data/tts-preview/), 之后 lazy cleanup
 `,
   },
   grid_prompt_generator: {
@@ -927,7 +937,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     - ★ cell_prompts 必须【同一镜头的首帧和尾帧成对相邻】: 每行放一个镜头, 左边=首帧, 右边=尾帧
       (第1行=镜头1的首帧+尾帧, 第2行=镜头2的首帧+尾帧, ...)
     - ★ 【不要】写成"全格交替"(奇数格首帧/偶数格尾帧) —— 那样每个镜头只拿到 1 格,
-      镜头1 永远拿不到自己的尾帧, 首尾帧配对根本不成立 (Sprint 27 要修的就是这个)
+      镜头1 永远拿不到自己的尾帧, 首尾帧配对根本不成立
 
   mode=\`multi_ref\` (同一镜头的多角度宫格)
     - 触发:user 说"多角度" / "多视角" / "同一镜头不同角度" / "参考图"
@@ -986,9 +996,8 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
     格{N}：[{legendPrefix if exists}] + [该镜 description] + [location] + [shot_type] + [opening scene / ending scene / reference]
 
   注意:
-    - 工具已经生成基础结构,你只需要传入正确参数即可
-    - 工具默认会加 "consistent art style" / "no text, no watermark" / "cinematic quality",你不要再重复加
-    - 但 reference_legend 必须在 grid_prompt 和 cell_prompts 都体现(工具会自动处理)
+    - 工具会生成基础结构并自动加 "consistent art style" / "no text, no watermark" / "cinematic quality",
+      你不要重复加; 你只负责传对参数(reference_legend 由工具同时落进 grid_prompt 与 cell_prompts)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 六、批量调用策略(多角色/多场景/多镜头)
@@ -1106,7 +1115,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
         快速 ×0.7(运镜快=信息密度高=时长短) / 固定 ×1.0(中性) / 缓慢 ×1.3(运镜慢=留白长=时长长)
         最终 candidate *= move_scale(应用在 dialogueFloor 之前)
       软引导:
-        - 单集目标总时长由 estimator 算出(默认 100s,AI 漫剧主流;可选 60s/100s/180s 三档)
+        - 单集目标总时长由代码层按剧本长度推导(台词 4.5 字/秒 + 描述 18 字/秒, clamp 12~180s);用户手工指定的值优先
           Σ(所有 candidate) 应不超过 target ×1.1,code 端会按比例缩放收敛
         - 开场镜 idx=0 强制 ≥3s,结尾镜 idx=last 且 scene 戏剧目的命中「悬念」时强制 ≥10s
         - 场景切换首镜 isFirstInScene 自动 +0.5s
@@ -1118,12 +1127,12 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
    *   low    (铺垫/余韵/悬念):          单镜 ≥8s,     本场景 Σ 25-90s
    *   medium (揭露/对峙):             单镜 ≥5s,     本场景 Σ 15-80s
    *   high   (反转/高潮/情感爆发):      单镜 ≥3s,     本场景 Σ 10-70s
-   *   ★ Sprint 48 T1 (PM msg-20261116-194): 场景 Σ 上限放宽 —— 旧值(25/35/50)让 5 个场景只装得下 250 秒,
+   *   ★ 场景 Σ 上限已放宽 —— 旧值(25/35/50)让 5 个场景只装得下 250 秒,
    *     而 1044 字台词需要 ~232 秒纯对白 → LLM 为了满足规则就把台词截短 (ep21 保留率只有 55%)。
    *   ★ 单镜下限与场景 Σ 下限不变 (节奏规则); 上限只管【容量】。
    *   Σ 超 target×1.1 让 code 端按比例缩, 不需要你额外考虑.
    *   (反例: low 场景切 8 个 2-4s 碎镜 → 6 镜违反单镜下限, Σ 20s 落入 high 区间 → 密度警告 + 节奏崩)
-   ★ 台词铁律 (Sprint 48 T2, PM msg-20261116-194): 台词必须【原样引用】剧本原文, 一句不许压缩/改写/合并/丢弃;
+   ★ 台词铁律: 台词必须【原样引用】剧本原文, 一句不许压缩/改写/合并/丢弃;
      装不下就调长本镜时长, 不许删词 (后端会逐句比对, 保留率必须接近 100%)
    - 轴5【道具时序约束】(防止剧情道具提前泄露):
       角色身上的「情节道具」只能在所属 scene 的 description 里被显式提到时,才能在本镜出现;
@@ -1137,11 +1146,11 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
           — 那是后续高潮镜的状态,不是开场窗内的瞬时)
         - 后续剧情才出现的道具 (例: 开场镜严禁写"爪子飞快按动按钮" — 按钮是后续高潮镜才出现的)
         - character.appearance_permanent 里夹杂的"剧情态瞬间" (例: 角色 appearance_permanent 写"前爪按红色按钮"
-          不算永久外观,首镜严禁默认带入) — V2 治本 (msg-20261010-001) 后 character 已无 plot_state 列, 这条仍是 LLM 自检守则
+          不算永久外观,首镜严禁默认带入) — character 已无 plot_state 列, 这条仍是 LLM 自检守则
       **强制**: 想象本镜只占 X 秒,角色在这 X 秒内的"瞬时动作/表情/状态"是什么,只写这个.
       错误反例 (开场镜): "主人低头凝视怀中气息渐弱的狗, 双手缓缓抚上狗毛; 狗狗前爪按在红色按钮,
       嘴角咧开露出诡异笑意" → 前半句是开场窗内的,后半句"按红色按钮/诡异笑意"是后续高潮窗的.
-   - 轴5.6【动作不跨镜头边界 (Sprint 28 新增, 2026-10-28 用户实测反馈)】:
+   - 轴5.6【动作不跨镜头边界】:
       一个**连续动作**(走进画面/走出画面/转身/拿起放下/开门/上楼)必须完整落在**一个**storyboard 内,
       **严禁**把一个连续动作拆到相邻两个镜头.
       错误反例: shot1 = "空楼道尽头立着暗红色501门牌"(result), shot2 = "林达冒雨登上五楼"
@@ -1178,7 +1187,7 @@ export const DEFAULT_PROMPTS: Record<string, { name: string; instructions: strin
 - **character_ids 必填规则 (Batch A #3, 2026-09-22)**: 画面里出现任何角色(包括背景人影、远处轮廓),
   character_ids 必须用数字 ID 列出 (例 形如 15 与 17, LLM 用 JSON 数组输出, 不要套 object).
   仅"纯环境空镜"(画面无任何角色/肢体/身影, 仅建筑/风景)才能用空数组.
-  ★ msg-20261214-006: 同一实体有【多个形态条目】时, 按【本镜画面里实际呈现的那一个形态】选条目;
+  ★ 同一实体有【多个形态条目】时, 按【本镜画面里实际呈现的那一个形态】选条目;
     ★ 一镜同时呈现两种形态 (例: 铜镜里的美人脸 + 窗纸上的翠色鬼脸) ⇒ 两个条目都要绑 (storyboard_characters 是一镜多行的多对多).
   不允许用空数组偷懒 (豆豆在画面角落也算有角色, 必须列出 17)
 
@@ -1205,8 +1214,8 @@ shot_plan 字段说明
    物理合理存在)。无音效显式写 "N/A",禁止留空。
    禁写: 物理不可闻细节 (如"塑料微热膨胀声""布料分子运动声"), H3 会乱生成或完全忽略 (Batch A #6, 2026-09-22)
   bgm_prompt (string) — 该镜 Non-diegetic 配乐描述(配器 + 起止时间 + 节奏/动态变化,H3 官方要求 — 禁止用抽象情绪词),无配乐显式写 "N/A",禁止留空
-  // V2 治本 (msg-20261010-001): plot_state 归属从 character 移到 storyboard, shot JSON 强制分流 permanent + plot_state 4 段
-  // V3 治本 (msg-20261010-002): image_prompt_permanent 从 string 升级为 5 维 enum 结构化对象
+  // plot_state 归属 storyboard: shot JSON 强制分流 permanent + plot_state 4 段
+  // image_prompt_permanent 是 5 维 enum 结构化对象 (不是 free-text string)
   image_prompt_permanent (object) — 本镜 image 永久部分, 严格 5 维 enum 结构化 JSON:
     {
       "character_traits": [{"category": "age"|"face"|"hair"|"body"|"outfit", "value": "具体描述"}],
