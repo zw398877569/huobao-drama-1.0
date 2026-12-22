@@ -249,6 +249,15 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
     ★ 被动句必须写明【施动者】(「被谁推的」)，不许写成「被一股力量逼退」这类无主句 —— 否则首帧画不出施动者的手。
     ★ description / image_prompt_plot_state 里【不要重复】result 的句子（重复会让首帧更倾向画结果态）。
 
+  ★ [piweb] msg-20261222-009 【按密度档切 beat】—— ctx.scene_density 给的是本集每个场景的档位:
+    · high（高潮 / 反转 / 情感爆发）: 【一镜只演一个动作 beat】（3~5s）。
+      "起手 → 命中 → 对方反应/后退"必须拆成【相邻的两个镜】, 不许挤进同一镜;
+      过程（action）与结果（result）分镜承载 —— 例: 镜A「刀客推出去、拦路者后退」→ 镜B「拦路者后背撞墙、刀脱手」。
+    · medium（揭露 / 对峙）: 4~6s/镜，一镜 = 一个 beat + 最多半个反应。
+    · low（铺垫 / 余韵 / 悬念）: 5~8s/镜，允许更长镜头与停顿（不催快切）。
+    ★ 铁律: 密度档是【切 beat 的节奏依据】，不是"凑时长"的配额 —— 该快切就快切, 不许为填时长把两个 beat 合并。
+    ★ 老剧集/没给 scene_density 时按 medium 处理（行为与改动前一致）。
+
 plot_state 段 (image_prompt_plot_state): 自由 string, 允许剧情瞬时动作/表情/物件状态。
   ★ 过渡镜 (step1_plan 里 is_transition=true 的那些镜 —— 一个镜头内完成状态切换的桥镜):
     step1_plan 里带 is_transition / transition_kind 两个字段 (★ 由代码层按规则插入, 不是你标的)。

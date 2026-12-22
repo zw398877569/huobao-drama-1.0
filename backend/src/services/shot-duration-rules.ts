@@ -319,3 +319,52 @@ export function evaluateDurationDeviation(opts: {
     codeSeconds: code,
   }
 }
+
+/**
+ * ★ [piweb] msg-20261222-009（单4）: 按【场景】算出密度档 —— 供 step2 提示词注入。
+ *
+ * 【为什么】(实测 2026-12-22): 密度档以前【完全不进 step2 提示词】⇒ 模型不知道这场该快切还是慢推
+ *   ⇒ 一场打斗（有 2 个「高潮」）照样被写成 6 个 8 秒长镜、一镜塞两个 beat。
+ *   ★ 与 `tightestDensityTier` 同一口径（本场最紧档），一条规则两处用，不另立标准。
+ */
+export function computeSceneDensityMap(
+  shots: Array<{ scene_id?: number | null; intent_function?: string | null }>,
+  densityOfFn: (fn: string | null | undefined) => DensityTier | null,
+): Record<number, DensityTier> {
+  const perScene = new Map<number, DensityTier[]>()
+  for (const s of shots || []) {
+    if (typeof s?.scene_id !== 'number') continue
+    const d = densityOfFn(s.intent_function)
+    if (!d) continue
+    const list = perScene.get(s.scene_id)
+    if (list) list.push(d)
+    else perScene.set(s.scene_id, [d])
+  }
+  const out: Record<number, DensityTier> = {}
+  for (const [sceneId, tiers] of perScene) out[sceneId] = tightestDensityTier(tiers, 'medium')
+  return out
+}
+
+/**
+ * ★ [piweb] msg-20261222-009（单4）: 「一镜多 beat」的软级兜底判定（只告警，不自动拆）。
+ *
+ * 判据（保守，宁可漏报不误伤）:
+ *   · 该场景是 high 档（高潮/反转/情感爆发）—— 这些场按规则应一镜一 beat；
+ *   · 且本镜动作线索 ≥ 3 个（`detectMotionSignals`，中英双词表）；
+ *   · 且 duration ≥ 6s（说明这一镜要装下整段动作）。
+ * ★ 真正"拆镜"由 step2 提示词按密度档执行；本函数只负责把漏网的记下来（flow-log 可查）。
+ */
+export function isLikelyMultiBeatShot(opts: {
+  density: DensityTier | null | undefined
+  durationSeconds: number | null | undefined
+  motionSignals: string[]
+  minSignals?: number
+  minSeconds?: number
+}): boolean {
+  if (opts.density !== 'high') return false
+  const signals = opts.motionSignals?.length ?? 0
+  const secs = Number(opts.durationSeconds || 0)
+  const minSignals = opts.minSignals ?? 3
+  const minSeconds = opts.minSeconds ?? 6
+  return signals >= minSignals && secs >= minSeconds
+}

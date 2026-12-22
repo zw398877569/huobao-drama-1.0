@@ -48,8 +48,12 @@ import { checkDialogueVerbatim, formatVerbatimViolations, parseScriptDialogue, f
 import { collectCharacterMatchNames, canonicalSpeakerName } from '../utils/character-alias.js'
 // ★ [piweb] msg-20261221-011: 短剧本不再用硬编码 100s 目标时长 (会逼模型把动作拆碎凑时长)
 import { auditShotPlanDuration, deriveTargetDurationFromScript } from './target-duration-estimator.js'
+// ★ [piweb] msg-20261222-009（单4）: 把场景密度档注入 step2 —— 让模型知道这场该快切还是慢推
+import { computeSceneDensityMap, isLikelyMultiBeatShot } from './shot-duration-rules.js'
+import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../agents/director-intent-templates.js'
 // ★ [piweb] msg-20261222-003 (P3): 动作 beat 进行中不许插环境空镜（否则打斗被劈成几截）
 import { removeEmptyShotsBetweenActionShots } from './action-beat-filler-guard.js'
+import { detectMotionSignals } from '../utils/static-shot-policy.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -771,9 +775,24 @@ export async function runStep2(opts: {
     return `${promptSpeakerLabel(l.raw, speaker)}：${l.text}`
   })
 
+  // ★ [piweb] msg-20261222-009（单4）: 场景密度档注入 step2（high/medium/low）。
+  //   以前【完全不注入】⇒ 模型不知道这场该快切 ⇒ 打斗场（high）也照样写成 6 个 8 秒长镜、一镜两 beat。
+  const densityOfFn = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
+    if (!fn) return null
+    const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
+    return (d as 'low' | 'medium' | 'high') || null
+  }
+  const sceneDensity = computeSceneDensityMap(plan as any[], densityOfFn)
+  logTaskProgress('StoryboardPlanner', 'step2-scene-density', {
+    episodeId,
+    sceneDensity,
+    hint: '★ 单4: 密度档注入 step2 —— high=一镜一 beat(3-5s) / medium=4-6s / low=5-8s(允许停顿)',
+  })
+
   const userPromptObj = {
     step1_plan: plan,
     ctx: {
+      scene_density: sceneDensity,
       script: ctx.script.slice(0, 8000),
       script_dialogue: scriptDialogueLines,
       scenes: ctx.scenes,
@@ -1832,6 +1851,35 @@ export async function runStep3(opts: {
   // 结算结果落回 validatedDetails: 删掉的镜真删 / 补出来的镜插进去 / 时长回写 / 镜号重排
   //   ★ 过渡镜标记【挂到镜对象上】(不按 shot_number 查) —— 下面镜号要重排 1..N,
   //     而 transitionMap 是按【结算前】的镜号建的 → 重排后按镜号查会对错镜。
+  // ★ [piweb] msg-20261222-009（单4）: 兜底扫「一镜多 beat」—— 只告警不自动拆（拆镜由 step2 提示词按密度档执行）。
+  {
+    const densityOfFn3 = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
+      if (!fn) return null
+      const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
+      return (d as 'low' | 'medium' | 'high') || null
+    }
+    const densityMap3 = computeSceneDensityMap(validatedDetails as any[], densityOfFn3)
+    const multiBeat = (validatedDetails as any[]).filter((det) => isLikelyMultiBeatShot({
+      density: densityMap3[Number(det?.scene_id)] || null,
+      durationSeconds: det?.duration,
+      motionSignals: detectMotionSignals([det?.action, det?.description, det?.result]),
+    }))
+    if (multiBeat.length) {
+      logTaskWarn('StoryboardPlanner', 'shot-multi-beat-detected', {
+        episodeId,
+        count: multiBeat.length,
+        shots: multiBeat.map((det: any) => ({
+          shotNumber: det?.shot_number,
+          sceneId: det?.scene_id,
+          density: densityMap3[Number(det?.scene_id)] || null,
+          duration: det?.duration,
+          signals: detectMotionSignals([det?.action, det?.description, det?.result]),
+        })),
+        hint: '★ high 档场景里仍有"一镜多 beat"的镜 —— step2 未按密度档拆开, 可考虑重跑 step2 或加大 beat 规则权重',
+      })
+    }
+  }
+
   const specFinalDetails: any[] = []
   for (const s2 of specSettlement.shots) {
     const det = s2.ref as any
