@@ -29,6 +29,8 @@ import { now } from '../utils/response.js'
 import { registerPlan, unregisterPlan, sweepExpiredPlans } from '../services/batch-video-scheduler.js'
 // ★ msg-20261130-006 T1: 计划级【分辨率档位】的校验 (纯函数, 空 = 不传该参数)
 import { resolveScheduleResolution } from '../services/schedule-resolution.js'
+// ★ [piweb] msg-20261222-001: 工作流目录（定时计划页下拉同步）
+import { listWorkflowCatalog } from '../constants/workflow-catalog.js'
 
 const app = new Hono()
 
@@ -336,6 +338,106 @@ app.get('/batch-schedules', async (c) => {
   }
 })
 
+/**
+ * ★ [piweb] msg-20261222-001: PUT /videos/batch-schedules/:id —— 编辑【未触发】的定时计划。
+ *
+ * 【为什么】用户建完计划后想改时间/改镜头/换工作流, 以前只能取消再新建（还会丢历史）。
+ * 【口径】
+ *   · 只能改 status='pending' 的计划（running/done/failed/cancelled 一律拒绝, 免得改到正在跑的）
+ *   · 校验与 POST 完全一致: 工作流必填 + 名字合法 + provider 匹配 + 分辨率档位合法 + 镜头不与他人冲突
+ *   · 冲突检查要排除【自己】, 否则自己的镜头永远判成冲突
+ *   · 改完重新注册 cron job（先 unregister 旧的, 避免同一计划被触发两次）
+ */
+app.put('/batch-schedules/:id', async (c) => {
+  const id = Number(c.req.param('id'))
+  const body = await c.req.json()
+  const [plan] = db.select().from(schema.batchVideoSchedules)
+    .where(eq(schema.batchVideoSchedules.id, id)).all()
+  if (!plan) return badRequest(c, `batch-schedule ${id} not found`)
+  if (plan.status !== 'pending') {
+    return badRequest(c, `只能编辑还没触发的计划 (当前状态 '${plan.status}') —— 已经跑过/取消的计划请新建一条`)
+  }
+
+  if (!body.scheduled_at) return badRequest(c, 'scheduled_at is required')
+  if (!Array.isArray(body.shot_ids) || body.shot_ids.length === 0) return badRequest(c, 'shot_ids must be non-empty array')
+
+  const episodeId = Number(body.episode_id || plan.episodeId)
+  if (episodeId !== Number(plan.episodeId)) {
+    return badRequest(c, '不能把计划改到别的剧集 (episode 不能变)')
+  }
+  const videoConfigId = body.video_config_id ? Number(body.video_config_id) : null
+  const videoModelRaw = typeof body.video_model === 'string' ? body.video_model.trim() : ''
+  const videoModel = videoModelRaw || null
+  if (!videoModel) {
+    return badRequest(c, '必须指定视频工作流 (video_model): 定时计划不允许使用默认工作流 —— 请选一个具体工作流 (如 minimax_h3_803)')
+  }
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(videoModel)) {
+    return badRequest(c, `video_model 非法: ${videoModel}`)
+  }
+  if (videoConfigId != null) {
+    const wfCfg = getConfigById(videoConfigId)
+    if (wfCfg && wfCfg.provider !== 'autodl-comfyui') {
+      return badRequest(c, `工作流 ${videoModel} 只适用于 AutoDL ComfyUI 视频配置, 当前配置 (id=${videoConfigId}) 的 provider 是 ${wfCfg.provider}`)
+    }
+  }
+  const resolution = resolveScheduleResolution(body.resolution)
+  if (resolution.error) return badRequest(c, resolution.error)
+
+  const shotIds = body.shot_ids.map((n: unknown) => Number(n)).filter((n: number) => Number.isInteger(n) && n > 0)
+  if (shotIds.length === 0) return badRequest(c, 'shot_ids contain no valid integer IDs')
+
+  // ★ 冲突检查排除自己
+  const conflicts = findEpisodeShotConflicts(episodeId, shotIds, { excludePlanId: id })
+  if (conflicts.length) {
+    const msg = formatConflictMessage(conflicts, getShotNumbers(conflicts.map(c => c.shotId)))
+    return badRequest(c, msg)
+  }
+
+  try {
+    const scheduledAt = normalizeScheduledAt(String(body.scheduled_at))
+    // 先卸旧 cron, 再写库, 最后注册新的 —— 顺序保证不会出现"同一计划两个 job"
+    if (plan.cronJobId) await unregisterPlan(plan.cronJobId)
+
+    db.update(schema.batchVideoSchedules)
+      .set({
+        scheduledAt,
+        shotIds: JSON.stringify(shotIds),
+        shotCount: shotIds.length,
+        videoConfigId,
+        videoModel,
+        resolution: resolution.value,
+        cronJobId: null,
+      })
+      .where(eq(schema.batchVideoSchedules.id, id))
+      .run()
+
+    const cronJobId = await registerPlan({
+      id,
+      episodeId,
+      scheduledAt,
+      shotIds: JSON.stringify(shotIds),
+      videoConfigId,
+      videoModel,
+      resolution: resolution.value,
+    })
+    db.update(schema.batchVideoSchedules)
+      .set({ cronJobId })
+      .where(eq(schema.batchVideoSchedules.id, id))
+      .run()
+
+    const [updated] = db.select().from(schema.batchVideoSchedules)
+      .where(eq(schema.batchVideoSchedules.id, id)).all()
+    logTaskSuccess('BatchVideoSchedule', 'update', {
+      planId: id, episodeId, shotCount: shotIds.length, videoModel, resolution: resolution.value,
+      previous: { scheduledAt: plan.scheduledAt, shotCount: plan.shotCount, videoModel: plan.videoModel, resolution: plan.resolution },
+    })
+    return success(c, updated)
+  } catch (err: any) {
+    logTaskError('BatchVideoSchedule', 'update', { planId: id, error: err.message })
+    return badRequest(c, err.message)
+  }
+})
+
 // DELETE /videos/batch-schedules/:id — 取消 pending 计划 (unregister cron job, status -> cancelled)
 app.delete('/batch-schedules/:id', async (c) => {
   const id = Number(c.req.param('id'))
@@ -363,6 +465,15 @@ app.delete('/batch-schedules/:id', async (c) => {
  */
 app.get('/autodl-comfyui/resolutions', async (c) => {
   return success(c, { workflows: AutoDLComfyUIWorkflowAdapter.listResolutionTiers() })
+})
+
+/**
+ * ★ [piweb] msg-20261222-001: AutoDL 工作流【目录】—— 定时计划页下拉用这个，不再只看配置 model 清单。
+ *   事实源 = WORKFLOW_DURATION_LIMITS（知识库档案同步生成），所以平台新增工作流后跑同步脚本就能出现在这里。
+ *   ★ 标签由前端 getModelLabel 渲染（后端不硬写中文名，避免两处漂移）。
+ */
+app.get('/autodl-comfyui/workflows', async (c) => {
+  return success(c, { workflows: listWorkflowCatalog() })
 })
 
 /**

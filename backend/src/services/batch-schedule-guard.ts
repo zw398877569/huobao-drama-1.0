@@ -101,7 +101,12 @@ export function formatConflictMessage(
 /**
  * 查本集所有未完成计划里已占用的镜头 → 冲突列表 (查库版; 纯逻辑在上面的 findShotConflicts)。
  */
-export function findEpisodeShotConflicts(episodeId: number, shotIds: number[]): ShotConflict[] {
+export function findEpisodeShotConflicts(
+  episodeId: number,
+  shotIds: number[],
+  // ★ [piweb] msg-20261222-001: 编辑计划时要把【自己】排除掉, 否则自己的镜头永远判成冲突
+  opts?: { excludePlanId?: number | null },
+): ShotConflict[] {
   const plans = db.select({
     id: schema.batchVideoSchedules.id,
     status: schema.batchVideoSchedules.status,
@@ -114,7 +119,10 @@ export function findEpisodeShotConflicts(episodeId: number, shotIds: number[]): 
       inArray(schema.batchVideoSchedules.status, ACTIVE_PLAN_STATUSES),
     ))
     .all()
-  const conflicts = findShotConflicts(shotIds, plans)
+  const candidates = opts?.excludePlanId != null
+    ? plans.filter(p => Number(p.id) !== Number(opts.excludePlanId))
+    : plans
+  const conflicts = findShotConflicts(shotIds, candidates)
   if (conflicts.length) {
     logTaskWarn('BatchVideoSchedule', 'duplicate-shot-guard', {
       episodeId,

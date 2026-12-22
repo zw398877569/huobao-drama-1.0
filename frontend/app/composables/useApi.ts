@@ -203,6 +203,10 @@ export const cronAPI = {
 export const autodlResolutionAPI = {
   list: () => api.get('/videos/autodl-comfyui/resolutions'),
 }
+// ★ [piweb] msg-20261222-001: AutoDL 工作流目录（定时计划页下拉用它，配置 model 清单不再当唯一来源）
+export const autodlWorkflowAPI = {
+  list: () => api.get('/videos/autodl-comfyui/workflows'),
+}
 export const composeAPI = {
   // ★ 单 001 T1: body 可选 { audioOnly: true } = 仅音轨准备 (不传 = 与改动前一致)
   shot: (id: number, body?: any) => api.post(`/compose/storyboards/${id}/compose`, body || {}),

@@ -62,6 +62,12 @@
               <span class="expand-toggle">{{ expandedPlans.has(p.id) ? '▼' : '▶' }}</span>
             </td>
             <td @click.stop>
+              <!-- ★ [piweb] msg-20261222-001: 编辑未触发的计划（时间/镜头/工作流/分辨率） -->
+              <button
+                v-if="p.status === 'pending'"
+                class="btn btn-sm btn-ghost"
+                @click="onEdit(p)"
+              >编辑</button>
               <button
                 v-if="p.status === 'pending'"
                 class="btn btn-sm btn-ghost"
@@ -100,7 +106,7 @@
     <div v-if="createModalOpen" class="modal-overlay" @click.self="createModalOpen = false">
       <div class="modal">
         <div class="modal-head">
-          <span class="modal-title">新建视频生成定时计划</span>
+          <span class="modal-title">{{ editingPlanId ? '编辑视频生成定时计划' : '新建视频生成定时计划' }}</span>
           <button class="btn btn-ghost btn-icon" @click="createModalOpen = false">×</button>
         </div>
         <div class="modal-body">
@@ -187,7 +193,7 @@
         <div class="modal-foot">
           <button class="btn btn-ghost" @click="createModalOpen = false">取消</button>
           <button class="btn btn-primary" :disabled="!canCreate || creating" @click="onCreate">
-            {{ creating ? '创建中…' : '创建' }}
+            {{ creating ? (editingPlanId ? '保存中…' : '创建中…') : (editingPlanId ? '保存修改' : '创建') }}
           </button>
         </div>
       </div>
@@ -202,16 +208,18 @@ import {
   formatCountdown,
   type BatchVideoPlan,
 } from '~/composables/useBatchVideoSchedule'
-import { episodeAPI, aiConfigAPI, autodlResolutionAPI } from '~/composables/useApi'
+import { episodeAPI, aiConfigAPI, autodlResolutionAPI, autodlWorkflowAPI } from '~/composables/useApi'
 import { getModelLabel } from '~/composables/useSettingsAi'
 // ★ msg-20261130-006 T1: 分辨率档位 —— 档位表与显示文案都复用视频生成页面那套
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
 import { resolveScheduleResolutionOptions } from '~/utils/schedule-resolution'
+// ★ [piweb] msg-20261222-001: 计划时间的「回填 / 提交」成对纯函数（按本地字面值, 不转 UTC）
+import { toLocalInputValue, fromLocalInputValue } from '~/utils/schedule-datetime'
 import { toast } from 'vue-sonner'
 
 const props = defineProps<{ episodeId: number }>()
 
-const { plans, loading, loadPlans, createPlan, cancelPlan } =
+const { plans, loading, loadPlans, createPlan, updatePlan, cancelPlan } =
   useBatchVideoSchedule(() => props.episodeId)
 
 const shots = ref<any[]>([])
@@ -350,6 +358,8 @@ onMounted(() => {
   loadVideoConfigs()
   // ★ msg-20261130-006 T1: 分辨率档位表 (异步到 → 下拉自动补上)
   loadResolutionTiers()
+  // ★ [piweb] msg-20261222-001: 工作流目录（平台新增工作流后这里自动出现, 不用再改配置 model 清单）
+  loadWorkflowCatalog()
 })
 
 // 启动轮询: 初次加载完成后启 (后续 triggerPlan 也会 push 到 polling 表)
@@ -386,9 +396,31 @@ const selectedVideoConfig = computed<any>(() => {
  * ★ Sprint 49 (PM msg-20261116-200): 该配置下【实际可用】的工作流清单 ——
  *   从配置自己的 model 列表取 (不写死常量), 换了配置就换清单。
  */
+// ★ [piweb] msg-20261222-001: AutoDL 工作流【目录】(同步知识库档案的全集) ——
+//   配置行里的 model 清单只是 fallback: 实测配置 id=5 只有 9 个, 平台已 24 个 ⇒ 新工作流选不到。
+const workflowCatalog = ref<{ id: string; maxDuration?: number }[]>([])
+async function loadWorkflowCatalog() {
+  try {
+    const resp: any = await autodlWorkflowAPI.list()
+    const list = resp?.workflows || resp?.data?.workflows || []
+    workflowCatalog.value = Array.isArray(list)
+      ? list.filter((w: any) => w && typeof w.id === 'string' && w.id.trim())
+      : []
+  } catch {
+    workflowCatalog.value = []   // 目录拉不到 → 退回配置 model 清单（不阻塞建计划）
+  }
+}
+
 const selectedWorkflowOptions = computed<{ id: string; label: string }[]>(() => {
   const cfg = selectedVideoConfig.value
   if (!cfg) return []
+  // ① 目录优先: 配置是 AutoDL → 用目录全集（并保留存量计划里已选、但目录里没有的旧 id）
+  if ((cfg.provider || '') === 'autodl-comfyui' && workflowCatalog.value.length) {
+    const ids = workflowCatalog.value.map(w => w.id)
+    const cur = createForm.value.videoModel
+    if (cur && !ids.includes(cur)) ids.push(cur)
+    return ids.map(id => ({ id, label: getModelLabel(id, 'autodl-comfyui') }))
+  }
   let models: string[] = []
   const raw = cfg.model
   if (Array.isArray(raw)) {
@@ -451,7 +483,33 @@ const canCreate = computed(
     !creating.value,
 )
 
+// ★ [piweb] msg-20261222-001: 编辑态（null = 新建）
+const editingPlanId = ref<number | null>(null)
+
+function openEditModal(p: BatchVideoPlan) {
+  editingPlanId.value = p.id
+  let shotIds: number[] = []
+  try {
+    const parsed = JSON.parse(p.shotIds || '[]')
+    shotIds = Array.isArray(parsed) ? parsed.map(Number).filter(n => Number.isInteger(n)) : []
+  } catch { shotIds = [] }
+  createForm.value = {
+    scheduledAtLocal: toLocalInputValue(p.scheduledAt),
+    shotIds,
+    videoConfigId: p.videoConfigId ?? null,
+    videoModel: p.videoModel || '',
+    resolution: p.resolution || '',
+  }
+  createError.value = ''
+  createModalOpen.value = true
+}
+
+function onEdit(p: BatchVideoPlan) {
+  openEditModal(p)
+}
+
 function openCreateModal() {
+  editingPlanId.value = null
   // Bug D2 修: 默认时间用 Asia/Shanghai 本地时间 (datetime-local input 显示用户期望时间)
   //   修前: new Date().toISOString().slice(0,16) = UTC 字符串 (例 '2026-10-15T01:40' = 北京 9:40, 但 input 显示的是字面 01:40)
   //   修后: 直接拿本地 Date 字段, 拼成 datetime-local 接受的 'YYYY-MM-DDTHH:MM' 格式
@@ -535,19 +593,20 @@ async function onCreate() {
     // datetime-local 是 'YYYY-MM-DDTHH:MM' 格式 (浏览器本地时间, Asia/Shanghai), 拼秒让它成 ISO datetime 字符串
     // 不调 toISOString 避免转 UTC, 后端 isoToCron6 提取的字段直接是 Asia/Shanghai 本地时间
     // (修时区错配: 之前 new Date()+toISOString 转 UTC, cron timezone=Asia/Shanghai 解释错位 8 小时)
-    const scheduled_at = createForm.value.scheduledAtLocal.length === 16
-      ? createForm.value.scheduledAtLocal + ':00'
-      : createForm.value.scheduledAtLocal
-    const plan = await createPlan({
-      episode_id: props.episodeId,
+    // ★ [piweb] msg-20261222-001: 抽成纯函数（fromLocalInputValue）, 与回填口径成对, 可离线断言
+    const scheduled_at = fromLocalInputValue(createForm.value.scheduledAtLocal)
+    const payload = {
       scheduled_at,
       shot_ids: createForm.value.shotIds,
       video_config_id: createForm.value.videoConfigId,
       video_model: createForm.value.videoModel || null,
       // ★ msg-20261130-006 T1: 分辨率档位 (纯档位; 空 = 不传 → 工作流默认档)
       resolution: createForm.value.resolution || null,
-    })
-    if (plan) createModalOpen.value = false
+    }
+    const plan = editingPlanId.value
+      ? await updatePlan(editingPlanId.value, { ...payload, episode_id: props.episodeId })
+      : await createPlan({ episode_id: props.episodeId, ...payload })
+    if (plan) { createModalOpen.value = false; editingPlanId.value = null }
   } catch (err: any) {
     createError.value = err?.message || String(err)
   } finally {

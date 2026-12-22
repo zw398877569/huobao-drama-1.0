@@ -139,6 +139,34 @@ export function useBatchVideoSchedule(episodeId: Ref<number> | (() => number) | 
     }
   }
 
+  /**
+   * ★ [piweb] msg-20261222-001: 编辑【未触发】的定时计划（时间/镜头/工作流/分辨率）。
+   *   改完由后端重新注册 cron job；这里只把最新行写回本地列表。
+   */
+  async function updatePlan(id: number, input: Omit<CreateBatchVideoPlanInput, 'episode_id'> & { episode_id?: number }): Promise<BatchVideoPlan | null> {
+    try {
+      const body = {
+        episode_id: input.episode_id ?? resolveEpisodeId(),
+        scheduled_at: input.scheduled_at,
+        shot_ids: input.shot_ids,
+        video_config_id: input.video_config_id ?? null,
+        video_model: input.video_model ?? null,
+        resolution: input.resolution ?? null,
+      }
+      const resp = await api.put<{ success: boolean; data: BatchVideoPlan }>(
+        `/videos/batch-schedules/${id}`,
+        body,
+      )
+      const plan = (resp as any)?.data ?? resp
+      plans.value = plans.value.map(p => (p.id === id ? plan : p))
+      toast.success('定时计划已更新')
+      return plan
+    } catch (err: any) {
+      toast.error('更新定时计划失败: ' + (err?.message || String(err)))
+      return null
+    }
+  }
+
   async function cancelPlan(id: number): Promise<boolean> {
     try {
       await api.del(`/videos/batch-schedules/${id}`)
@@ -157,6 +185,7 @@ export function useBatchVideoSchedule(episodeId: Ref<number> | (() => number) | 
     loading,
     loadPlans,
     createPlan,
+    updatePlan,
     cancelPlan,
     formatCountdown,
   }
