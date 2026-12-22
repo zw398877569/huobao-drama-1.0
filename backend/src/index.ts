@@ -118,6 +118,8 @@ import agnesDebug from './routes/agnesDebug.js'
 import upload from './routes/upload.js'
 import aiConfigs, { aiProviders, ensureAgentDefaults, applyHuobaoPreset } from './routes/aiConfigs.js'
 import agentConfigs from './routes/agentConfigs.js'
+// ★ [piweb] msg-20261222-004: 分镜拆解代码模板（只读查看）
+import promptTemplates from './routes/promptTemplates.js'
 import agent from './routes/agent.js'
 import compose from './routes/compose.js'
 import merge from './routes/merge.js'
@@ -182,6 +184,8 @@ api.route('/upload', upload)
 api.route('/ai-configs', aiConfigs)
 api.route('/ai-providers', aiProviders)
 api.route('/agent-configs', agentConfigs)
+  // ★ [piweb] msg-20261222-004: 分部拆解用的代码模板（只读）
+  api.route('/prompt-templates', promptTemplates)
 api.route('/agent', agent)
 api.route('/cron', cron)
 // ★ Sprint 58: /daily-hot (文件存储, 不新增数据库表)

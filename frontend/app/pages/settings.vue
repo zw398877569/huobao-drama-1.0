@@ -161,6 +161,15 @@
               <ChevronDown :size="14" :style="{ transform: editingAgent === a.type ? 'rotate(180deg)' : '', transition: '0.2s' }" />
             </div>
             <div v-if="editingAgent === a.type" class="agent-card-body">
+              <!-- ★ [piweb] msg-20261222-004: 说清"这张卡不影响分部拆解" -->
+              <div
+                v-if="a.type === 'storyboard_breaker'"
+                style="margin-bottom:10px;padding:8px 10px;border-radius:8px;background:rgba(240,180,41,.12);font-size:12px;line-height:1.6"
+              >
+                ⚠️ <b>分部拆解（step1/step2）不用这张卡</b> —— 它走的是代码模板。
+                这里的模型/提示词/Skills 只对「单镜重生成」生效。
+                真正生效的模板请看下面的「分部拆解 · 代码模板」两张卡。
+              </div>
               <label class="field">
                 <span class="field-label">模型 <span class="dim">(留空使用 AI 服务默认)</span></span>
                 <BaseSelect v-model="agentForm.model" :options="textModelSelectOptions" placeholder="— 使用 AI 服务默认 —" searchable />
@@ -189,6 +198,62 @@
                   <Loader2 v-if="agentSaving" :size="12" class="animate-spin" />
                   保存
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ══════════════════════════════════════════════════════════
+               ★ [piweb] msg-20261222-004: 分部拆解【代码模板】(只读)
+               分部拆解走的是 prompt-templates/*.ts 里的模板, 不是上面那几个 agent。
+               之前用户反复改「分镜拆解」agent 提示词却没效果 —— 统一收到这里看。
+               ══════════════════════════════════════════════════════════ -->
+          <div class="card" style="padding:12px 14px;margin-bottom:10px;border-style:dashed">
+            <div style="font-weight:600;font-size:13px;margin-bottom:4px">分部拆解 · 代码模板（只读）</div>
+            <div class="dim" style="font-size:12px;line-height:1.6">
+              下面的 step1 / step2 是分部拆解【真正生效】的提示词。它们写在代码里（`prompt-templates/*.ts`），
+              <b>改动需要发版</b>，所以这里只能查看不能编辑。
+              <br>⚠️ 与上面的「分镜拆解」agent <b>不是同一份</b> —— 那个只对「单镜重生成」生效。
+            </div>
+          </div>
+
+          <div v-for="a in templateCards" :key="a.key" class="card agent-card">
+            <div class="agent-card-head" @click="toggleTemplateCard(a.key)">
+              <div class="agent-type-badge">{{ a.icon }}</div>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:14px">{{ a.label }}</div>
+                <div class="dim" style="font-size:12px">{{ a.sub }}</div>
+              </div>
+              <span class="tag">只读</span>
+              <ChevronDown :size="14" :style="{ transform: editingTemplate === a.key ? 'rotate(180deg)' : '', transition: '0.2s' }" />
+            </div>
+            <div v-if="editingTemplate === a.key" class="agent-card-body">
+              <div class="field-row" style="align-items:flex-end">
+                <label class="field" style="flex:1">
+                  <span class="field-label">模板</span>
+                  <BaseSelect v-model="templateViewId" :options="templateOptions" placeholder="— 选择模板 —" />
+                </label>
+                <button class="btn btn-ghost btn-sm" :disabled="templateLoading" @click="loadTemplateText(true)">
+                  <Loader2 v-if="templateLoading" :size="12" class="animate-spin" />
+                  刷新
+                </button>
+                <button class="btn btn-ghost btn-sm" :disabled="!currentTemplateText" @click="copyTemplateText">
+                  复制全文
+                </button>
+              </div>
+              <div class="dim" style="font-size:11px;margin-bottom:6px">
+                当前查看：{{ templateLabelOf(templateViewId) }} · {{ a.step }} ·
+                字数 {{ (currentTemplateText || '').length }}
+              </div>
+              <textarea
+                class="textarea"
+                rows="16"
+                readonly
+                :value="currentTemplateText"
+                placeholder="正在加载…"
+                style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55"
+              />
+              <div class="field-hint">
+                只读。要改规则请提给开发（模板里嵌了 zod 字段名 / 时间轴分段 / H3 四段结构等硬约定，在线改坏会导致整集拆解失败）。
               </div>
             </div>
           </div>
@@ -233,6 +298,14 @@
               </div>
             </div>
             <p class="settings-desc" style="margin-top:10px">Skills 仅作为 Agent 的高级提示词层使用，不影响工作台常规功能入口。</p>
+            <!-- ★ [piweb] msg-20261222-004: storyboard_breaker 的 Skills 只对单镜重生成生效 -->
+            <p
+              v-if="selectedAgentType === 'storyboard_breaker'"
+              style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(240,180,41,.12);font-size:12px;line-height:1.6"
+            >
+              ⚠️ <b>这些 Skills 不参与分部拆解</b>（step1/step2 走的是代码模板 <code>prompt-templates/*.ts</code>）。
+              它们只在「单镜重生成」时生效。想看分部拆解真正用的提示词 → 设置 → Agent 配置 → 「分部拆解 step1 / step2」。
+            </p>
             <button class="btn btn-primary btn-sm" @click="startAddSkill">
               <Plus :size="13" /> 新增 Skill
             </button>
@@ -441,7 +514,7 @@
 import { Plus, Pencil, Trash2, FileText, ChevronDown, Check, Loader2, Bot, Cpu, Sparkles } from 'lucide-vue-next'
 import BaseSelect from '~/components/BaseSelect.vue'
 import { toast } from 'vue-sonner'
-import { aiConfigAPI, agentConfigAPI, skillsAPI } from '~/composables/useApi'
+import { aiConfigAPI, agentConfigAPI, skillsAPI, promptTemplateAPI } from '~/composables/useApi'
 import { useSettingsAi } from '~/composables/useSettingsAi'
 import { useSettingsSkills } from '~/composables/useSettingsSkills'
 import brandLogo from '~/assets/huobao-logo.png'
@@ -548,6 +621,89 @@ const agentDefs = [
   { type: 'grid_prompt_generator', label: '图片提示词生成', icon: '🖼' },
 ]
 
+
+// ══════════════════════════════════════════════════════════════════════
+// ★ [piweb] msg-20261222-004: 分部拆解【代码模板】只读查看
+//   分部拆解用的是 prompt-templates/*.ts（代码常量）, 不是上面的 agent 配置。
+//   两张卡: step1 规划 / step2 分镜详情; 模板可切换 (通用 / H3 官方)。
+// ══════════════════════════════════════════════════════════════════════
+const templateCards = [
+  { key: 'template_step1', step: 'step1', label: '分部拆解 step1', sub: '分镜规划（shot_plan）· 代码模板', icon: '🧩' },
+  { key: 'template_step2', step: 'step2', label: '分部拆解 step2', sub: '分镜详情（shot_details）· 代码模板', icon: '🎞' },
+]
+const editingTemplate = ref('')
+const templateViewId = ref('minimax-h3')
+const templateList = ref([])
+const templateTexts = ref({})
+const templateLoading = ref(false)
+
+const templateOptions = computed(() =>
+  (templateList.value.length
+    ? templateList.value
+    : [{ id: 'minimax-h3', name: 'H3 官方' }, { id: 'general', name: '通用' }]
+  ).map((t) => ({ value: t.id, label: `${t.name}（${t.id}）` })),
+)
+
+function templateLabelOf(id) {
+  const hit = templateList.value.find((t) => t.id === id)
+  return hit ? `${hit.name}（${hit.id}）` : id
+}
+
+function toggleTemplateCard(key) {
+  editingTemplate.value = editingTemplate.value === key ? '' : key
+  if (editingTemplate.value) loadTemplateText()
+}
+
+async function loadTemplateText(force = false) {
+  const id = templateViewId.value
+  if (!id) return
+  if (!force && templateTexts.value[id]) return
+  templateLoading.value = true
+  try {
+    const resp = await promptTemplateAPI.get(id)
+    const data = resp?.data || resp
+    templateTexts.value = { ...templateTexts.value, [id]: { step1: data?.step1 || '', step2: data?.step2 || '' } }
+  } catch (e) {
+    toast.error(`加载模板失败：${e?.message || e}`)
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+const currentTemplateText = computed(() => {
+  const step = templateCards.find((c) => c.key === editingTemplate.value)?.step
+  if (!step) return ''
+  return String(templateTexts.value[templateViewId.value]?.[step] || '')
+})
+
+async function copyTemplateText() {
+  const text = currentTemplateText.value
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success('已复制模板全文')
+  } catch {
+    toast.error('复制失败，请手动全选文本')
+  }
+}
+
+async function loadTemplateList() {
+  try {
+    const resp = await promptTemplateAPI.list()
+    const data = resp?.data || resp
+    const list = Array.isArray(data?.templates) ? data.templates : []
+    if (list.length) {
+      templateList.value = list
+      if (!list.some((t) => t.id === templateViewId.value)) templateViewId.value = list[0].id
+    }
+  } catch {
+    // 列表拿不到 → 用前端兜底两项（不影响查看）
+  }
+}
+
+watch(templateViewId, () => {
+  if (editingTemplate.value) loadTemplateText()
+})
 
 // Skills tab: per-agent skill list + CRUD + editor
 // agentDefs is injected because Skills UI reuses agent type labels/icons from Agents tab.
@@ -1376,7 +1532,7 @@ async function saveAgentCfg(type) {
   }
 }
 
-onMounted(() => { loadAgents(); loadGlobalDefaults(); loadAgentDefaults() })
+onMounted(() => { loadAgents(); loadGlobalDefaults(); loadAgentDefaults(); loadTemplateList() })
 </script>
 
 <style scoped>

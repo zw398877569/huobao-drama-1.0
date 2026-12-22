@@ -331,6 +331,12 @@ export const dailyHotAPI = {
   get: (date?: string) => api.get(`/daily-hot${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 }
 
+// ★ [piweb] msg-20261222-004: 分部拆解用的【代码模板】只读接口（模板改动必须发版）
+export const promptTemplateAPI = {
+  list: () => api.get('/prompt-templates'),
+  get: (id: string, step?: 'step1' | 'step2') => api.get(`/prompt-templates/${id}${step ? `?step=${step}` : ''}`),
+}
+
 export const agentConfigAPI = {
   list: () => api.get('/agent-configs'),
   // ★ msg-20261217-007: 默认提示词从后端取（单一事实源；前端不再依赖硬编码副本）
