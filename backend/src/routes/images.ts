@@ -3,6 +3,8 @@ import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, now, badRequest } from '../utils/response.js'
 import { generateImage, findReusableRemoteImage, materializeRemoteImage } from '../services/image-generation.js'
+// ★ [piweb] msg-20261221-014: 僵尸生图任务对账
+import { reconcileStaleImageTasks } from '../services/image-task-reconcile.js'
 // ★ msg-20261207-027: 负面词组装 (按画风 preset + 灵异/猎奇追加拦截词) —— 只作用图片链路
 import { buildNegativePrompt } from '../services/negative-prompt-presets.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
@@ -339,6 +341,19 @@ app.get('/:id', async (c) => {
 
 // GET /images — List by storyboard_id, drama_id, or episode_id
 app.get('/', async (c) => {
+  // ★ [piweb] msg-20261221-014: 惰性对账 —— 陈旧 processing 落 failed（否则界面永远"生成中"）
+  const reconciled = reconcileStaleImageTasks({
+    episodeId: c.req.query('episode_id') ? Number(c.req.query('episode_id')) : null,
+    dramaId: c.req.query('drama_id') ? Number(c.req.query('drama_id')) : null,
+  })
+  if (reconciled > 0) {
+    logTaskWarn('ImageAPI', 'stale-task-reconciled', {
+      count: reconciled,
+      episodeId: c.req.query('episode_id') || null,
+      hint: '这些生图任务超过 30 分钟没更新 ⇒ 判为中断, 已落 failed (可重试)',
+    })
+  }
+
   const storyboardId = c.req.query('storyboard_id')
   const dramaId = c.req.query('drama_id')
   const episodeId = c.req.query('episode_id')
