@@ -67,5 +67,43 @@ console.log('\n[C 不误伤真静镜]')
   check('纯静物文本不产生动作线索', detectMotionSignals(['土墙上的碎草屑，光线很暗。']).length === 0)
 }
 
+
+console.log('\n[D 英文打斗词（单3 msg-20261222-008）]')
+{
+  const BE = read('backend/src/utils/static-shot-policy.ts')
+  const FE = read('frontend/app/utils/static-shot-policy.ts')
+  const EN_WORDS = ['strike','slam','slump','stumble','clash','lunge','crash','collide','punch','kick','thrust','parry','dodge','swipe']
+  const missBE = EN_WORDS.filter(w => !BE.includes(`'${w}'`))
+  const missFE = EN_WORDS.filter(w => !FE.includes(`'${w}'`))
+  check('★ 后端英文词表含打斗词', missBE.length === 0, missBE)
+  check('★ 前端英文词表同步', missFE.length === 0, missFE)
+  // ep47 #6 的真实 result（英文）
+  const hits = detectMotionSignals(['The blocker slumps against the rammed-earth wall after stumbling backward, his blade clashing once.'])
+  check('★ ep47 #6 的英文 result 现在能命中动作线索', hits.length > 0, hits)
+  const d = decideStaticShot({
+    movement: '固定', dialogue: '', characterIds: [118], action: '',
+    description: '', result: 'The blocker slumps against the wall after stumbling backward.',
+  } as any)
+  check('★ 该镜判【非静镜】（会走首尾帧驱动）', d.isStatic === false, { isStatic: d.isStatic, signals: d.motionSignals })
+  // 氛围词不误伤（回归）
+  check('氛围词（轻晃/闪烁）不产生动作线索（中文侧回归）', detectMotionSignals(['灯光轻微摇晃，墙面有阴影。']).length === 0)
+}
+
+console.log('\n[E 连续性注入与 plot_state 过滤解耦（单3）]')
+{
+  const RULES = read('backend/src/utils/storyboard-rules.ts')
+  check('★ buildContinuityBlock 不再整块丢弃', !/buildContinuityBlock[\s\S]{0,400}?hasPlotStatePollution\(raw\)\) return ''/.test(RULES))
+  check('★ buildResultBlock 不再整块丢弃', !/buildResultBlock[\s\S]{0,300}?hasPlotStatePollution\(raw\)\) return ''/.test(RULES))
+  check('防污染仍保留在 character_traits 那两处', (RULES.match(/hasPlotStatePollution\(/g) || []).length >= 2)
+  const GEN = read('backend/src/prompt-templates/general.ts')
+  check('注入被保留时有 flow-log', /continuity-block-kept-despite-pollution-words/.test(GEN))
+  // 行为验证：打斗类 result 现在能生成承接块
+  const R = require('../../backend/src/utils/storyboard-rules.ts')
+  const blk = R.buildContinuityBlock('拦路者被推得连退两步，后背撞上土墙，单刀脱手')
+  check('★ 打斗类 result 能生成「承接前一镜」块', blk.includes('承接前一镜'), blk)
+  const blk2 = R.buildResultBlock('刀客挥刀扑向对方，对方倒地流血')
+  check('★ 打斗类 result 能生成「本镜收尾」块', blk2.includes('本镜收尾'), blk2)
+}
+
 console.log(`\n${fail === 0 ? '✅' : '❌'} ${pass} passed, ${fail} failed`)
 if (fail > 0) process.exit(1)

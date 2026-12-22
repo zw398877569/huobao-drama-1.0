@@ -11,6 +11,7 @@
  *   (官方是 subject_definitions / summary / retention_analysis / detailed_description 六段),
  *   所以 prompt 文本 + schema + assemble 三样必须绑在一个模板里, 缺一样都切不开。
  */
+import { logTaskProgress } from '../utils/task-logger'
 import { positivizeVideoText, POSITIVIZE_PROMPT_RULES_ZH } from '../utils/prompt-positivize.js'
 // ★ msg-20261214-009: 视频提示词的【否定句白名单 + 画外声角色的灯】规则（纯函数）
 import { NEGATION_RULES_ZH, buildPresenceSentence, ensureNoDisallowedNegation, ensureOwnerlessLamp } from '../utils/prompt-negation-policy.js'
@@ -26,6 +27,7 @@ import {
   buildAppearanceBlock,
   buildContinuityBlock,
   buildResultBlock,
+  hasPlotStatePollution,
   ensureIntegratedHeader,
   getRhythmFormula,
   insertAtIntegratedStart,
@@ -236,7 +238,7 @@ V3 治本核心 (PM msg-20261010-002): image_prompt_permanent 必须是 5 维 en
     · 缺时长就【加长前后动作镜】(单镜 ≤12s), 不许造空镜凑时长 —— 时长由内容决定。
   ★ 情绪景别 (轴2): 情绪越强 → 景别越近 + 运镜越慢 (ECU > CU > MS > MLS > WS)
   ★ 节奏控制 (轴3): 动静结合, 关键处制造停顿 —— 不要"全程加速", 用停顿/慢推替代连切
-  ★ [piweb] msg-20261222-007 【三时点字段 · start_state / action / result】(必填 start_state):
+  ★ [piweb] msg-20261222-007 【三时点字段 · start_state / action / result】(start_state 不可省):
     · start_state = 本镜动作【开始前】那一刻的画面状态（人物姿态/位置/朝向/手中物）——【不是】动作结果；
       ★ 同一 scene 内, start_state 必须能接住【上一镜 result】(时间连续: 上镜收在什么状态, 本镜就从什么状态开始);
     · action = 动作【过程】(谁 + 对谁 + 怎么做); 没有可见动作就留空;
@@ -305,6 +307,13 @@ function assembleGeneral(input: AssembleInput): AssembleOutput {
   const prevResult = prevShot && prevShot.scene_id === shot.scene_id ? prevShot.result : ''
   const continuityBlock = buildContinuityBlock(prevResult)
   const resultBlock = buildResultBlock(shot.result)
+  // ★ [piweb] msg-20261222-008（单3）: 旧逻辑会因 result 命中 plot_state 词表而整块丢弃 ⇒ 这里留痕可查
+  if (prevResult && hasPlotStatePollution(prevResult)) {
+    logTaskProgress('PromptTemplate', 'continuity-block-kept-despite-pollution-words', {
+      shotNumber: (shot as any).shot_number,
+      hint: '★ result 含打斗/悬念类词但已【不再过滤】—— 连续性注入照常生效（单3 解耦）',
+    })
+  }
   const rhythmFormula = getRhythmFormula(shot.intent_function)
   const injectedBlocks = [appearanceBlock, continuityBlock, resultBlock, rhythmFormula?.zh || ''].filter(Boolean).join('\n')
 

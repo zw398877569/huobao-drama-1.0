@@ -175,6 +175,8 @@ const MOTION_SIGNAL_EN_RE = new RegExp(
     'fade', 'fades', 'faded',
     'grow', 'grows', 'grew',
     'shrink', 'shrinks', 'shrank',
+ // ★ [piweb] msg-20261222-008（单3）: 打斗词 —— 实测 ep47 #6 result "slumps … stumbling backward" 一个都命不中 ⇒ 被误判静镜
+ 'strike', 'strikes', 'struck', 'striking', 'slam', 'slams', 'slammed', 'slamming', 'slump', 'slumps', 'slumped', 'slumping', 'stumble', 'stumbles', 'stumbled', 'stumbling', 'clash', 'clashes', 'clashed', 'clashing', 'lunge', 'lunges', 'lunged', 'lunging', 'crash', 'crashes', 'crashed', 'crashing', 'collide', 'collides', 'collided', 'colliding', 'punch', 'punches', 'punched', 'punching', 'kick', 'kicks', 'kicked', 'kicking', 'thrust', 'thrusts', 'thrusting', 'parry', 'parries', 'parried', 'dodge', 'dodges', 'dodged', 'swipe', 'swipes', 'swiped',
   ].join('|') + ')\\b',
   'gi',
 )

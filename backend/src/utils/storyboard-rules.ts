@@ -182,7 +182,12 @@ export function buildAppearanceBlock(
 export function buildContinuityBlock(previousResult: string | null | undefined): string {
   const raw = (previousResult || '').trim()
   if (!raw) return ''
-  if (hasPlotStatePollution(raw)) return ''
+  // ★ [piweb] msg-20261222-008（单3）: 【不再】用 hasPlotStatePollution 整块丢弃。
+  //   原因: PLOT_STATE_PATTERNS 是给 character_traits「防剧情态串味」设计的,
+  //   词表里有 举起刀/挥舞/扑向/撕咬/倒地/吐血/流血 ⇒ 打斗/悬念段的 result 一律命中,
+  //   于是【本镜收尾】和【承接前一镜】这两块连续性注入在最需要它的段落被静默丢掉。
+  //   result 本来就是"动作收尾状态", 天然含这类词 —— 过滤它是误伤, 不是防污染。
+  //   （真正的防污染点保留在 character_traits / personality 那两处）
   // 标签用「前一镜」而不是「上一镜」—— prompt-cleanup 的后期拼接指令词表里含"上一镜", 用同词会被自己删掉
   return `承接前一镜: 从「${raw}」的收尾状态起幅, 人物位置/视线/道具状态保持连续`
 }
@@ -196,7 +201,7 @@ export function buildContinuityBlock(previousResult: string | null | undefined):
 export function buildResultBlock(result: string | null | undefined): string {
   const raw = (result || '').trim()
   if (!raw) return ''
-  if (hasPlotStatePollution(raw)) return ''
+  // ★ [piweb] msg-20261222-008（单3）: 同 buildContinuityBlock —— result 不做 plot_state 过滤（那是误伤）
   return `本镜收尾: 动作收在「${raw}」`
 }
 
