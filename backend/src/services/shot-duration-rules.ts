@@ -181,6 +181,34 @@ export const SCENE_DENSITY_RULES = {
 export type DensityTier = keyof typeof SCENE_DENSITY_RULES
 
 /**
+ * ★ [piweb] msg-20261222-006（单1）: 场景密度档 = 本场【所有镜头里最紧的一档】。
+ *
+ * 【为什么】(2026-12-22 ep47 打斗场景测试)
+ *   原来取【本场第一镜】的 intent_function ⇒ 第一镜是「铺垫」⇒ 整场按 low 档（单镜下限 8s）执行,
+ *   而这场里明明有 2 个「高潮」+1 个「揭露」⇒ 一场打斗只能切成 6 镜、每镜 8 秒级
+ *   ⇒ #5/#6 一镜塞两个 beat（"被推 + 撞墙 + 刀脱手"挤一句）⇒ 首帧只能落在结果态。
+ *   ★ 密度档不进 step2 提示词 ⇒ 它只影响【事后 duration scale】与告警，
+ *     所以本函数只负责"判定档位"，不负责"拆 beat"（拆 beat 是另一单）。
+ *
+ * 【口径】high > medium > low，取最紧；全部判不出 → fallback（默认 medium）。
+ *   ★ 只在 tier 真的变了时才应该打日志（调用方负责）。
+ */
+export const DENSITY_RANK: Record<DensityTier, number> = { low: 0, medium: 1, high: 2 }
+
+export function tightestDensityTier(
+  tiers: Array<DensityTier | null | undefined>,
+  fallback: DensityTier = 'medium',
+): DensityTier {
+  let best: DensityTier | null = null
+  for (const t of tiers || []) {
+    if (!t) continue
+    if (!(t in DENSITY_RANK)) continue
+    if (best === null || DENSITY_RANK[t] > DENSITY_RANK[best]) best = t
+  }
+  return best ?? fallback
+}
+
+/**
  * ★ Sprint 47 T5 (PM msg-20261115-188): 场景 Σ 缩放时单镜的下界/上界 (纯函数 → 可离线断言)。
  *
  *   · 压缩 (scale<1): 下界 = max(VIDEO_MIN_DURATION, 该镜台词 floor) —— ★ 台词装不下就不能压

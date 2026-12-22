@@ -64,6 +64,8 @@ export {
   convergeShotDurations,
   scaleShotDurations,
   SCENE_DENSITY_RULES,
+  // ★ [piweb] msg-20261222-006（单1）: 密度档取【本场最紧档】
+  tightestDensityTier,
   // ★ msg-20261213-008 (AC4): 两条路径的【统一时长入口】+ 偏差判定
   resolveShotDurationSec,
   evaluateDurationDeviation,
@@ -78,6 +80,8 @@ import {
   convergeShotDurations,
   scaleShotDurations,
   SCENE_DENSITY_RULES,
+  // ★ [piweb] msg-20261222-006（单1）: 密度档取【本场最紧档】
+  tightestDensityTier,
   type DensityTier,
   VIDEO_MIN_DURATION,
   VIDEO_MAX_DURATION,
@@ -301,12 +305,35 @@ export function applyDurationPolicy(
     else sceneGroups.set(sp.scene_id, [i])
   })
 
+  const densityOf = (fn: string | null | undefined): DensityTier | null => {
+    if (!fn) return null
+    const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
+    return (d as DensityTier) || null
+  }
+
   for (const [sceneId, indices] of sceneGroups) {
-    // 密度档: 优先用【本场景第一镜】的 intent_function (老路径口径: 场景功能是本场所有镜头的叙事锚),
-    //   拿不到再退回 DB 里的 scene_intention.function。
-    const firstShotFn = shots[indices[0]]?.intent_function
-    const fn = firstShotFn || intentionByScene.get(sceneId)
-    const density = (fn && INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity) || 'medium'
+    // ★ [piweb] msg-20261222-006（单1）: 密度档 = 本场【所有镜头里最紧的一档】。
+    //   老口径取"第一镜的 intent_function" —— 实测 ep47 场景118 第一镜是「铺垫」⇒ 整场按 low(单镜≥8s) 执行,
+    //   而这场里有 2 个「高潮」+1 个「揭露」⇒ 一场打斗只能 6 镜 / 每镜 8 秒级 ⇒ 一镜塞两个 beat。
+    //   ★ 密度档不进 step2 提示词 ⇒ 本改动只影响【事后 duration scale】与告警, 不改 beat 切分（拆 beat 另立单）。
+    const legacyFirstFn = shots[indices[0]]?.intent_function
+    const sceneFn = intentionByScene.get(sceneId)
+    const legacyDensity = densityOf(legacyFirstFn) ?? densityOf(sceneFn) ?? 'medium'
+    const density = tightestDensityTier(
+      [...indices.map((i) => densityOf(shots[i]?.intent_function)), densityOf(legacyFirstFn), densityOf(sceneFn)],
+      'medium',
+    )
+    if (density !== legacyDensity) {
+      // 灰度期观测用: 档位被抬紧的场景要能一眼看到（含"哪几个功能把它抬上去的"）
+      logTaskProgress('ShotDuration', 'scene-density-tier-tightened', {
+        sceneId,
+        legacyDensity,
+        density,
+        shotCount: indices.length,
+        functions: indices.map((i) => shots[i]?.intent_function || null),
+        hint: '★ msg-20261222-006: 密度档改取本场最紧档（原来取第一镜）',
+      })
+    }
     const rule = SCENE_DENSITY_RULES[density as DensityTier]
     if (!rule) continue
 

@@ -28,6 +28,8 @@ import { embedDialogueInline } from '../../utils/dialogue-timeline'
 import { checkPromptSafety } from '../../services/prompt-safety'
 import { autoFillSpeakerFromScript } from '../../utils/dialogue-parser'
 import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../director-intent-templates'
+// ★ [piweb] msg-20261222-006（单1）: 密度档规则只留共享表一处（本地副本已删）
+import { SCENE_DENSITY_RULES as SHARED_SCENE_DENSITY_RULES, tightestDensityTier, DENSITY_RANK as densityRank } from '../../services/shot-duration-rules.js'
 // Sprint 11 (PM msg-20261016-001 Task A + msg-20261016-002 R1/R2/R3):
 //   以下函数从本文件抽出到共享模块, 供 V4 三步新链路 (storyboard-planner-service.ts) 共用。
 //   本文件 (旧 agent 路径) 行为完全不变 —— 只把本地定义换成 import。
@@ -933,20 +935,26 @@ export async function runGenerateShotPrompts(params: {
   // 2026-09-22 P2+P4 修: scene 密度软联动约束 (单镜下限 + Σ 区间)
   //   planner 不强制镜数, 但每场景的总时长 + 单镜时长受 density 约束
   //   违反 → 抛错让 planner retry
-  //   注: 用 intentionByScene (DramaticFunctionKey) → INTENTION_TEMPLATES[fn].shotDensity 拿密度
-  const SCENE_DENSITY_RULES = {
-    high:   { minMirror: 3, sceneMinTotal: 10, sceneMaxTotal: 25 },
-    medium: { minMirror: 5, sceneMinTotal: 15, sceneMaxTotal: 35 },
-    low:    { minMirror: 8, sceneMinTotal: 25, sceneMaxTotal: 50 },
-  } as const
+  //   ★ [piweb] msg-20261222-006（单1）: 【删掉本地那张表】——
+  //     本地旧值 (Σ 上限 25/35/50) 与共享表 (70/80/90, Sprint 48 T1 为治"台词被截断"放宽过) 不一致 ⇒
+  //     两处维护同一规则必然漂移（体检单同型问题）。现在统一用 shot-duration-rules.ts 的共享表。
 
   // 按 scene_id 分组统计 shot_plan (此时 shot_plan 原始 duration, 不是 clamp 后的)
   type SceneStat = { density: string; totalDuration: number; count: number; minMirror: number }
+  // ★ [piweb] msg-20261222-006（单1）: 密度档 = 本场【最紧的一档】（原来只取 sceneIntention 的单一功能）
+  //   —— 与 shot-duration.ts 同一口径（tightestDensityTier），两条路径不再各写一份。
+  const densityOfFn = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
+    if (!fn) return null
+    const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
+    return (d as 'low' | 'medium' | 'high') || null
+  }
   const sceneStats2 = new Map<number, SceneStat>()
   for (const sp of shot_plan) {
-    const fn = intentionByScene.get(sp.scene_id)
-    const density = (fn && INTENTION_TEMPLATES[fn]?.shotDensity) || 'medium'
+    const fn = (sp as any).intent_function || intentionByScene.get(sp.scene_id)
+    const density = tightestDensityTier([densityOfFn(fn), densityOfFn(intentionByScene.get(sp.scene_id))], 'medium')
     const cur = sceneStats2.get(sp.scene_id) || { density, totalDuration: 0, count: 0, minMirror: Infinity }
+    // 场景内取最紧档（同一 scene 的多个镜可能功能不同）
+    if (densityRank[density] > densityRank[cur.density as keyof typeof densityRank]) cur.density = density
     cur.totalDuration += sp.duration || 10
     cur.count++
     cur.minMirror = Math.min(cur.minMirror, sp.duration || 10)
@@ -955,7 +963,7 @@ export async function runGenerateShotPrompts(params: {
 
   const violations: string[] = []
   for (const [sceneId, stats] of sceneStats2) {
-    const rule = SCENE_DENSITY_RULES[stats.density as keyof typeof SCENE_DENSITY_RULES]
+    const rule = SHARED_SCENE_DENSITY_RULES[stats.density as keyof typeof SHARED_SCENE_DENSITY_RULES]
     if (!rule) continue
     if (stats.minMirror < rule.minMirror) {
       violations.push(`scene ${sceneId}(${stats.density}): 单镜下限违反, 最小单镜=${stats.minMirror}s < 阈值 ${rule.minMirror}s`)
