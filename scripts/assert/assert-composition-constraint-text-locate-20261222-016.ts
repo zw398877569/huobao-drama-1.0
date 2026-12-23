@@ -72,7 +72,10 @@ console.log('\n[D 接线]')
   check('只对 no_person / only_one_person 两类补句', /c\.kind === 'no_person' \|\| c\.kind === 'only_one_person'/.test(P))
   check('description + detailed_description_zh 两条链路都补', /d\.description = `\$\{base\}/.test(P) && /detailed_description_zh/.test(P))
   check('散文剧本仍保留软档降级（补不上不卡整集）', /\.filter\(\(\) => parseScriptShots\(scriptText\)\.length > 0\)/.test(P))
-  check('不再依赖 source_shot 做映射（B 步只按文本）', !/source_shot[\s\S]{0,80}map/.test(read('backend/src/utils/composition-constraint-locate.ts')))
+  check('不再依赖 source_shot 做映射（定位文件里没有 source_shot）', !/source_shot/.test(read('backend/src/utils/composition-constraint-locate.ts')))
+  // ★ 原 assert-015 的两条守卫并入（015 已被本脚本取代）
+  check('编号剧本（有第N镜）仍走硬档：只对 parseScriptShots>0 的剧本硬失败', /\.filter\(\(\) => parseScriptShots\(scriptText\)\.length > 0\)/.test(P))
+  check('硬档硬失败仍在（已中止拆解）', /hardMissing\.length > 0/.test(P) && /已中止拆解/.test(P))
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} ${pass} passed, ${fail} failed`)
