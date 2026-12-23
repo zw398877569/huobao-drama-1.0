@@ -25,6 +25,15 @@ console.log('[① planner 落库 start_state]')
 check('★ planner insert 里有 startState', /startState: \(det as any\)\.start_state\?\.trim\(\) \|\| null/.test(PLANNER))
 check('空值落 null（不是空串）', /\|\| null,/.test(PLANNER))
 
+console.log('\n[①b H3 step2 的【字段清单】必须列 start_state（实跑全 NULL 的真因）]')
+{
+  const H3 = read('backend/src/prompt-templates/minimax-h3.ts')
+  check('★ H3 字段清单里有 start_state 行', /^\s{2}start_state\s+\(string, 必填\)/m.test(H3))
+  check('H3 清单写明三时点/施动者', /三时点: start_state\(动作前\)/.test(H3) && /被动句写明施动者/.test(H3))
+  const GEN = read('backend/src/prompt-templates/general.ts')
+  check('general 的输出 JSON 清单也含 start_state', /description, result, start_state, atmosphere/.test(GEN))
+}
+
 console.log('\n[② target 口径统一]')
 check('★ step1 把 step1_target 存进 planning_data', /step1_target: effectiveTargetDuration/.test(PLANNER))
 check('PlanningData 有 step1_target 字段', /step1_target\?: number/.test(PLANNER))
@@ -43,8 +52,10 @@ console.log('\n[③ 施力/位移词 + 兜底阈值]')
   const sig = detectMotionSignals([d, '', ''])
   check('★ ep48 #6 现在命中 ≥2 线索', sig.length >= 2, sig)
   check('★ 该镜在 high 档 6s 判「多 beat」', isLikelyMultiBeatShot({ density: 'high', durationSeconds: 6, motionSignals: sig }))
-  check('兜底阈值降到 2', /minSignals = opts\.minSignals \?\? 2/.test(read('backend/src/services/shot-duration-rules.ts')))
-  check('单 beat 短镜仍不误报', !isLikelyMultiBeatShot({ density: 'high', durationSeconds: 3, motionSignals: ['推'] }))
+  check('兜底阈值 3（"走/走近"这类单 beat 不误报）', /minSignals = opts\.minSignals \?\? 3/.test(read('backend/src/services/shot-duration-rules.ts')))
+  check('单 beat 短镜仍不误报', !isLikelyMultiBeatShot({ density: 'high', durationSeconds: 3, motionSignals: ['撞'] }))
+  check('★ "走/走近"这类单 beat 长镜不误报（实跑曾 3 条误报）', !isLikelyMultiBeatShot({ density: 'high', durationSeconds: 8, motionSignals: ['走', '走近'] }))
+  check('★ 三人剪影挥刀（挥/挥刀/交错 = 3 线索）仍判多 beat', isLikelyMultiBeatShot({ density: 'high', durationSeconds: 9, motionSignals: ['挥', '挥刀', '交错'] }))
 }
 
 console.log('\n[④ step2 模板加强：施力 + 受力结果不许同镜]')
