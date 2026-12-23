@@ -99,6 +99,13 @@ console.log('\n[F 前端接线]')
   check('★ autodl 分支不变（原样返回）', JSON.stringify(r2.tiers) === JSON.stringify(['480p竖', '768p竖']) && r2.defaultTier === '768p竖', r2)
   const V = read('frontend/app/components/BatchVideoConfirmDialog.vue')
   check('弹窗分辨率走分流', /resolveVideoResolutionTiers\(\{\s*\n\s*provider: selectedConfig\.value\?\.provider/.test(V))
+  // ★ msg-20261223-003: 工具栏（单镜生成那条）也要分流 —— 实测选了 wan-3.0 后没有分辨率下拉
+  const PAGE = read('frontend/app/pages/drama/[id]/episode/[episodeNumber].vue')
+  check('★ 工具栏有 currentVideoProvider', /const currentVideoProvider = computed<string>/.test(PAGE))
+  check('★ 工具栏档位按 provider 分流', /const resolved = resolveVideoResolutionTiers\(\{\s*\n\s*provider,\s*\n\s*autodl: \(provider === 'autodl-comfyui'/.test(PAGE))
+  check('★ autodl 仍走原档位表（判断条件里显式限定 provider）', /autodl: \(provider === 'autodl-comfyui' && wf\) \? \(autodlResolutionTiers\.value\[wf\] \|\| null\) : null/.test(PAGE))
+  check('非 autodl 时不套 autodl 的档位文案', /currentVideoProvider === 'autodl-comfyui' \? resolutionTierLabel\(t, currentVideoWorkflowId\) : t/.test(PAGE))
+  check('默认档同步也走分流（保留用户显式选择）', /if \(!videoResolutionTier\.value \|\| !resolved\.tiers\.includes\(videoResolutionTier\.value\)\)/.test(PAGE))
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} ${pass} passed, ${fail} failed`)

@@ -2131,7 +2131,7 @@
                 title="分辨率档位 (该工作流支持的档位; 竖/横按每个镜头的画幅自动选)"
               >
                 <!-- ★ Sprint 58 追加 (230): 只改【显示文案】, :value 仍是纯档位 ('768p') → 提交/落库不受影响 -->
-                <option v-for="t in videoResolutionOptions" :key="t" :value="t">{{ resolutionTierLabel(t, currentVideoWorkflowId) }}</option>
+                <option v-for="t in videoResolutionOptions" :key="t" :value="t">{{ currentVideoProvider === 'autodl-comfyui' ? resolutionTierLabel(t, currentVideoWorkflowId) : t }}</option>
               </select>
               <!-- ★ 单 msg-20261127-002 T2: 横竖屏下拉 (紧跟分辨率右边; 选项来自后端 per-workflow aspects) -->
               <select
@@ -3328,6 +3328,8 @@ import { isManuallyCreatedCharacter } from '~/utils/manual-character-flag'
 import { useLazyVideoCards } from '~/composables/useLazyVideoCards'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
+// ★ [piweb] msg-20261223-003: 分辨率档位按 provider 分流（grsai → 480p/720p/1080p）
+import { resolveVideoResolutionTiers } from '~/utils/video-resolution-by-provider'
 // ★ msg-20261201-002: 预览容器比例跟随剧集画幅 (方案 A)
 import { aspectRatioCss, isPortraitAspectRatio } from '~/utils/aspect-ratio'
 // ★ msg-20261206-022: 三个图片批量入口的【同类互斥】纯函数 (按钮禁用 + 文案)
@@ -4646,11 +4648,26 @@ const currentVideoWorkflowId = computed(() => {
   const [, modelName] = stored.split(':')
   return modelName || ''
 })
-/** 当前工作流支持的档位 (空 = 不是 AutoDL 工作流 / 还没选模型 / 档位表没拉到) */
+/** 当前视频配置的 provider（决定档位口径: autodl 带方向 / grsai 只有 480p/720p/1080p） */
+const currentVideoProvider = computed<string>(() => {
+  const cfg = (videoConfigs.value || []).find((c: any) => c.id === currentVideoConfigId.value)
+  return String((cfg as any)?.provider || '')
+})
+/**
+ * 当前可选的分辨率档位。
+ * ★ [piweb] msg-20261223-003: 按 provider 分流 ——
+ *   autodl-comfyui → 老逻辑（该工作流的 tiers，逐字不变）
+ *   grsai          → 480p / 720p / 1080p（没有方向后缀，横竖由 aspectRatio 决定）
+ *   实测 2026-12-23: 选了 wan-3.0 后工具栏【没有分辨率下拉】——因为这里只认 autodl 的档位表。
+ */
 const videoResolutionOptions = computed(() => {
+  const provider = currentVideoProvider.value
   const wf = currentVideoWorkflowId.value
-  if (!wf) return []
-  return autodlResolutionTiers.value[wf]?.tiers || []
+  const resolved = resolveVideoResolutionTiers({
+    provider,
+    autodl: (provider === 'autodl-comfyui' && wf) ? (autodlResolutionTiers.value[wf] || null) : null,
+  })
+  return resolved.tiers
 })
 async function loadAutodlResolutionTiers() {
   try {
@@ -4664,9 +4681,16 @@ async function loadAutodlResolutionTiers() {
 }
 /** 把当前选择同步成【该工作流的默认档】 */
 function syncVideoResolutionTier() {
+  const provider = currentVideoProvider.value
   const wf = currentVideoWorkflowId.value
-  const def = wf ? autodlResolutionTiers.value[wf]?.defaultTier : ''
-  videoResolutionTier.value = def || videoResolutionOptions.value[0] || ''
+  const resolved = resolveVideoResolutionTiers({
+    provider,
+    autodl: (provider === 'autodl-comfyui' && wf) ? (autodlResolutionTiers.value[wf] || null) : null,
+  })
+  // 只有当前值不在新档位表里时才改写（用户显式选过的保留）
+  if (!videoResolutionTier.value || !resolved.tiers.includes(videoResolutionTier.value)) {
+    videoResolutionTier.value = resolved.defaultTier || resolved.tiers[0] || ''
+  }
 }
 // 换工作流 → 档位回到新工作流的默认档 (别留着上一个工作流的非法档位)
 watch(currentVideoWorkflowId, () => { syncVideoResolutionTier() })
