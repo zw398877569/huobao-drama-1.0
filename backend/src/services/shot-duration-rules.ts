@@ -350,7 +350,7 @@ export function computeSceneDensityMap(
  *
  * 判据（保守，宁可漏报不误伤）:
  *   · 该场景是 high 档（高潮/反转/情感爆发）—— 这些场按规则应一镜一 beat；
- *   · 且本镜动作线索 ≥ 3 个（`detectMotionSignals`，中英双词表）；
+ *   · 且本镜动作线索 ≥ 2 个（`detectMotionSignals`，中英双词表）；
  *   · 且 duration ≥ 6s（说明这一镜要装下整段动作）。
  * ★ 真正"拆镜"由 step2 提示词按密度档执行；本函数只负责把漏网的记下来（flow-log 可查）。
  */
@@ -364,7 +364,7 @@ export function isLikelyMultiBeatShot(opts: {
   if (opts.density !== 'high') return false
   const signals = opts.motionSignals?.length ?? 0
   const secs = Number(opts.durationSeconds || 0)
-  const minSignals = opts.minSignals ?? 3
+  const minSignals = opts.minSignals ?? 2
   const minSeconds = opts.minSeconds ?? 6
   return signals >= minSignals && secs >= minSeconds
 }

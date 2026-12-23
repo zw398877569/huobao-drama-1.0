@@ -195,6 +195,8 @@ function resolvePlannerMaxTokens(config: AIConfig, requested: number): number {
 export interface PlanningData {
   step1_done_at?: string
   step1_plan?: ShotPlanItem[]
+  /** ★ [piweb] msg-20261222-012: step1 实际用的目标时长（step3 与展示都读它，避免"两个 target"） */
+  step1_target?: number
   step2_done_at?: string
   step2_details?: ShotDetailsItem[]
   step3_done_at?: string
@@ -737,6 +739,10 @@ export async function runStep1(opts: {
   await savePlanningData(episodeId, {
     step1_done_at: now(),
     step1_plan: normalized.shot_plan,
+    // ★ [piweb] msg-20261222-012: 把 step1 实际用的 target 存下来 ——
+    //   step3 原来走 getEpisodeTargetSeconds()（episode.target_duration ?? 默认 90/100）,
+    //   与 step1 的 25 不同源 ⇒ 实测 ep48 日志出现 "step1 target=25 / step3 target=90" 两个值。
+    step1_target: effectiveTargetDuration,
   })
   logTaskSuccess('StoryboardPlanner', 'step1-done', {
     episodeId, shotCount: normalized.shot_plan.length, totalDuration: normalized.total_duration,
@@ -1709,7 +1715,12 @@ export async function runStep3(opts: {
   //   ★ 必须在 applyDurationPolicy 之前取 —— 那套旧口径会按【自己的 Σ 口径】回写 target_duration
   //     (过渡镜按估算时长算进 Σ / 无台词镜按 ~5.5s 算) → 与 spec §5.1 的 Σ 口径
   //     (过渡镜不进 Σ / 无台词镜恒 4s) 不是一回事; 拿被撑大的数当预算基准会算错。
-  const specTargetSeconds = getEpisodeTargetSeconds(episodeId)
+  // ★ [piweb] msg-20261222-012: 统一 target 口径 —— 优先用 step1 实际用过的值。
+  //   原来 step3 独立走 getEpisodeTargetSeconds()（episode.target_duration ?? 默认 90/100）,
+  //   与 step1 的推导值（如 25）不同源 ⇒ 同一集会在日志里出现两个 target。
+  const specTargetSeconds = (planningData.step1_target && planningData.step1_target > 0)
+    ? planningData.step1_target
+    : getEpisodeTargetSeconds(episodeId)
 
   //   ★ alignTarget: false —— 旧口径的 target 回写让位给新口径 (下面 spec 结算之后自己回写)。
   //     旧口径按自己的 Σ 算出来的 target 会把新口径的预算基准撑大 → 补齐机制会多补一堆镜。
@@ -2637,6 +2648,9 @@ export async function runStep3(opts: {
         //   · 拿不到中文 → null (前端中文框退回自由文本模式, 老剧集初值不变)
         videoPromptZh: assembled.videoPromptZh || null,
         imagePromptPlotState: assembled.imagePromptPlotState,
+        // ★ [piweb] msg-20261222-012: 三时点起势态落库 —— 之前只给 agent 路径加了, planner 路径漏了
+        //   ⇒ 实测 ep48 落库 start_state 全 NULL ⇒ 首帧只能回退 description（结果态）, 单2 白做一半
+        startState: (det as any).start_state?.trim() || null,
         videoPromptPlotState: assembled.videoPromptPlotState,
         // Sprint 11 Task A: H3 声音两列落库 (下游消费路径 — Task F 本期不做真实音频生成,
         //   这两列进 video_prompt 由 H3 生成音频本身就是消费路径)
