@@ -61,6 +61,11 @@ console.log('\n[④ 两份提示词都要求输出]')
   check('★ general 输出 JSON 清单含 start_state', /description, result, start_state, atmosphere/.test(GEN_PROMPT))
   check('general 有「三时点」规则块', /三时点字段 · start_state/.test(GEN_PROMPT))
   check('H3 有「三时点」规则块', /三时点字段 · start_state/.test(H3_STEP2_SYSTEM_PROMPT))
+  // ★ msg-20261222-017: start_state 统一中文（与 description 同语言, 便于人工核对）
+  check('★ general 要求 start_state 用中文写', /start_state【必须用中文写】/.test(GEN_PROMPT))
+  check('★ H3 要求 start_state 用中文写', /start_state【必须用中文写】/.test(H3_STEP2_SYSTEM_PROMPT))
+  check('H3 字段清单行标注中文', /start_state\s+\(string, 不可省\).*用中文写/.test(H3_STEP2_SYSTEM_PROMPT))
+  check('限制 ≤60 字且只写画面', /≤60 字/.test(GEN_PROMPT) && /只写【画面可见的姿态/.test(GEN_PROMPT))
 }
 
 console.log('\n[⑤ 三条写入路径都映射 start_state]')
