@@ -28,7 +28,7 @@ check('空值落 null（不是空串）', /\|\| null,/.test(PLANNER))
 console.log('\n[①b H3 step2 的【字段清单】必须列 start_state（实跑全 NULL 的真因）]')
 {
   const H3 = read('backend/src/prompt-templates/minimax-h3.ts')
-  check('★ H3 字段清单里有 start_state 行', /^\s{2}start_state\s+\(string, 必填\)/m.test(H3))
+  check('★ H3 字段清单里有 start_state 行（且 schema 已声明，防 zod strip）', /^\s{2}start_state\s+\(string,/.test(H3) && /start_state: z\.string\(\)\.nullish\(\)/.test(H3))
   check('H3 清单写明三时点/施动者', /三时点: start_state\(动作前\)/.test(H3) && /被动句写明施动者/.test(H3))
   const GEN = read('backend/src/prompt-templates/general.ts')
   check('general 的输出 JSON 清单也含 start_state', /description, result, start_state, atmosphere/.test(GEN))

@@ -97,6 +97,10 @@ export const H3ShotDetailsItemSchema = z.object({
   //     ② 删镜保护退化 (sourceShot=null ⇒ 全被判 derived ⇒ 超预算删镜可能删掉剧本原有镜)
   //   ★ nullish: 提示词明确允许「剧本没有第N镜标记 → 填 null」
   source_shot: z.number().int().positive().nullish(),
+  // ★ [piweb] msg-20261222-013（单2 补漏）: 三时点起势态 —— H3 的 itemSchema 是【独立 z.object】,
+  //   只给 general 的 ShotDetailsItemSchema 加是不够的（同一类漏声明事故, 参见上面 source_shot 的教训）:
+  //   漏声明 ⇒ zod strip ⇒ 落库 start_state 全 NULL ⇒ 首帧只能回退 description（结果态）。
+  start_state: z.string().nullish(),
   scene_id: z.number().int().optional(),
   character_ids: z.array(z.number().int()).optional(),
   duration: z.number().optional(),
@@ -236,7 +240,7 @@ export const H3_STEP2_SYSTEM_PROMPT = `你是 MiniMax H3 视频模型的提示�
           (整行搬走; 一行太长装不下时按 msg-20261130-003 允许拆到相邻两镜 —— 两镜都写完整的「角色：台词」前缀)。
         · 留空 ≠ 漏写: 每一句剧本台词行仍然必须被分配到某一镜 (见上面 Sprint 48 单 197 那条)。
   result            (string, 必填) 本镜的收尾状态 (一句话, 描述动作停在哪里)
-  start_state       (string, 必填) 本镜动作【开始前】那一刻的画面状态 —— 不是结果!
+  start_state       (string, 不可省) 本镜动作【开始前】那一刻的画面状态 —— 不是结果!
       ★ 三时点: start_state(动作前) → action(过程) → result(动作后); 同一镜不许把过程与结果写进同一句;
       ★ 同一 scene 内 start_state 必须接住上一镜 result; 首帧图只取它 (§ 单2)
       ★ 被动句写明施动者 (不许"被一股力量逼退")
