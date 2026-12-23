@@ -114,6 +114,8 @@ import {
   extractScriptCompositionConstraints,
 } from '../utils/script-composition-constraint.js'
 import { parseScriptShots } from '../utils/composition-constraint-enforce.js'
+// ★ [piweb] msg-20261222-016: 构图约束按文本定位（散文剧本也能精确落点）
+import { locateConstraintShots } from '../utils/composition-constraint-locate.js'
 // ★ msg-20261214-013: 剧本显式构图约束的【代码层后补/注入】（纯函数）+ step2 分批生成（AC4）
 import { enforceCompositionConstraints, applyEnforcedConstraints } from '../utils/composition-constraint-enforce.js'
 import { buildStep2Chunks, buildStep2ChunkPrompt, mergeChunkDetails, MAX_SHOTS_PER_STEP2_CALL } from './step2-chunked.js'
@@ -1481,49 +1483,50 @@ export async function runStep2(opts: {
         hint: '★ 剧本里的显式构图约束已由【代码层】写回对应镜的画面描述（不再只靠回喂 LLM 重跑）⇒ 两条提示词链路（首尾帧图 / 视频）都带上',
       })
     }
-    // ★ [piweb] msg-20261222-015: 【散文剧本的构图约束兜底】
-    //   实测 ep48（剧本无「第N镜」标记）: 剧本里有「画面里只有他一个人」⇒ only_one_person 硬档,
-    //   而代码层的 enforceCompositionConstraints 靠 source_shot=剧本镜号 映射 ⇒ 散文剧本 source_shot 全 null
-    //   ⇒ 映射不到 ⇒ 硬档阻断 400。但这是【必然失败】且用户无从下手（剧本本来就没有镜号）。
-    //   兜底: 散文剧本时按"单角色镜/空镜"直接补正向句（与 enforce 同一批 POSITIVE 文案）;
-    //   补不上再降级为软档 + 可操作提示（给剧本加「第N镜」标记即可自动映射）。
+    // ★ [piweb] msg-20261222-016: 构图约束按【文本定位】落到分镜（不再要求剧本有「第N镜」）。
+    //   背景: 12-22 ep48 实跑 —— 散文剧本（只有 ## S1 场景头）+「画面里只有他一个人」⇒
+    //   原实现靠 source_shot(=剧本镜号) 映射, 散文剧本该值只能 null ⇒ 硬档必然 400。
+    //   ★ 镜数是 step1 定的, 不该让用户回剧本补镜号 ⇒ 改成"约束所在段落 ↔ 分镜描述"的文本重合定位。
+    //   仍认不出 ⇒ 交给下面的分级: 散文剧本降级软档（只告警）。
     {
-      const proseShots = parseScriptShots(scriptText)
-      const details = result.shot_details as any[]
-      if (proseShots.length === 0 && details.length) {
-        const constraints = extractScriptCompositionConstraints(scriptText)
-        const POS_ZH: Record<string, string> = {
-          no_person: '画面中只有已描述的画面元素。',
-          only_one_person: '画面中只有已描述的这一位角色。',
-          no_other_motion: '画面中只有已描述的画面元素，其余部分保持静止。',
-          other: '画面中只有已描述的画面元素。',
-        }
-        let patched = 0
-        for (const c of constraints) {
-          if (c.kind !== 'no_person' && c.kind !== 'only_one_person') continue
-          const sentence = POS_ZH[c.kind] || POS_ZH.other
-          const already = details.some(d => String(d?.description || '').includes(sentence))
-          if (already) continue
-          // 单角色镜（only_one_person） / 前两个空角色镜（no_person）作为落点
-          const candidates = c.kind === 'only_one_person'
-            ? details.filter(d => (d?.character_ids?.length ?? 0) === 1)
-            : details.filter(d => (d?.character_ids?.length ?? 0) === 0).slice(0, 2)
-          for (const d of candidates) {
-            d.description = `${String(d.description || '').trim()}${String(d.description || '').trim() ? ' ' : ''}${sentence}`
-            if (typeof d.detailed_description_zh === 'string' && d.detailed_description_zh.trim()) {
-              d.detailed_description_zh = `${d.detailed_description_zh.trim()} ${sentence}`
-            }
-            patched++
+      const shotDescList = (result.shot_details as any[])
+      const constraints = extractScriptCompositionConstraints(scriptText)
+        .filter(c => c.kind === 'no_person' || c.kind === 'only_one_person')
+      const POS_ZH: Record<string, string> = {
+        no_person: '画面中只有已描述的画面元素。',
+        only_one_person: '画面中只有已描述的这一位角色。',
+      }
+      let patched = 0
+      const located: any[] = []
+      for (const c of constraints) {
+        const sentence = POS_ZH[c.kind]
+        if (!sentence) continue
+        if (shotDescList.some(d => String(d?.description || '').includes(sentence))) continue
+        const { hits, paragraph } = locateConstraintShots({
+          script: scriptText,
+          constraintText: c.text,
+          shots: shotDescList,
+          maxHits: c.kind === 'only_one_person' ? 1 : 2,
+        })
+        for (const h of hits) {
+          const d = shotDescList[h.index]
+          if (!d) continue
+          const base = String(d.description || '').trim()
+          d.description = `${base}${base ? ' ' : ''}${sentence}`
+          if (typeof d.detailed_description_zh === 'string' && d.detailed_description_zh.trim()) {
+            d.detailed_description_zh = `${d.detailed_description_zh.trim()} ${sentence}`
           }
+          patched++
+          located.push({ kind: c.kind, text: c.text, shotIndex: h.index, score: h.score, paragraph: (paragraph || '').slice(0, 40) })
         }
-        if (patched) {
-          logTaskWarn('StoryboardPlanner', 'composition-constraint-prose-fallback', {
-            episodeId,
-            patched,
-            constraints: constraints.map(c => ({ kind: c.kind, text: c.text })),
-            hint: '★ 散文剧本无「第N镜」标记 ⇒ 按"单角色镜/空镜"直接补正向构图句（enforce 的 source_shot 映射用不上）',
-          })
-        }
+      }
+      if (patched) {
+        logTaskWarn('StoryboardPlanner', 'composition-constraint-located-by-text', {
+          episodeId,
+          patched,
+          located,
+          hint: '★ 构图约束按【约束所在剧本段落 ↔ 分镜描述】的文本重合定位并写回（不依赖剧本镜号）',
+        })
       }
     }
 
