@@ -27,6 +27,15 @@ export const AUTODL_COMFYUI_MODEL_LABELS: Record<string, string> = {
   minimax_h3_adl_int8_2k: 'H3极速生视频(2K直出非超分)',
   // ★ [piweb] msg-20261222-019: 平台 2026-12-22 新增（官方 INT8 非剪枝版权重 · 动作优化）
   minimax_h3_adl_int8_action: 'H3极速生视频(动作优化版)',
+  // ★ [piweb] msg-20261222-020: 目录里一直有、但前端没标签的 7 个（下拉里只能显示裸 id）
+  //   名称逐字照抄平台档案标题（Obsidian/ComfyUi/autodl-workflows-auto.md）
+  minimax_h3_801: 'H3九图15s(无字幕版)',
+  minimax_h3_802: 'H3九图15s(画质增强版)',
+  minimax_h3_804: 'H3九图15s(多模式版)',
+  minimax_h3_805: 'H3九图三音15s(多模式版)',
+  minimax_h3_zm_titi: 'H3全自动角色动迁替换',
+  minimax_h3_zm_titim: 'H3全自动多角色动迁替换',
+  minimax_h3_zm_u22: 'H3多图多音频生视频(短剧带货版)',
 }
 
 /**
@@ -59,6 +68,14 @@ export const AUTODL_COMFYUI_MODEL_PRICES: Record<string, string> = {
   minimax_h3_adl_int8_2k: '¥0.18/秒 (1440p)',
   // ★ [piweb] msg-20261222-019: 档案实测 480p ¥0.04 / 768p ¥0.05（高峰），默认档 768p
   minimax_h3_adl_int8_action: '¥0.05/秒 (768p, 空闲¥0.04)',
+  // ★ [piweb] msg-20261222-020: 补齐 7 个缺价格的（默认档高峰价, 数据来自平台档案价格表）
+  minimax_h3_801: '¥0.06/秒 (768p, 空闲¥0.05)',
+  minimax_h3_802: '¥0.05/秒 (768p, 空闲¥0.04)',
+  minimax_h3_804: '¥0.05/秒 (768p, 空闲¥0.04)',
+  minimax_h3_805: '¥0.05/秒 (768p, 空闲¥0.04)',
+  minimax_h3_zm_titi: '¥0.10/秒 (768p, 空闲¥0.09)',
+  minimax_h3_zm_titim: '¥0.11/秒 (768p, 空闲¥0.10)',
+  minimax_h3_zm_u22: '¥0.05/秒 (768p, 空闲¥0.04)',
 }
 
 /**

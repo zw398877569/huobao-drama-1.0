@@ -112,8 +112,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { getModelLabel } from '~/composables/useSettingsAi'
+import { autodlWorkflowAPI } from '~/composables/useApi'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
 // ★ Sprint 55 T1: 金额用项目现有的 retake 成本口径 (单镜重做), 明确标注是估算
@@ -156,10 +157,32 @@ const running = ref(false)
 const selectedConfig = computed<any>(() =>
   props.videoConfigs.find((c: any) => c.id === localConfigId.value) || null)
 
+// ★ [piweb] msg-20261222-020: 工作流下拉改为【目录优先】——
+//   配置行里的 model 清单只是旧快照（实测 config id=5 只有 9 个, 平台已 22+）
+//   ⇒ 大批量视频里选不到 adl_int8_action / zm_u30 / 801~805 等。
+//   与「视频计划页」同一套取法：autodlWorkflowAPI.list()（目录 = 平台档案同步来的全集）。
+const workflowCatalog = ref<{ id: string }[]>([])
+async function loadWorkflowCatalog() {
+  try {
+    const resp: any = await autodlWorkflowAPI.list()
+    const list = resp?.workflows || resp?.data?.workflows || []
+    workflowCatalog.value = Array.isArray(list) ? list.filter((w: any) => w && typeof w.id === 'string') : []
+  } catch {
+    workflowCatalog.value = []   // 拉不到 → 退回配置清单（不阻塞批量生成）
+  }
+}
+
 // ★ 工作流选项 = 该配置自己的 model 清单 (不写死常量), 与定时计划页同一套取法
 const workflowOptions = computed<{ id: string; label: string }[]>(() => {
   const cfg = selectedConfig.value
   if (!cfg) return []
+  // ★ [piweb] msg-20261222-020: AutoDL 配置 → 用【目录全集】（配置 model 清单不再当唯一来源）
+  if ((cfg.provider || '') === 'autodl-comfyui' && workflowCatalog.value.length) {
+    const ids = workflowCatalog.value.map(w => w.id)
+    const cur = localWorkflow.value
+    if (cur && !ids.includes(cur)) ids.push(cur)   // 存量选择保留
+    return ids.map(id => ({ id, label: getModelLabel(id, 'autodl-comfyui') }))
+  }
   let models: string[] = []
   const raw = cfg.model
   if (Array.isArray(raw)) {
@@ -211,6 +234,9 @@ const initialConfigId = computed<number | null>(() => {
   if (props.configId != null && props.videoConfigs.some((c: any) => c.id === props.configId)) return props.configId
   return props.videoConfigs.length ? props.videoConfigs[0].id : null
 })
+
+// ★ [piweb] msg-20261222-020: 挂载即拉一次工作流目录（配置 model 清单只是旧快照）
+onMounted(() => { loadWorkflowCatalog() })
 
 // 每次打开 → 重置 (用户上次的选择不该被悄悄带进下一次)
 watch(() => props.show, (v) => {
