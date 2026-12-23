@@ -44,6 +44,8 @@ export interface ShotDetailsItem {
   dialogue?: string
   description?: string
   result?: string
+  /** ★ [piweb] msg-20261222-014: 三时点起势态（首帧图取它，不取 description/plot_state） */
+  start_state?: string
   atmosphere?: string
   intent_function?: string
   image_prompt_permanent?: {

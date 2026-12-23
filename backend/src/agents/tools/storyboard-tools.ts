@@ -350,6 +350,8 @@ export function createStoryboardTools(
         dialogue: z.string().nullish(),
         description: z.string().optional(),
         result: z.string().optional(),
+        // ★ [piweb] msg-20261222-014: 三时点起势态（不声明 ⇒ zod strip ⇒ 落库 NULL）
+        start_state: z.string().nullish(),
         atmosphere: z.string().optional(),
         image_prompt: z.string().optional(),
         video_prompt: z.string().optional(),
@@ -475,6 +477,8 @@ export function createStoryboardTools(
       time: z.string().optional(),
       action: z.string().optional(),
       result: z.string().optional(),
+      // ★ [piweb] msg-20261222-014: 三时点起势态（update_storyboard 必须能改，否则 zod strip）
+      start_state: z.string().nullish(),
       atmosphere: z.string().optional(),
       image_prompt: z.string().optional(),
       video_prompt: z.string().optional(),
