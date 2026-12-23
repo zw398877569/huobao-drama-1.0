@@ -25,6 +25,8 @@ export const AUTODL_COMFYUI_MODEL_LABELS: Record<string, string> = {
   minimax_h3_adl_int8: 'H3极速生视频(质量高并发高)',
   minimax_h3_adl_int8_1080p: 'H3极速生视频(1080p)',
   minimax_h3_adl_int8_2k: 'H3极速生视频(2K直出非超分)',
+  // ★ [piweb] msg-20261222-019: 平台 2026-12-22 新增（官方 INT8 非剪枝版权重 · 动作优化）
+  minimax_h3_adl_int8_action: 'H3极速生视频(动作优化版)',
 }
 
 /**
@@ -55,6 +57,8 @@ export const AUTODL_COMFYUI_MODEL_PRICES: Record<string, string> = {
   minimax_h3_adl_int8: '¥0.05/秒 (768p, 空闲¥0.04)',
   minimax_h3_adl_int8_1080p: '¥0.13/秒 (1080p)',
   minimax_h3_adl_int8_2k: '¥0.18/秒 (1440p)',
+  // ★ [piweb] msg-20261222-019: 档案实测 480p ¥0.04 / 768p ¥0.05（高峰），默认档 768p
+  minimax_h3_adl_int8_action: '¥0.05/秒 (768p, 空闲¥0.04)',
 }
 
 /**
