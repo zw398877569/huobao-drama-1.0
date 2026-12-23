@@ -1667,10 +1667,12 @@
               <span class="dim" style="font-size:11px">
                 {{ batchShotScopeLabel }} · {{ batchShotDone }}/{{ batchShotTotal }} 已完成
                 <template v-if="batchShotCurrent.length">· 在跑: {{ batchShotCurrent.join('、') }}</template>
-                <template v-if="batchShotFailed">· {{ batchShotFailed }} 张失败</template>
+                <!-- ★ msg-20261222-018: 分开显示 —— 真失败 vs 因依赖跳过（后者不是错误, 补齐上一张会自动接上） -->
+                <template v-if="batchShotRealFailures.length">· {{ batchShotRealFailures.length }} 张失败</template>
+                <template v-if="batchShotSkipped.length">· {{ batchShotSkipped.length }} 张因依赖跳过</template>
               </span>
               <button v-if="batchShotRunning" class="btn btn-sm" @click="interruptBatchShotFrames">中断</button>
-              <button v-else class="btn btn-sm" @click="guardBatchAction(batchShotFrames, { retryFailures: true })">重试失败的 {{ batchShotFailures.length }} 张</button>
+              <button v-else class="btn btn-sm" @click="guardBatchAction(batchShotFrames, { retryFailures: true })">重试未完成的 {{ batchShotFailures.length }} 张</button>
             </div>
             <!-- ★ msg-20261130-004: 勾选范围运行的摘要 (跑了几张 / 跳过了什么 / 为什么) -->
             <div v-if="batchShotSummary" class="batch-shot-summary">{{ batchShotSummary }}</div>
@@ -3778,6 +3780,7 @@ const {
   batchImageStates,
   // ★ Sprint 38 (PM msg-20261110-164): 分镜帧【批量生成】(按 scene 分链调度)
   batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
+  batchShotRealFailures, batchShotSkipped,
   batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,
   // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
   batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,

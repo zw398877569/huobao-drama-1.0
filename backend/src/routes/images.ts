@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, and, desc } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, now, badRequest } from '../utils/response.js'
 import { generateImage, findReusableRemoteImage, materializeRemoteImage } from '../services/image-generation.js'
@@ -290,6 +290,31 @@ app.post('/', async (c) => {
         })
       }
     }
+    // ★ [piweb] msg-20261222-018: 【幂等】同一镜同一帧正在生成中 ⇒ 直接复用那条记录, 不再提交 provider。
+    //   实测 2026-12-23 ep48: 前端等 4 分钟判"超时"→ 用户点重试 → 同一帧被生成两次(1174 processing / 1175 completed)
+    //   ⇒ 重复扣费。这里在服务端兜住（别的标签页/旧页面点重试也一样挡得住）。
+    if (body.storyboard_id && body.frame_type) {
+      const inflight = db.select().from(schema.imageGenerations)
+        .where(and(
+          eq(schema.imageGenerations.storyboardId, Number(body.storyboard_id)),
+          eq(schema.imageGenerations.frameType, String(body.frame_type)),
+          eq(schema.imageGenerations.status, 'processing'),
+        ))
+        .orderBy(desc(schema.imageGenerations.id))
+        .limit(1)
+        .all()[0]
+      const fresh = inflight?.updatedAt ? (Date.now() - Date.parse(String(inflight.updatedAt))) < 15 * 60 * 1000 : false
+      if (inflight && fresh) {
+        logTaskWarn('ImageAPI', 'generate-idempotent-reuse', {
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          generationId: inflight.id,
+          hint: '同帧已有在跑的任务(≤15min) ⇒ 复用, 未调 provider / 未扣费',
+        })
+        return created(c, inflight)
+      }
+    }
+
     const id = await generateImage({
       storyboardId: body.storyboard_id,
       dramaId: body.drama_id,

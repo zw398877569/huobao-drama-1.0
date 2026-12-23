@@ -172,6 +172,10 @@ export function useImageGeneration(deps: Deps) {
   const batchShotDone = ref(0)
   const batchShotTotal = ref(0)
   const batchShotFailed = ref(0)
+  // ★ [piweb] msg-20261222-018: 批量结果分两类 —— 真失败 vs 因依赖没就绪被跳过。
+  //   原来两者都算进 batchShotFailed ⇒ 截图里出现"0 成功 10 失败"（其实 9 张是跳过）, 会误导用户。
+  const batchShotRealFailures = computed(() => batchShotFailures.value.filter(f => f.reason !== '依赖没就绪'))
+  const batchShotSkipped = computed(() => batchShotFailures.value.filter(f => f.reason === '依赖没就绪'))
   const batchShotCurrent = ref<string[]>([])     // 正在跑的镜 (显示用)
   const batchShotFailures = ref<BatchShotFailure[]>([])
   const batchShotInterrupted = ref(false)
@@ -1367,6 +1371,9 @@ export function useImageGeneration(deps: Deps) {
       await refresh()
       let failed = false
       let rawErr = ''
+      // ★ [piweb] msg-20261222-018: 等待窗口 4min → 10min（与后端 poll 上限 600s 一致）。
+      //   实测 provider 出图可达 5分12秒(#3 首帧) ⇒ 旧口径 120×2s=240s 会误判"等待超时",
+      //   进而触发重试 ⇒ 同一帧生成两次（重复扣费）。
       await watchAsyncResult(() => {
         const target = ctx.sbs.value.find(s => s.id === sb.id)
         // 成功: 帧 URL 变了 (重新生成时旧图本来就在, 必须比 URL 而不是看有没有图);
@@ -1392,7 +1399,7 @@ export function useImageGeneration(deps: Deps) {
           }
         }
         return done
-      })
+      }, 300)
       // ★ Sprint 38: 把结果带回给调用方 (批量调度要按成功/失败分流: 重试 / 记失败 / 继续)
       if (failed) {
         return { ok: false, reason: 'provider', error: rawErr || '生成失败', retryable: isRetryableMessage(rawErr) }
@@ -1721,6 +1728,7 @@ export function useImageGeneration(deps: Deps) {
     batchImageStates, isBatchImageRunning,
     // ★ Sprint 38: 分镜帧批量生成
     batchShotRunning, batchShotDone, batchShotTotal, batchShotFailed, batchShotCurrent, batchShotFailures,
+    batchShotRealFailures, batchShotSkipped,
     batchShotConcurrency, setBatchConcurrency, batchShotFrames, interruptBatchShotFrames,
     // ★ msg-20261130-004: 勾选范围 (只给勾选的镜批量生成首尾帧)
     batchShotSelectedIds, batchShotSelectedCount, toggleBatchShotSelection, selectAllBatchShots,
