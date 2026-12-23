@@ -1572,6 +1572,10 @@
           <div v-else-if="prodTab === 'shots'" class="prod-content">
             <div class="prod-section-bar">
               <span class="dim" style="font-size:12px">{{  sbs?.length ?? 0  }} 个镜头</span>
+              <!-- ★ msg-20261223-001: 弹窗关掉后, 批量视频的提交进度在这里可见 -->
+              <span v-if="batchVideoProgress" class="tag tag-accent" style="font-size:11px">
+                批量视频提交中 {{ batchVideoProgress.submitted }}/{{ batchVideoProgress.total }}
+              </span>
               <!-- ★ msg-20261207-024 组 B: 按当前剧集画风重刷本集全片 image_prompt (零扣费: 只改提示词, 不生图) -->
               <button
                 class="btn btn-sm"
@@ -3730,7 +3734,7 @@ const currentVideoWorkflow = computed<string>(() => {
 // ★ 单 223 T2 候选镜 → ★ 2026-11-19 改成【全部镜】(新定义在 useVideoGeneration 之后, 要用到 isPendingVideo)
 // ★ 单 223 T4: 批量提交进度
 const batchVideoProgress = ref<{ submitted: number; total: number } | null>(null)
-async function onBatchVideoConfirm(payload: {
+function onBatchVideoConfirm(payload: {
   configId: number | null
   workflow: string
   resolution: string | null
@@ -3740,16 +3744,25 @@ async function onBatchVideoConfirm(payload: {
   const composite = payload.workflow
     ? `${payload.configId}:${payload.workflow}`
     : (payload.configId != null ? String(payload.configId) : videoConfigId.value)
+
+  // ★ [piweb] msg-20261223-001: 点「确认生成」后【立刻关窗】, 批量提交/生成在后台继续。
+  //   以前是 `await batchVideos(...)` 之后才关窗 ⇒ 整批跑完（每镜串行提交 + 间隔）弹窗一直挂着
+  //   "生成中…"、取消按钮还被禁用，用户以为卡死（2026-12-23 用户实机截图）。
+  //   进度改到工作台顶部状态条（batchVideoProgress 芯片）+ 完成 toast。
+  batchVideoDialogOpen.value = false
+  batchVideoProgress.value = { submitted: 0, total: payload.shotIds.length }
   // ★ 只提交【勾选的镜】(不勾的那几镜一条请求都不发)
-  await batchVideos(
+  void batchVideos(
     composite,
     payload.resolution ?? videoResolutionTier,
     videoCharacterRefs,
     payload.shotIds,
     (p) => { batchVideoProgress.value = p },
-  )
-  batchVideoProgress.value = null
-  batchVideoDialogOpen.value = false
+  ).catch((e: any) => {
+    toast.error(`批量生成视频失败: ${e?.message || e}`)
+  }).finally(() => {
+    batchVideoProgress.value = null
+  })
 }
 
 /* ★ 193 A+B (用户 2026-11-19 拍板): 剧本改过但分镜没重拆 → 提示 + 给【重新拆解】加角标

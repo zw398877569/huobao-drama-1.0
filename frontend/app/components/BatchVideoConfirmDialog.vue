@@ -240,7 +240,9 @@ onMounted(() => { loadWorkflowCatalog() })
 
 // 每次打开 → 重置 (用户上次的选择不该被悄悄带进下一次)
 watch(() => props.show, (v) => {
-  if (!v) return
+  // ★ [piweb] msg-20261223-001: 关闭也要复位 running ——
+  //   父组件现在是"点确认即关窗"，若不复位, 下次打开按钮仍是"生成中…"且取消被禁用。
+  if (!v) { running.value = false; return }
   running.value = false
   localConfigId.value = initialConfigId.value
   localWorkflow.value = ''          // 下面 watch 会按新配置归位
