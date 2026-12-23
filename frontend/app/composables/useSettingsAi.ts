@@ -6,6 +6,15 @@ import { toast } from 'vue-sonner'
  * 与 backend/src/services/adapters/autodl-comfyui-workflow.ts 的 WORKFLOW_* 常量对应
  * 新增/删除工作流时同步更新（详见 docs/comfyui-workflows.md）
  */
+/**
+ * ★ [piweb] msg-20261223-002: Grsai 视频模型标签（provider=grsai）
+ *   名称逐字取自接口文档（Grsai「wan-video/happywan 接口」）
+ */
+export const GRSAI_VIDEO_MODEL_LABELS: Record<string, string> = {
+  'wan-3.0': 'Wan 3.0（文生/首尾帧 · 2-30s · 480p/720p/1080p）',
+  happywan: 'HappyWan（长时长 2-45s · 参考图/音频更强）',
+}
+
 export const AUTODL_COMFYUI_MODEL_LABELS: Record<string, string> = {
   minimax_h3_lightx2v_no_pic: 'T2V 文生视频（无参考图）',
   minimax_h3_lightx2v: 'FL2V 首尾帧生视频',
@@ -86,6 +95,7 @@ export const AUTODL_COMFYUI_MODEL_PRICES: Record<string, string> = {
  */
 export function getModelLabel(id: string, provider?: string): string {
   if (provider === 'autodl-comfyui') {
+    if (provider === 'grsai' && GRSAI_VIDEO_MODEL_LABELS[id]) return `${GRSAI_VIDEO_MODEL_LABELS[id]} · ${id}`
     const zh = AUTODL_COMFYUI_MODEL_LABELS[id]
     if (zh) {
       const price = AUTODL_COMFYUI_MODEL_PRICES[id]
@@ -212,6 +222,9 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
       vidu: { label: 'Vidu 推荐', baseUrl: 'https://api.vidu.com', models: ['viduq3-turbo'] },
       ali: { label: '阿里推荐', baseUrl: 'https://dashscope.aliyuncs.com', models: ['wan2.6-i2v-flash'] },
       agnes: { label: 'Agnes 推荐', baseUrl: 'https://apihub.agnes-ai.com', models: ['agnes-video-v2.0'] },
+      // ★ [piweb] msg-20261223-002: Grsai 视频（wan-3.0 / happywan）
+      //   国内节点与图片共用；首尾帧模式（帧与参考图互斥，按用户拍板的方案 A）
+      grsai: { label: 'Grsai 视频推荐', baseUrl: 'https://grsai.dakka.com.cn/v1', models: ['wan-3.0', 'happywan'] },
       'autodl-comfyui': {
         label: 'AutoDL H3 推荐',
         baseUrl: 'https://autodl.art/api/v1',
@@ -288,7 +301,7 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
     agnes: '/v1',
     'autodl-comfyui': '/api/v1',
     'nano-banana': '/v1',
-    grsai: '/v1',
+    grsai: '/v1',   // 图片/视频共用（视频 adapter 走 {base}/v1/api/generate）
     'minimax-official': '',
     'minimax-hailuo': '',
   }

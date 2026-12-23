@@ -117,6 +117,8 @@ import { getModelLabel } from '~/composables/useSettingsAi'
 import { autodlWorkflowAPI } from '~/composables/useApi'
 // ★ Sprint 58 追加 (PM msg-20261124-230): 档位显示备注 (803 的 768p 只有竖屏)
 import { resolutionTierLabel } from '~/utils/resolution-tier-label'
+// ★ [piweb] msg-20261223-002: 分辨率档位按 provider 分流（grsai → 480p/720p/1080p；其它走原 autodl 逻辑）
+import { resolveVideoResolutionTiers } from '~/utils/video-resolution-by-provider'
 // ★ Sprint 55 T1: 金额用项目现有的 retake 成本口径 (单镜重做), 明确标注是估算
 import { RETAKE_COST_CNY_PER_SHOT } from '~/composables/useStoryboardEdit'
 
@@ -255,14 +257,21 @@ watch(() => props.show, (v) => {
 watch([localConfigId, workflowOptions], () => {
   const wf = defaultWorkflow.value
   localWorkflow.value = wf
-  const tiers = props.resolutionTiers?.[wf]?.tiers || []
-  localResolution.value = props.resolutionTiers?.[wf]?.defaultTier || tiers[0] || ''
+  const resolved = resolveVideoResolutionTiers({
+    provider: selectedConfig.value?.provider,
+    autodl: props.resolutionTiers?.[wf] || null,
+  })
+  localResolution.value = resolved.defaultTier || resolved.tiers[0] || ''
 })
 
 // 实际生效的工作流 (永远是具体的)
 const effectiveWorkflow = computed<string>(() => localWorkflow.value || defaultWorkflow.value)
-const resolutionOptions = computed<string[]>(() =>
-  props.resolutionTiers?.[effectiveWorkflow.value]?.tiers || [])
+// ★ msg-20261223-002: 分流 —— autodl 行为逐字不变（走 props.resolutionTiers），grsai 用固定三档
+const providerResolution = computed(() => resolveVideoResolutionTiers({
+  provider: selectedConfig.value?.provider,
+  autodl: props.resolutionTiers?.[effectiveWorkflow.value] || null,
+}))
+const resolutionOptions = computed<string[]>(() => providerResolution.value.tiers)
 
 // ★ 2026-11-19: 该镜是否已有视频 (单镜『生成视频』对已有视频的镜也是直接覆盖 → 批量重做是同一条链路)
 function hasVideoOf(sb: any): boolean {

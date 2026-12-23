@@ -18,6 +18,8 @@ import { AliImageAdapter } from './ali-image'
 import { AliVideoAdapter } from './ali-video'
 import { AgnesImageAdapter } from './agnes-image'
 import { AgnesVideoAdapter } from './agnes-video'
+// ★ [piweb] msg-20261223-002: Grsai 视频（wan-3.0 / happywan）
+import { GrsaiVideoAdapter } from './grsai-video'
 import { AutoDLComfyUIWorkflowAdapter } from './autodl-comfyui-workflow'
 import { AutoDLComfyUITTSAsyncAdapter } from './autodl-tts-async'
 import { NanoBananaImageAdapter } from './nano-banana-image'
@@ -48,6 +50,8 @@ export const videoAdapters: Record<string, VideoProviderAdapter> = {
   vidu: new ViduVideoAdapter(),
   ali: new AliVideoAdapter(),
   agnes: new AgnesVideoAdapter(),
+  // ★ [piweb] msg-20261223-002: Grsai 视频 —— 与图片共用同一 provider key/base_url/apiKey
+  grsai: new GrsaiVideoAdapter(),
   'autodl-comfyui': new AutoDLComfyUIWorkflowAdapter(),
   // Chatfire 视频 - 待确认 API 格式
 }
