@@ -5,15 +5,12 @@
 ✗ assert-character-aesthetic-nonhuman-029.ts  exit=1  失败用例 1（其中 1 条 CI 环境豁免）
    ✗ AC7 口径写进知识库  [本机专用断言·CI 豁免]
 
+✗ assert-composition-constraint-text-locate-20261222-016.ts  exit=1  失败用例 1
+   ✗ 不再依赖 source_shot 做映射（定位文件里没有 source_shot）
+
 ✗ assert-duration-rounding-ceil-010.ts  exit=1  失败用例 2（其中 2 条 CI 环境豁免）
    ✗ 知识库写了『向上取整到 3 秒』口径  [本机专用断言·CI 豁免]
    ✗ 知识库写了两套分段格式的【适用/互斥】  [本机专用断言·CI 豁免]
 
 ✗ assert-image-moderation-soften-027.ts  exit=1  失败用例 1（其中 1 条 CI 环境豁免）
    ✗ AC15 知识库 huobao-drama-visual-style-pipeline.md 已同步  [本机专用断言·CI 豁免]
-
-✗ assert-prose-composition-constraint-20261222-015.ts  exit=1  失败用例 4
-   ✗ ★ 散文兜底：按单角色镜补正向句
-   ✗ 兜底前会判 parseScriptShots 为空
-   ✗ only_one_person 落点是单角色镜
-   ✗ no_person 落点是空镜（最多 2 镜）
