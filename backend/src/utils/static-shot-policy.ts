@@ -406,3 +406,98 @@ export function buildTailFrameComposition(input: TailFrameCompositionInput): Tai
     missing,
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+ * ★ msg-20261224-001: 「一镜一个 beat」的【可判定落地机制】· 纯函数层
+ *
+ * 【为什么要有】
+ *   high 档场次（高潮/反转/情感爆发）按口径一镜只演一个 beat：『过程』与『结果』分镜承载。
+ *   该口径原先只写在 step2 提示词里 ⇒ 模型不遵守时没有任何机制兜底
+ *   （实测 ep48 第 5 镜的 description 同时写了『两刀相撞迸出火星』与『被推得后退两步…刀脱手』）。
+ *   ⇒ 这里给一个【代码层可判定】的拆法：命中既有『多 beat 判定』的镜，
+ *     按【句边界】把 description 拆成『过程镜 + 结果镜』两镜（不新增 LLM 调用）。
+ *
+ * 【复用既有口径 · 不新建第二套词表】
+ *   · 「是不是多 beat」由调用方用既有 isLikelyMultiBeatShot()（services/shot-duration-rules.ts）判
+ *     —— 本模块只负责【怎么拆】，不自己定义阈值。
+ *   · 「拆点两侧各自有没有可见动作」用本模块既有的 detectMotionSignals()（中英双词表）判。
+ *   ★ 本模块不 import services/（避免 utils → services 的反向依赖）。
+ * ══════════════════════════════════════════════════════════════════════ */
+
+export type BeatDensityTier = 'low' | 'medium' | 'high'
+
+export interface BeatSplitInput {
+  /** 本镜 description（中文画面描述）—— 拆分的唯一文本来源 */
+  description: string
+  /** 本镜 action（LLM 原样产出，拆镜时【两半都保留】，不翻译不改写） */
+  action?: string | null
+  /** 本镜 result（镜末结果态）—— 归结果镜 */
+  result?: string | null
+  /** 本镜 start_state（起势态）—— 归过程镜 */
+  startState?: string | null
+  /** 原时长（拆镜后由结算层重新算，这里只做记录） */
+  durationSeconds?: number | null
+}
+
+export interface BeatSplitHalf {
+  description: string
+  action: string
+  result: string
+  startState: string
+  /** 该半段自己命中的动作线索（既有词表） */
+  signals: string[]
+}
+
+export interface BeatSplitResult {
+  split: boolean
+  reason: 'split-ok' | 'empty-description' | 'single-sentence' | 'no-clean-split-point'
+  /** 拆出来的两半（split=false 时为 null） */
+  halves: [BeatSplitHalf, BeatSplitHalf] | null
+  /** 原镜命中的动作线索（既有词表）—— 供 flow-log 记录 */
+  signals: string[]
+  /** 拆点落在第几句之后（1-based） */
+  splitSentence?: number
+}
+
+/** 句末标点（中文优先，兼容英文）—— 拆点只能落在句边界 */
+const BEAT_SENTENCE_SPLIT = /(?<=[。！？!?；;])/u
+
+export function splitMultiBeatShot(input: BeatSplitInput): BeatSplitResult {
+  const description = String(input?.description || '').trim()
+  const signals = detectMotionSignals([input?.action, description, input?.result])
+  if (!description) return { split: false, reason: 'empty-description', halves: null, signals }
+
+  const sentences = description.split(BEAT_SENTENCE_SPLIT).map((s) => s.trim()).filter(Boolean)
+  if (sentences.length < 2) {
+    return { split: false, reason: 'single-sentence', halves: null, signals }
+  }
+
+  // 拆点 = 第一处【两侧各自都还有可见动作】的句边界（否则拆出来的某一半是静止描述 ⇒ 白拆）
+  for (let i = 1; i < sentences.length; i++) {
+    const partA = sentences.slice(0, i).join('')
+    const partB = sentences.slice(i).join('')
+    if (!partA.trim() || !partB.trim()) continue
+    const sigA = detectMotionSignals([partA])
+    const sigB = detectMotionSignals([partB])
+    if (!sigA.length || !sigB.length) continue
+    // 过程镜: 原 start_state + 原 action, result 留空（它还没到结果）
+    // 结果镜: 原 result + 原 action, start_state 取过程镜末句（机械取, 就是那一刻的画面状态）
+    const boundaryState = sentences[i - 1]!.trim()
+    const first: BeatSplitHalf = {
+      description: partA,
+      action: String(input?.action || ''),
+      result: '',
+      startState: String(input?.startState || ''),
+      signals: sigA,
+    }
+    const second: BeatSplitHalf = {
+      description: partB,
+      action: String(input?.action || ''),
+      result: String(input?.result || ''),
+      startState: boundaryState.length <= 60 ? boundaryState : '',
+      signals: sigB,
+    }
+    return { split: true, reason: 'split-ok', halves: [first, second], signals, splitSentence: i }
+  }
+  return { split: false, reason: 'no-clean-split-point', halves: null, signals }
+}

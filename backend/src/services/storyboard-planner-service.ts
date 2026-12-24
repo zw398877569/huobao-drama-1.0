@@ -53,7 +53,8 @@ import { computeSceneDensityMap, isLikelyMultiBeatShot } from './shot-duration-r
 import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../agents/director-intent-templates.js'
 // ★ [piweb] msg-20261222-003 (P3): 动作 beat 进行中不许插环境空镜（否则打斗被劈成几截）
 import { removeEmptyShotsBetweenActionShots } from './action-beat-filler-guard.js'
-import { detectMotionSignals } from '../utils/static-shot-policy.js'
+// ★ msg-20261224-001: splitMultiBeatShot = 「一镜一个 beat」的可判定落地（纯函数, 复用既有动作线索词表）
+import { detectMotionSignals, splitMultiBeatShot } from '../utils/static-shot-policy.js'
 // ★ msg-20261202-008: 台词【出处】校验 (画面描述混进 dialogue → 一次终止, 不再白烧 LLM 预算)
 import { findDescriptionLeaks, formatDescriptionLeakError, parseRealScriptDialogue } from './dialogue-provenance.js'
 // ★ msg-20261203-002: 【同一句台词被分配到多镜】的独立检查 (逐字校验是逐句命中口径, 抓不到这种形态)
@@ -162,6 +163,7 @@ import {
   computePlanDialogueSeconds,
   countSpecChars,
   SPEC_MAX_DURATION,
+  SPEC_TRANSITION_DURATION,
   SPEC_S5_INTENT_FUNCTIONS,
   type SpecShot,
 } from './storyboard-split-spec.js'
@@ -1807,6 +1809,15 @@ export async function runStep3(opts: {
   //   is_transition → 会把过渡镜的 2s 重算成 5.5s (而且它的 clamp 下限是 4s, 连钩子豁免也救不回)。
   //   ★ 放在【之后】覆写 → 非过渡镜的时长计算路径一行未动 (Sprint 11 R1/R2/R3 的设计不碰)。
   const transitionDurationFixed = applyTransitionDurationOverride(validatedDetails as any, transitionMap as any)
+  // ★ msg-20261224-002: 过渡镜标记【一次性解析后随镜带下去】——
+  //   改动前这标记在两处按【镜号】回查 transitionMap (specShots 组装时 + 结算后)，而结算会重排镜号
+  //   ⇒ 回查会打到别的镜 / 查不到 ⇒ 过渡镜标记丢失或错位 (实测 ep47 #7 过渡镜落库 8s: 标记丢了 ⇒ 时长被当普通镜重算)。
+  //   ⇒ 这里解析一次写进 det.__specIsTransition / __specTransitionKind, 后面一律【带下去】, 不再按镜号回查。
+  for (const det of validatedDetails as any[]) {
+    const tInfo = transitionMap.get(det?.shot_number)
+    det.__specIsTransition = tInfo?.isTransition === true
+    det.__specTransitionKind = tInfo?.kind ?? null
+  }
   logTaskProgress('StoryboardPlanner', 'duration-policy-applied', {
     episodeId,
     shotCount: validatedDetails.length,
@@ -1840,6 +1851,75 @@ export async function runStep3(opts: {
       })
     }
   }
+  // ── ★ msg-20261224-001: 「一镜一个 beat」的【可判定落地】────────────────────────────
+  //   high 档场次里 description 同时写了『施力动作』与『受力结果』的镜 ⇒ 按【句边界】拆成
+  //   『过程镜 + 结果镜』两镜 (零新增 LLM 调用)。
+  //   ★ 判定复用既有 isLikelyMultiBeatShot() + 既有动作线索词表 (detectMotionSignals) ⇒ 不新建第二套词表。
+  //   ★ 实测 ep48 镜#5: 『…两刀半空相撞迸出火星。拦路者被推得后退两步，后背撞上土墙，手中刀脱手…』
+  //     ⇒ 拆成 A『猛冲上前/单刀劈下/横刀上迎/相撞迸出火星』 + B『被推得后退两步/撞上土墙/刀脱手』。
+  //   ★ 拆出来的两镜都进下面的结算 (时长按 §5 重算) ⇒ 场景 Σ 由结算重新收敛到密度档区间内。
+  const densityOfFn3 = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
+    if (!fn) return null
+    const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
+    return (d as 'low' | 'medium' | 'high') || null
+  }
+  const densityMap3 = computeSceneDensityMap(validatedDetails as any[], densityOfFn3)
+  {
+    const splitLog: any[] = []
+    const nextDetails: any[] = []
+    for (const det of validatedDetails as any[]) {
+      const density = densityMap3[Number(det?.scene_id)] || null
+      const motionSignals = detectMotionSignals([det?.action, det?.description, det?.result])
+      const isMulti = isLikelyMultiBeatShot({ density, durationSeconds: det?.duration, motionSignals })
+      // ★ 过渡镜不拆 (桥镜本来就短, 拆了会把 2s 的桥镜变成两镜)
+      if (!isMulti || (det as any).__specIsTransition === true) { nextDetails.push(det); continue }
+      const split = splitMultiBeatShot({
+        description: det?.description,
+        action: det?.action,
+        result: det?.result,
+        startState: (det as any)?.start_state,
+        durationSeconds: det?.duration,
+      })
+      if (!split.split || !split.halves) { nextDetails.push(det); continue }
+      const [first, second] = split.halves
+      // 过程镜 = 原 det 改写; 结果镜 = 新 det (其余字段沿用, 台词归过程镜)
+      det.description = first.description
+      det.result = first.result
+      // ★ 标记: 这两半是【已按 beat 拆开】的镜 ⇒ 不该再被『多 beat 兜底』重复报警 (它按线索数判, 半段也可能有 3+ 个线索)
+      ;(det as any).__specSplitShot = true
+      if (first.startState) (det as any).start_state = first.startState
+      const detB: any = { ...det }
+      detB.description = second.description
+      detB.result = second.result
+      ;(detB as any).start_state = second.startState
+      detB.dialogue = ''
+      ;(detB as any).__specSplitShot = true
+      // ★ 临时同号 ⇒ 结算后统一重排 (镜号已不参与任何标记判定)
+      detB.shot_number = det.shot_number
+      nextDetails.push(det, detB)
+      splitLog.push({
+        shotNumber: det.shot_number,
+        sceneId: det.scene_id ?? null,
+        density,
+        signals: split.signals,
+        splitSentence: split.splitSentence,
+        firstDescription: first.description,
+        secondDescription: second.description,
+        firstSignals: first.signals,
+        secondSignals: second.signals,
+      })
+    }
+    if (splitLog.length) {
+      validatedDetails.splice(0, validatedDetails.length, ...nextDetails)
+      logTaskWarn('StoryboardPlanner', 'shot-multi-beat-split', {
+        episodeId,
+        count: splitLog.length,
+        shots: splitLog,
+        hint: '★ high 档场次里『过程 + 结果』同镜 ⇒ 已按句边界拆成过程镜 + 结果镜 (零新增 LLM 调用; 判定复用既有多 beat 口径)',
+      })
+    }
+  }
+
   const specShots: SpecShot[] = (validatedDetails as any[]).map((det: any, i: number) => ({
     index: i,
     ref: det,
@@ -1856,7 +1936,8 @@ export async function runStep3(opts: {
       dialogue: specNormalizedByDetail.get(det)?.text || '',
       intent_function: det.intent_function,
     }).seconds,
-    isTransition: transitionMap.get(det.shot_number)?.isTransition === true,
+    // ★ msg-20261224-002: 用【一次性解析后带下来的标记】(不再按镜号回查 —— 结算会重排镜号)
+    isTransition: (det as any).__specIsTransition === true,
     isEmotionalTurn: SPEC_S5_INTENT_FUNCTIONS.includes((det.intent_function || '') as any),
   }))
 
@@ -1941,17 +2022,14 @@ export async function runStep3(opts: {
   //     而 transitionMap 是按【结算前】的镜号建的 → 重排后按镜号查会对错镜。
   // ★ [piweb] msg-20261222-009（单4）: 兜底扫「一镜多 beat」—— 只告警不自动拆（拆镜由 step2 提示词按密度档执行）。
   {
-    const densityOfFn3 = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
-      if (!fn) return null
-      const d = INTENTION_TEMPLATES[fn as DramaticFunctionKey]?.shotDensity
-      return (d as 'low' | 'medium' | 'high') || null
-    }
-    const densityMap3 = computeSceneDensityMap(validatedDetails as any[], densityOfFn3)
-    const multiBeat = (validatedDetails as any[]).filter((det) => isLikelyMultiBeatShot({
-      density: densityMap3[Number(det?.scene_id)] || null,
-      durationSeconds: det?.duration,
-      motionSignals: detectMotionSignals([det?.action, det?.description, det?.result]),
-    }))
+    // ★ msg-20261224-001: 密度图复用上面那份 (拆镜后 scene 不变 ⇒ 同一张图)
+    // ★ msg-20261224-001: 已按 beat 拆开的两半【不算多 beat】(它按线索数判, 半段也常命中 3+ 个线索)
+    const multiBeat = (validatedDetails as any[]).filter((det) => (det as any)?.__specSplitShot !== true
+      && isLikelyMultiBeatShot({
+        density: densityMap3[Number(det?.scene_id)] || null,
+        durationSeconds: det?.duration,
+        motionSignals: detectMotionSignals([det?.action, det?.description, det?.result]),
+      }))
     if (multiBeat.length) {
       logTaskWarn('StoryboardPlanner', 'shot-multi-beat-detected', {
         episodeId,
@@ -1973,9 +2051,9 @@ export async function runStep3(opts: {
     const det = s2.ref as any
     if (!det) continue
     det.duration = s2.duration
-    const tInfo = transitionMap.get(det.shot_number)
-    det.__specIsTransition = tInfo?.isTransition === true
-    det.__specTransitionKind = tInfo?.kind ?? null
+    // ★ msg-20261224-002: 标记已在上游一次性解析 ⇒ 这里只带下去 (按镜号回查会打到重排后的别的镜)
+    det.__specIsTransition = det.__specIsTransition === true
+    det.__specTransitionKind = det.__specTransitionKind ?? null
     // ★ msg-20261208-035 (AC8): 本镜的【内容来源】随结算一起带走 (落库成两列)
     det.__specSourceShot = s2.sourceShot ?? null
     det.__specShotOrigin = s2.origin ?? null
@@ -1988,6 +2066,12 @@ export async function runStep3(opts: {
   for (const det of specFinalDetails as any[]) {
     if (det.__specIsTransition === true) continue
     det.duration = roundUpToSegment(det.duration)
+  }
+  // ★ msg-20261224-002 AC3: 过渡镜落库 duration 恒 2s（spec §9.2 硬规则）——
+  //   结算层已按 isTransition 强制过 2s, 这里再兜一道 ⇒ 任何后续覆盖路径都不会把它放大成 8s
+  //   (实测 ep47 #7 过渡镜曾落库 8s: 标记按镜号回查失效 ⇒ 被当普通镜重算)。
+  for (const det of specFinalDetails as any[]) {
+    if (det.__specIsTransition === true) det.duration = SPEC_TRANSITION_DURATION
   }
   // ★ [piweb] msg-20261222-003 (P3): 剔除【夹在两个动作实镜之间】的环境空镜 ——
   //   实测 ep47: 抡刀(#6) → 空镜(#7,#8) → 两刀相撞(#9) → 空镜(#10,#11) → 撞墙(#12)
@@ -2114,7 +2198,82 @@ export async function runStep3(opts: {
   const offScreenIndex = buildOffScreenSpeakerIndex(ctx.script)
 
   // 准备 INSERT values (含 V3 salvage 清洗 + imagePrompt 拼接), 放进 DB 事务里
+  // ── ★ msg-20261224-003: 【成片口径体检】落库主体镜 Σ vs step1 plan 主体镜 Σ ────────────
+  //   体检原先只看 step1 的 plan (中间态) ⇒ plan 与成片的差没人管
+  //   (实测 ep48 plan 主体镜 Σ 37s → 落库 54s = 1.46×; ep49 77s → 102s, 而该场 high 档 Σ 上限 70)。
+  //   ★ 只告警, 不自动改任何时长 / 不回滚 / 不阻断 (阈值可配, 默认 1.3×)。
+  {
+    const threshold = Number(process.env.FINAL_DURATION_VS_PLAN_RATIO || 1.3)
+    const planItems = Array.isArray(planningData.step1_plan) ? (planningData.step1_plan as any[]) : []
+    const planSum = new Map<number, number>()
+    const planCount = new Map<number, number>()
+    for (const it of planItems) {
+      if (!it || it.is_transition === true) continue
+      const sid = Number(it.scene_id)
+      if (!Number.isFinite(sid)) continue
+      planSum.set(sid, (planSum.get(sid) || 0) + Number(it.duration || 0))
+      planCount.set(sid, (planCount.get(sid) || 0) + 1)
+    }
+    const finalSum = new Map<number, number>()
+    const finalCount = new Map<number, number>()
+    for (const det of validatedDetails as any[]) {
+      if (det?.__specIsTransition === true) continue
+      const sid = Number(det?.scene_id)
+      if (!Number.isFinite(sid)) continue
+      finalSum.set(sid, (finalSum.get(sid) || 0) + Number(det?.duration || 0))
+      finalCount.set(sid, (finalCount.get(sid) || 0) + 1)
+    }
+    const sceneIds = Array.from(new Set([...planSum.keys(), ...finalSum.keys()]))
+    const breaches = sceneIds.map((sid) => {
+      const pSum = planSum.get(sid) || 0
+      const fSum = finalSum.get(sid) || 0
+      return {
+        sceneId: sid,
+        planSumSeconds: pSum,
+        finalSumSeconds: fSum,
+        ratio: pSum > 0 ? Number((fSum / pSum).toFixed(3)) : 0,
+        planShotCount: planCount.get(sid) || 0,
+        finalShotCount: finalCount.get(sid) || 0,
+      }
+    }).filter((x) => x.planSumSeconds > 0 && x.ratio > threshold)
+    if (breaches.length) {
+      const planTotal = Array.from(planSum.values()).reduce((a, b) => a + b, 0)
+      const finalTotal = Array.from(finalSum.values()).reduce((a, b) => a + b, 0)
+      logTaskWarn('StoryboardPlanner', 'final-duration-vs-plan-exceeded', {
+        episodeId,
+        threshold,
+        planSumSeconds: planTotal,
+        finalSumSeconds: finalTotal,
+        ratio: planTotal > 0 ? Number((finalTotal / planTotal).toFixed(3)) : 0,
+        shotCount: validatedDetails.length,
+        scenes: breaches,
+        hint: '★ 落库主体镜 Σ 明显超过 step1 plan 的 Σ ⇒ 成片比计划长 (只告警, 不自动改时长 / 不回滚 / 不阻断)',
+      })
+    }
+  }
+
   const insertPayloads = validatedDetails.map((det, idx) => {
+    // ★ msg-20261224-002 AC1/AC2: start_state 落库前硬校验（① 至少 1 个汉字 ② 长度 ≤ 60 字）——
+    //   不合规 ⇒ flow-log 告警（镜号 + 实际值 + 长度 + 语种判定）⇒ 不静默通过;
+    //   ★ 不因此让整轮拆解失败（不新增 4xx）, 也不改首帧取材口径（首帧仍取 start_state, 缺失回退 description）。
+    const rawStartState = String((det as any)?.start_state || '').trim()
+    if (rawStartState) {
+      const hasChinese = /[\u4e00-\u9fff]/.test(rawStartState)
+      const length = rawStartState.length
+      if (!hasChinese || length > 60) {
+        logTaskWarn('StoryboardPlanner', 'start-state-invalid', {
+          episodeId,
+          shotNumber: det.shot_number,
+          sceneId: det.scene_id ?? null,
+          length,
+          hasChinese,
+          isEnglish: !hasChinese,
+          overLength: length > 60,
+          value: rawStartState.slice(0, 120),
+          hint: '★ start_state 必须【中文 + ≤60 字】(只写画面可见的姿态/位置/朝向/手持物) —— 不合规已记告警, 本轮不中止',
+        })
+      }
+    }
     const cleaned = salvageImagePromptPermanent(det.image_prompt_permanent, {
       episodeId, shotNumber: det.shot_number,
     })
