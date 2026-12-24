@@ -14,8 +14,8 @@
           <div class="page-meta">
             <span v-if="drama.style" class="style-chip" :title="`风格：${styleLabel(drama.style)}`">{{ styleLabel(drama.style) }}</span>
             <span v-if="drama.style" class="meta-divider"></span>
-            <span v-if="drama.character_aesthetic || drama.characterAesthetic" class="style-chip aesthetic-chip" :title="`角色美学：${characterAestheticLabel(drama.character_aesthetic || drama.characterAesthetic)}`">{{ characterAestheticLabel(drama.character_aesthetic || drama.characterAesthetic) }}</span>
-            <span v-if="drama.character_aesthetic || drama.characterAesthetic" class="meta-divider"></span>
+            <span v-if="drama.character_aesthetic_v2 || drama.character_aesthetic || drama.characterAesthetic" class="style-chip aesthetic-chip" :title="`角色美学：${characterAestheticLabel(drama.character_aesthetic_v2 || drama.character_aesthetic || drama.characterAesthetic)}`">{{ characterAestheticLabel(drama.character_aesthetic_v2 || drama.character_aesthetic || drama.characterAesthetic) }}</span>
+            <span v-if="drama.character_aesthetic_v2 || drama.character_aesthetic || drama.characterAesthetic" class="meta-divider"></span>
             <span class="meta-item">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               {{ drama.characters?.length || 0 }} 角色
@@ -264,7 +264,42 @@
           </label>
           <label class="field">
             <span class="field-label">角色美学</span>
-            <BaseSelect v-model="editForm.character_aesthetic" :options="aestheticOptions" placeholder="选择角色美学" />
+            <BaseSelect v-model="editForm.character_aesthetic_v2" :options="aestheticOptions" placeholder="选择角色美学" searchable />
+            <!-- ★ msg-20261224-007 (AC10): 实例图展示位 —— C 单出图后才有图 (本单只留位, 不出图) -->
+            <div class="style-gallery">
+              <div class="style-gallery-item">
+                <div class="style-gallery-ph">实例图待生成</div>
+                <div class="style-gallery-name">{{ aestheticTierLabel }}</div>
+              </div>
+            </div>
+          </label>
+          <label class="field">
+            <span class="field-label">自由微调（中文，可选）</span>
+            <textarea v-model="editForm.character_aesthetic_note" rows="2" placeholder="例：眼神更冷一点，下颌线更硬" @input="onNoteInput"></textarea>
+            <!-- ★ 冲突词: 只警告 + 提示, 【绝不自动剥词】 (后端不改用户原文) -->
+            <p v-if="conflictHits.length" class="dim" style="font-size:11px; color:#e0a458; margin:4px 0 0">
+              ⚠ 命中画风冲突词：{{ conflictHits.join('、') }}（只提示，不会删除你的写法）
+            </p>
+            <!-- ★ 维度命中 ⇒ 轻量降权: 只删档位 token 里那一维那一句, 其余保留 -->
+            <p v-if="hitDimensionLabels.length" class="dim" style="font-size:11px; margin:4px 0 0">
+              命中维度：{{ hitDimensionLabels.join('、') }} ⇒ 档位 token 里对应的那一句会被降权（其余保留）
+            </p>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px">
+              <button
+                v-for="d in (preview?.hitDimensions || [])"
+                :key="d"
+                type="button"
+                class="btn"
+                style="font-size:11px; padding:2px 8px"
+                @click="toggleReplaceDim(d)"
+              >{{ isReplaced(d) ? '撤销替代' : '用我的写法替代' }}「{{ aestheticDimensionLabel(d) }}」</button>
+              <button type="button" class="btn" style="font-size:11px; padding:2px 8px" :disabled="retranslating" @click="retranslateAestheticNote">
+                {{ retranslating ? '翻译中…' : '重新翻译' }}
+              </button>
+            </div>
+            <p v-if="noteStatusText" class="dim" style="font-size:11px; margin:4px 0 0">{{ noteStatusText }}</p>
+            <!-- ★ 最终拼接结果预览 (后端算好 ⇒ 前端不重算规则) -->
+            <p class="dim" style="font-size:11px; margin:4px 0 0">最终拼接：{{ preview?.finalComposition || '（无）' }}</p>
           </label>
           <div class="dialog-actions">
             <button type="button" class="btn" @click="editStyle = false">取消</button>
@@ -280,7 +315,9 @@
 <script setup>
 import { toast } from 'vue-sonner'
 import { useStylePresets } from '~/composables/useStylePresets'
-import { CHARACTER_AESTHETIC_OPTIONS, characterAestheticLabel } from '~/composables/useCharacterAesthetics'
+// ★ msg-20261224-007 (AC3/AC10): 档位表 + 维度映射 + 冲突词 + 最终拼接预览 全部取自后端接口
+import { useCharacterAesthetics } from '~/composables/useCharacterAesthetics'
+import { characterAestheticsAPI } from '~/composables/useApi'
 import { useStyleThumbs } from '~/composables/useStyleThumbs'
 
 const route = useRoute()
@@ -301,7 +338,13 @@ const creatingEpisode = ref(false)
 // 2026-09-23 PM msg-20260923-002 fix #2: 编辑剧集风格 (visual + character_aesthetic) 状态
 const editStyle = ref(false)
 const savingStyle = ref(false)
-const editForm = ref({ style: '', character_aesthetic: 'neutral' })
+const editForm = ref({
+  style: '',
+  // ★ msg-20261224-007: v2 档位 + 中文原文 + 用户显式替代的维度
+  character_aesthetic_v2: 'neutral',
+  character_aesthetic_note: '',
+  character_aesthetic_replaced_dims: [] as string[],
+})
 // ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
 const styleThumbUrl = computed(() => thumbFor(editForm.value.style))
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
@@ -309,7 +352,55 @@ const styleSelectOptions = computed(() =>
   stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
 )
 // 2026-09-23: 角色美学独立选项 (与 drama.style 解耦)
-const aestheticOptions = CHARACTER_AESTHETIC_OPTIONS
+// ★ msg-20261224-007: 选项 / 预览 来自后端接口 (前端不硬编码档位表)
+const {
+  aestheticOptions, load: loadAesthetics, preview, conflictHits, hitDimensionLabels,
+  noteStatusText, aestheticDimensionLabel, dramaState, characterAestheticLabel,
+} = useCharacterAesthetics()
+const retranslating = ref(false)
+const aestheticTierLabel = computed(() => preview.value?.tierLabel || '')
+// ★ 用户显式点了「用我的写法替代该维度」的维度 (可撤销; 存进 drama.metadata ⇒ 留痕)
+function isReplaced(dim: string) {
+  return (editForm.value.character_aesthetic_replaced_dims || []).includes(dim)
+}
+function toggleReplaceDim(dim: string) {
+  const list = [...(editForm.value.character_aesthetic_replaced_dims || [])]
+  const i = list.indexOf(dim)
+  if (i >= 0) list.splice(i, 1)
+  else list.push(dim)
+  editForm.value.character_aesthetic_replaced_dims = list
+  void refreshAestheticPreview()
+}
+let aestheticPreviewTimer: any = null
+function onNoteInput() {
+  if (aestheticPreviewTimer) clearTimeout(aestheticPreviewTimer)
+  aestheticPreviewTimer = setTimeout(() => { void refreshAestheticPreview() }, 400)
+}
+async function refreshAestheticPreview() {
+  try {
+    await loadAesthetics({
+      dramaId,
+      tier: editForm.value.character_aesthetic_v2,
+      note: editForm.value.character_aesthetic_note,
+      replaced: (editForm.value.character_aesthetic_replaced_dims || []).join(','),
+    } as any)
+  } catch { /* 预览失败不挡保存 */ }
+}
+async function retranslateAestheticNote() {
+  if (retranslating.value) return
+  retranslating.value = true
+  try {
+    const res: any = await characterAestheticsAPI.translateNote(dramaId, editForm.value.character_aesthetic_note)
+    const data = res?.data ?? res
+    if (data?.status === 'ok') toast.success('译文已更新')
+    else toast.error(data?.error || '翻译失败 —— 微调暂未生效 (档位 token 不受影响)')
+    await refreshAestheticPreview()
+  } catch (e: any) {
+    toast.error(e?.message || '翻译失败')
+  } finally {
+    retranslating.value = false
+  }
+}
 const newEpisodeTitle = ref('')
 const imageConfigs = ref([])
 const videoConfigs = ref([])
@@ -398,12 +489,18 @@ async function loadConfigs() {
 }
 
 // 2026-09-23 PM msg-20260923-002 fix #2: 打开编辑风格弹窗
-function openEditStyle() {
+async function openEditStyle() {
+  editStyle.value = true
+  // ★ msg-20261224-007: 先取后端的选项 + 该剧当前状态 (档位 / note / 已生效译文 / 已替代维度)
+  try { await loadAesthetics({ dramaId }) } catch { /* 取不到就用空列表 */ }
   editForm.value = {
     style: drama.value?.style || '',
-    character_aesthetic: drama.value?.character_aesthetic || drama.value?.characterAesthetic || 'neutral',
+    // 生效档位: v2 有值 ⇒ v2; 否则后端算出的生效档位 (旧列 → neutral)
+    character_aesthetic_v2: drama.value?.character_aesthetic_v2 || drama.value?.characterAestheticV2 || dramaState.value?.slug || 'neutral',
+    character_aesthetic_note: drama.value?.character_aesthetic_note || drama.value?.characterAestheticNote || dramaState.value?.noteRaw || '',
+    character_aesthetic_replaced_dims: [...(dramaState.value?.replacedDims || [])],
   }
-  editStyle.value = true
+  await refreshAestheticPreview()
 }
 
 async function saveStyle() {
@@ -412,12 +509,16 @@ async function saveStyle() {
   try {
     await dramaAPI.update(dramaId, {
       style: editForm.value.style || null,
-      character_aesthetic: editForm.value.character_aesthetic || null,
+      // ★ msg-20261224-007: 档位写 v2 列 (旧列保留 ⇒ 用户改主意还能回退)
+      character_aesthetic_v2: editForm.value.character_aesthetic_v2 || null,
+      character_aesthetic_note: editForm.value.character_aesthetic_note || null,
+      character_aesthetic_replaced_dims: editForm.value.character_aesthetic_replaced_dims || [],
     })
     // 更新本地 drama (snake_case from server)
     drama.value.style = editForm.value.style || ''
-    drama.value.character_aesthetic = editForm.value.character_aesthetic || null
-    toast.success('剧集风格已保存')
+    drama.value.character_aesthetic_v2 = editForm.value.character_aesthetic_v2 || null
+    drama.value.character_aesthetic_note = editForm.value.character_aesthetic_note || null
+    toast.success('剧集风格已保存（微调译文后台翻好后才生效）')
     editStyle.value = false
     await load()  // 重新拉取 drama 数据以保证 character_aesthetic 等字段刷新
   } catch (e) {

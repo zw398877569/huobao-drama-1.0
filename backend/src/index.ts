@@ -107,6 +107,8 @@ import episodes from './routes/episodes.js'
 import storyboards from './routes/storyboards.js'
 import scenes from './routes/scenes.js'
 import characters from './routes/characters.js'
+// ★ msg-20261224-007: 角色美学选项的单一事实源 (档位表 / 维度映射 / 冲突词 / 最终拼接预览)
+import characterAesthetics from './routes/character-aesthetics.js'
 import props from './routes/props.js'
 import images from './routes/images.js'
 import videos from './routes/videos.js'
@@ -177,6 +179,8 @@ api.route('/episodes', episodes)
 api.route('/storyboards', storyboards)
 api.route('/scenes', scenes)
 api.route('/characters', characters)
+// ★ msg-20261224-007 (AC3): 前端不再硬编码档位表 ⇒ 单一事实源
+api.route('/character-aesthetics', characterAesthetics)
 api.route('/props', props)
 api.route('/images', images)
 api.route('/videos', videos)

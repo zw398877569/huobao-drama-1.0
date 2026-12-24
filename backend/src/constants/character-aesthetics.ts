@@ -5,7 +5,7 @@
  *   drama.style      控制"画风/镜头语言" (写实/动漫/电影感/水墨)
  *   characterAesthetic 控制"角色美学" (东亚脸/欧美脸/中性)
  *   之前 commit 93e3e81 把东亚锚硬绑进 realistic preset 是 dirty hack,
- *   现在独立维度让两者解耦, 用户能选"写实+东亚脸"或"写实+欧美脸"等组合
+ *   现在独立维度让两者解耦 (用户能选"写实+东亚脸"或"写实+欧美脸"等组合)
  *
  * 注入位置:
  *   - src/routes/characters.ts 角色立绘模板 (imagePrompt)
@@ -15,9 +15,31 @@
  * 兼容性:
  *   - character_aesthetic nullable, 默认 NULL → fallback 'neutral'
  *   - neutral = 空 token, 不注入任何额外提示, 模型自由发挥 → 等价于 93e3e81 之前的现状
+ *
+ * ★ msg-20261224-007 (角色美学 v2 本体): 3 档 → 4 档 + 维度映射 + 冲突词
+ *   · 既有 3 档的 slug / label / hint / tokens 【逐字不变】(新增字段只是补挂上去)。
+ *   · 新增第 4 档「棱角硬朗」(slug 'angular-sharp')。
+ *   · 每档带 dimensions (维度 → 该档里的那一句) ⇒ note 命中某维时只删那一句 (轻量降权)。
+ *   · 每档带 keywords (该档能被自由文本命中的词) + conflictWords (与该档相冲的画风词子集)。
  */
 
-export type CharacterAesthetic = 'east-asian' | 'western' | 'neutral'
+/** 角色美学维度 (全局 ≤6 维 —— AC8: 棱角 / 柔和 / 粗粝 / 通透 / 异化 / 沧桑) */
+export type CharacterAestheticDim =
+  | 'angular'      // 棱角
+  | 'soft'         // 柔和
+  | 'rugged'       // 粗粝
+  | 'clear'        // 通透
+  | 'alienated'    // 异化
+  | 'weathered'    // 沧桑
+
+export interface CharacterAestheticDimension {
+  /** 维度 slug (对应 AESTHETIC_DIMENSIONS 的一条) */
+  dim: CharacterAestheticDim
+  /** 该维度在这个档位里对应的句子 —— 降权时【只删这一句】, 整句逐字来自 tokens */
+  sentence: string
+}
+
+export type CharacterAesthetic = 'east-asian' | 'western' | 'neutral' | 'angular-sharp'
 
 export interface CharacterAestheticOption {
   slug: CharacterAesthetic
@@ -25,7 +47,50 @@ export interface CharacterAestheticOption {
   /** 正向提示词 token, 注入 imagePrompt (不注入时为空串) */
   tokens: string
   hint?: string
+  /** 该档能被自由文本命中的词 (命中 ⇒ 降权: 删该维度对应的那一句) */
+  keywords: string[]
+  /** 与该档相冲的词 (画风冲突词全集的子集) —— 只警告, 不自动剥词 */
+  conflictWords: string[]
+  /** 维度 → 该档里对应的那一句 (轻量降权用) */
+  dimensions: CharacterAestheticDimension[]
 }
+
+/**
+ * ★ msg-20261224-007: 维度词表 (≤6 维) —— note 里命中某维 ⇒ 删掉档位 token 里该维那一句。
+ *   ★ 只扫【自由文本】(note), 不扫档位 token 本身。
+ */
+export const AESTHETIC_DIMENSIONS: Array<{ dim: CharacterAestheticDim; label: string; keywords: string[] }> = [
+  {
+    dim: 'angular',
+    label: '棱角',
+    keywords: ['棱角', '硬朗', '硬派', '刚硬', '锐利', '锋利', '骨相硬', '轮廓硬', '方脸', 'angular', 'sharp', 'defined jaw'],
+  },
+  {
+    dim: 'soft',
+    label: '柔和',
+    keywords: ['柔和', '温润', '柔美', '温柔', '圆润', 'soft', 'gentle', 'delicate', 'rounded'],
+  },
+  {
+    dim: 'rugged',
+    label: '粗粝',
+    keywords: ['粗粝', '粗糙', '粗犷', '糙', 'rugged', 'rough', 'coarse', 'grainy'],
+  },
+  {
+    dim: 'clear',
+    label: '通透',
+    keywords: ['通透', '清透', '干净', '透亮', '光洁', 'clear', 'crisp', 'clean', 'translucent'],
+  },
+  {
+    dim: 'alienated',
+    label: '异化',
+    keywords: ['异化', '非人', '怪物', '鬼', '妖', 'alienated', 'inhuman', 'monstrous'],
+  },
+  {
+    dim: 'weathered',
+    label: '沧桑',
+    keywords: ['沧桑', '风霜', '老态', '饱经风霜', '阅历', 'weathered', 'aged', 'timeworn'],
+  },
+]
 
 export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
   {
@@ -33,18 +98,50 @@ export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
     label: '东亚脸',
     hint: '国内短剧/都市言情/东亚审美',
     tokens: 'East Asian facial features, soft jawline, smooth skin texture, almond-shaped eyes, black or dark brown hair',
+    // ★ msg-20261224-007: 既有 3 档的 tokens 一字未动, 只补挂新字段。
+    keywords: ['东亚脸', '东亚', 'east asian', 'asian'],
+    conflictWords: ['anime', '二次元', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
+    dimensions: [
+      // ★ tokens 里逐字对应 (不含标点) ⇒ 降权时只删这一段, 其余保留。
+      { dim: 'soft', sentence: 'soft jawline' },
+      { dim: 'clear', sentence: 'smooth skin texture' },
+    ],
   },
   {
     slug: 'western',
     label: '欧美脸',
     hint: '欧美剧/西部片/异域题材',
     tokens: 'Western European facial features, defined jawline, light skin tone, varied eye colors, varied hair colors',
+    keywords: ['欧美脸', '欧美', '西方', 'western', 'caucasian', 'european'],
+    conflictWords: ['水墨', 'ink wash', '国画', '水彩', 'watercolor'],
+    dimensions: [
+      { dim: 'angular', sentence: 'defined jawline' },
+      { dim: 'clear', sentence: 'light skin tone' },
+    ],
   },
   {
     slug: 'neutral',
     label: '中性',
     hint: '不强制美学, 让模型自由发挥',
     tokens: '',
+    keywords: ['中性', '不指定', 'neutral'],
+    conflictWords: [],
+    dimensions: [],
+  },
+  {
+    // ★ msg-20261224-007 新增第 4 档「棱角硬朗」。
+    //   C6 五条硬约束: ① 不写发色/瞳色 ② 不写年龄数字 ③ 不与 face 维同义 (只写渲染/材质,
+    //   不定义骨相形状 —— 骨相归角色自己的 face 维) ④ ≤3 句且一句一维 ⑤ 不含画风词/情绪气质词/否定句。
+    slug: 'angular-sharp',
+    label: '棱角硬朗',
+    hint: '硬朗骨相 / 都市悬疑 / 冷硬气质',
+    tokens: 'Hard-edged, crisply rendered contours with strong sculptural relief and sharply defined shadow terminators. A dense, matte surface rendering with pronounced rugged texture and heavy tonal weight.',
+    keywords: ['棱角硬朗', '硬朗', '棱角', '硬派', '刚毅', '冷硬', 'angular', 'sharp'],
+    conflictWords: ['水彩', 'watercolor', '二次元', 'anime', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
+    dimensions: [
+      { dim: 'angular', sentence: 'Hard-edged, crisply rendered contours with strong sculptural relief and sharply defined shadow terminators' },
+      { dim: 'rugged', sentence: 'A dense, matte surface rendering with pronounced rugged texture and heavy tonal weight' },
+    ],
   },
 ]
 
@@ -62,6 +159,12 @@ export function getCharacterAestheticTokens(aesthetic?: string | null): string {
   return opt?.tokens ?? ''
 }
 
+/** 取整档定义 (未知 slug ⇒ null) —— v2 的解析/预览用 */
+export function getCharacterAestheticOption(aesthetic?: string | null): CharacterAestheticOption | null {
+  if (!aesthetic) return null
+  return CHARACTER_AESTHETIC_MAP[aesthetic as CharacterAesthetic] ?? null
+}
+
 /**
  * 返回 slug (用于后端存盘前规范化).
  * 不合法值 fallback 'neutral'.
@@ -71,4 +174,9 @@ export function normalizeCharacterAesthetic(aesthetic?: string | null): Characte
     return aesthetic as CharacterAesthetic
   }
   return 'neutral'
+}
+
+/** 维度 slug → 维度定义 (含 label / keywords) */
+export function getAestheticDimension(dim: string) {
+  return AESTHETIC_DIMENSIONS.find(d => d.dim === dim) ?? null
 }

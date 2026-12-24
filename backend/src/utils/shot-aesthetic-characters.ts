@@ -14,6 +14,13 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import type { AestheticGateCharacter } from './character-aesthetic-gate.js'
+import { getCharacterAestheticOption, type CharacterAestheticOption } from '../constants/character-aesthetics.js'
+import {
+  composeTierTokens,
+  decodeNoteTranslation,
+  resolveAestheticTierSlug,
+  type AestheticNoteStatus,
+} from './character-aesthetic-v2.js'
 
 /**
  * 本镜【确实出现】的角色 + 各自的非人标记。
@@ -32,12 +39,96 @@ export function resolveShotAestheticCharacters(storyboardId: number | null | und
   return rows.map(r => ({ name: r.name, isNonHuman: !!r.isNonHuman }))
 }
 
-/** 剧集的角色美学档位 slug (来源: dramas.character_aesthetic); 查不到 ⇒ null */
+/**
+ * 剧集的【生效】角色美学档位 slug (AC5 解析顺序: v2 → 旧列 → neutral)。
+ *   ★ 存量剧集 (没有 v2) ⇒ 走旧列 ⇒ 与改动前逐字一致 (零回归)。
+ */
 export function resolveDramaCharacterAestheticSlug(dramaId: number | null | undefined): string | null {
   if (!dramaId || Number.isNaN(Number(dramaId))) return null
-  const [drama] = db.select({ aesthetic: schema.dramas.characterAesthetic })
+  const [drama] = db.select({
+    v2: schema.dramas.characterAestheticV2,
+    legacy: schema.dramas.characterAesthetic,
+  })
     .from(schema.dramas).where(eq(schema.dramas.id, Number(dramaId))).all()
-  return drama?.aesthetic ?? null
+  if (!drama) return null
+  return resolveAestheticTierSlug(drama.v2, drama.legacy)
+}
+
+/** drama.metadata 里的『用户显式替代的维度』(AC9 按钮) —— 存在既有 metadata JSON 里, 不加列 */
+function readReplacedDimensions(metadata: string | null | undefined): string[] {
+  if (!metadata) return []
+  try {
+    const parsed = JSON.parse(String(metadata))
+    const list = parsed?.character_aesthetic_replaced_dims
+    return Array.isArray(list) ? list.map((x: any) => String(x || '')).filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
+export interface DramaAestheticBundle {
+  /** 生效档位 slug */
+  slug: string
+  /** 档位定义 */
+  tier: CharacterAestheticOption | null
+  /** 【降权后】的档位 token (注入用) */
+  tokens: string
+  /** 降权前的完整 token */
+  fullTokens: string
+  /** note 命中的维度 (自动降权) */
+  hitDimensions: string[]
+  /** 实际被删掉的维度 (自动命中 + 用户显式替代) */
+  droppedDimensions: string[]
+  /** 生效的英文 note (未生效 ⇒ null —— ★ 绝不塞中文原文) */
+  note: string | null
+  /** note 状态: none / ok / pending / stale */
+  noteStatus: AestheticNoteStatus
+  /** 中文原文 (只给 UI 看, 不进 prompt) */
+  noteRaw: string | null
+  /** 用户显式替代的维度 */
+  replacedDimensions: string[]
+}
+
+/**
+ * ★ msg-20261224-007: 取一个剧集的【角色美学注入包】(档位 + 降权后的 token + 生效的 note)。
+ *   image 侧 / video 侧 / 立绘侧共用这一份 ⇒ 三条链路口径一致。
+ */
+export function resolveDramaAestheticBundle(dramaId: number | null | undefined): DramaAestheticBundle {
+  const empty: DramaAestheticBundle = {
+    slug: 'neutral', tier: null, tokens: '', fullTokens: '',
+    hitDimensions: [], droppedDimensions: [], note: null, noteStatus: 'none',
+    noteRaw: null, replacedDimensions: [],
+  }
+  if (!dramaId || Number.isNaN(Number(dramaId))) return empty
+  const [drama] = db.select({
+    v2: schema.dramas.characterAestheticV2,
+    legacy: schema.dramas.characterAesthetic,
+    note: schema.dramas.characterAestheticNote,
+    noteEn: schema.dramas.characterAestheticNoteEn,
+    metadata: schema.dramas.metadata,
+  })
+    .from(schema.dramas).where(eq(schema.dramas.id, Number(dramaId))).all()
+  if (!drama) return empty
+
+  const slug = resolveAestheticTierSlug(drama.v2, drama.legacy)
+  const tier = getCharacterAestheticOption(slug)
+  const noteRaw = drama.note ? String(drama.note) : null
+  const replacedDimensions = readReplacedDimensions(drama.metadata)
+  const decoded = decodeNoteTranslation(drama.noteEn, noteRaw)
+  const comp = composeTierTokens(tier, noteRaw, replacedDimensions)
+  return {
+    slug,
+    tier,
+    tokens: comp.tokens,
+    fullTokens: comp.fullTokens,
+    hitDimensions: comp.hitDimensions,
+    droppedDimensions: comp.droppedDimensions,
+    // ★ 只有 status='ok' 时译文才算生效 (原文改了 ⇒ 旧译文自动失效 ⇒ 整条 note 不生效)
+    note: decoded.status === 'ok' ? decoded.english : null,
+    noteStatus: decoded.status,
+    noteRaw,
+    replacedDimensions,
+  }
 }
 
 /**

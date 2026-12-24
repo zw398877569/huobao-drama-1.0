@@ -1,53 +1,146 @@
+import { characterAestheticsAPI } from '~/composables/useApi'
+
 /**
- * 角色美学枚举 — 与后端 src/constants/character-aesthetics.ts 对齐
+ * 角色美学选项 —— ★ 单一事实源 = 后端 `GET /api/v1/character-aesthetics` (msg-20261224-007 AC3)
  *
- * 2026-09-23 PM msg-20260923-002 fix #2: drama.character_aesthetic 独立维度,
- * 让 drama.style (剧集整体美术风格) 与角色美学分离.
+ * 【为什么不再硬编码】
+ *   之前这个文件把 3 档写死在前端 ⇒ 后端加一档 (v2 的「棱角硬朗」) 前端根本不知道 ⇒ 两边走偏。
+ *   ⇒ 现在档位表 / 维度映射 / 冲突词 / 最终拼接预览 全部从后端接口取, 前端只负责渲染。
+ *
+ * 【怎么用】
+ *   const { load, options, labelOf, preview, conflictHits, hitDimensionLabels } = useCharacterAesthetics()
+ *   await load({ dramaId })              // 打开弹窗时取一次
+ *   await load({ tier, note })            // 用户改输入时 (防抖) 取预览
+ *
+ * ★ 模块级共享状态 —— 任何页面都能用同一个 composable 拿到同一份数据。
  */
 
-export type CharacterAesthetic = 'east-asian' | 'western' | 'neutral'
-
-export interface CharacterAestheticOption {
-  slug: CharacterAesthetic
-  label: string
-  hint?: string
+/** 后端档位定义 (字段与 backend/src/constants/character-aesthetics.ts 一致) */
+export interface CharacterAestheticDimension {
+  dim: string
+  sentence: string
 }
 
-export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
-  {
-    slug: 'east-asian',
-    label: '东亚脸',
-    hint: '国内短剧 / 都市言情 / 东亚审美',
-  },
-  {
-    slug: 'western',
-    label: '欧美脸',
-    hint: '欧美剧 / 西部片 / 异域题材',
-  },
-  {
-    slug: 'neutral',
-    label: '中性',
-    hint: '不强制美学, 让模型自由发挥',
-  },
-]
+export interface CharacterAestheticOption {
+  slug: string
+  label: string
+  hint?: string | null
+  tokens: string
+  keywords: string[]
+  conflictWords: string[]
+  dimensions: CharacterAestheticDimension[]
+}
 
-export const CHARACTER_AESTHETIC_LABEL: Record<string, string> = Object.fromEntries(
-  CHARACTER_AESTHETICS.map(a => [a.slug, a.label])
-)
+/** 全局维度词表 (≤6 维) */
+export interface AestheticDimensionDef {
+  dim: string
+  label: string
+  keywords: string[]
+}
 
-export const CHARACTER_AESTHETIC_HINT: Record<string, string | undefined> = Object.fromEntries(
-  CHARACTER_AESTHETICS.map(a => [a.slug, a.hint])
-)
+/** 最终拼接预览 (后端算好 ⇒ 前端不重算一遍, 免得两边规则漂移) */
+export interface AestheticPreview {
+  tierSlug: string
+  tierLabel: string
+  fullTokens: string
+  tierTokens: string
+  hitDimensions: string[]
+  droppedDimensions: string[]
+  droppedSentences?: string[]
+  noteEnglish: string | null
+  noteStatus: 'none' | 'ok' | 'pending' | 'stale'
+  finalComposition: string
+  conflictHits: string[]
+  tierConflictHits: string[]
+}
 
-export const CHARACTER_AESTHETIC_OPTIONS = CHARACTER_AESTHETICS.map(a => ({
-  label: a.hint ? `${a.label} — ${a.hint}` : a.label,
-  value: a.slug,
-}))
+export interface AestheticDramaState {
+  slug: string
+  noteRaw: string | null
+  noteEnglish: string | null
+  noteStatus: string
+  replacedDims: string[]
+}
 
-/**
- * slug → label (用于 chip 显示), 不识别 slug 返 raw 值.
- */
-export function characterAestheticLabel(slug?: string | null): string {
+// —— 模块级共享状态 (跨页面共用一份) ——
+const tiers = ref<CharacterAestheticOption[]>([])
+const dimensions = ref<AestheticDimensionDef[]>([])
+const conflictWords = ref<string[]>([])
+const preview = ref<AestheticPreview | null>(null)
+const dramaState = ref<AestheticDramaState | null>(null)
+const loaded = ref(false)
+
+/** 下拉选项 (label 带 hint) */
+const aestheticOptions = computed(() => tiers.value.map(t => ({
+  label: t.hint ? `${t.label} — ${t.hint}` : t.label,
+  value: t.slug,
+})))
+
+/** slug → label (不识别 slug 返 raw 值) */
+function characterAestheticLabel(slug?: string | null): string {
   if (!slug) return ''
-  return CHARACTER_AESTHETIC_LABEL[slug] || slug
+  return tiers.value.find(t => t.slug === slug)?.label || slug
+}
+
+/** 维度 slug → 中文标签 */
+function aestheticDimensionLabel(dim?: string | null): string {
+  if (!dim) return ''
+  return dimensions.value.find(d => d.dim === dim)?.label || dim
+}
+
+export function useCharacterAesthetics() {
+  /**
+   * 取选项 + (可选) 预览。
+   * @param params.dramaId 取该剧的当前状态 (档位 / note / 已生效的译文 / 用户显式替代的维度)
+   * @param params.tier    要预览的档位 (默认 = 该剧生效档位)
+   * @param params.note    要预览的自由文本 (中文原文)
+   */
+  async function load(params?: {
+    dramaId?: number | null
+    tier?: string | null
+    note?: string | null
+    /** 用户显式替代了哪几个维度 (AC9 的按钮) —— 逗号分隔 */
+    replaced?: string | null
+  }) {
+    const query: Record<string, string> = {}
+    if (params?.dramaId) query.drama_id = String(params.dramaId)
+    if (params?.tier) query.tier = params.tier
+    if (params?.note !== undefined && params?.note !== null) query.note = params.note
+    if (params?.replaced) query.replaced = params.replaced
+    const res: any = await characterAestheticsAPI.get(query)
+    const data = res?.data ?? res
+    tiers.value = data?.tiers ?? []
+    dimensions.value = data?.dimensions ?? []
+    conflictWords.value = data?.conflictWords ?? []
+    preview.value = data?.preview ?? null
+    dramaState.value = data?.drama ?? null
+    loaded.value = true
+    return data
+  }
+
+  /** 预览里的冲突词命中 (只警告, 不自动剥词) */
+  const conflictHits = computed(() => preview.value?.conflictHits ?? [])
+  /** 预览里命中的维度 (⇒ 档位 token 里对应的那一句会被降权) */
+  const hitDimensionLabels = computed(() => (preview.value?.hitDimensions ?? []).map(aestheticDimensionLabel))
+  /** note 状态文案 (V4: 翻译失败 ⇒ 整条不生效 + 明示可重试) */
+  const noteStatusText = computed(() => {
+    const st = preview.value?.noteStatus
+    if (!st || st === 'none') return ''
+    if (st === 'ok') return '微调已生效 (译文已就绪)'
+    if (st === 'pending') return '微调暂未生效 (译文还没翻好 / 翻译失败) —— 档位 token 不受影响, 可点「重新翻译」'
+    return '微调暂未生效 (原文改过, 旧译文已失效) —— 可点「重新翻译」'
+  })
+
+  return {
+    tiers, dimensions, conflictWords, preview, dramaState, loaded,
+    aestheticOptions, characterAestheticLabel, aestheticDimensionLabel,
+    conflictHits, hitDimensionLabels, noteStatusText,
+    load,
+  }
+}
+
+/** ★ 兼容旧引用 (frontend/app/pages/index.vue 等) —— 现在是 computed, 需在模板里用 .value 展开 */
+export { aestheticOptions }
+export function characterAestheticOptions(): Array<{ label: string; value: string }> {
+  return aestheticOptions.value
 }

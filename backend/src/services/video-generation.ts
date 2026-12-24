@@ -30,9 +30,8 @@ import { rewriteSubjectDefinitions, type ShotSubjectFacts } from '../utils/video
 import { resolveVisualStyle, splitStyleTokens } from '../utils/visual-style-prompt.js'
 import { prependVideoStyleTokens } from '../utils/video-style-token.js'
 // ★ msg-20261224-006: 角色美学 (剧集级档位) 的【生成期注入】—— 视频侧此前完全没有注入点
-import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
-import { injectAestheticIntoVideoPrompt } from '../utils/character-aesthetic-prompt-injection.js'
-import { resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
+import { injectAestheticIntoVideoPrompt, ensureAestheticNoteInPrompt } from '../utils/character-aesthetic-prompt-injection.js'
+import { resolveDramaAestheticBundle, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
 // ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
 import {
   normalizePlaceTokens,
@@ -748,13 +747,19 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
         //   ★ 只改【请求层】: 落库 storyboards.video_prompt 一字不动 ⇒ 换档位后不用重拆。
         {
           const aestheticDramaId = vRecord.dramaId ?? lookupDramaIdByStoryboardId(vRecord.storyboardId)
-          const aestheticSlug = resolveDramaCharacterAestheticSlug(aestheticDramaId)
-          const aestheticTokens = getCharacterAestheticTokens(aestheticSlug)
-          if (aestheticTokens) {
+          // ★ msg-20261224-007 (AC5/AC7/AC8): 生效档位 (v2 → 旧列 → neutral) + 【降权后】的档位 token + 生效的 note
+          const aestheticBundle = resolveDramaAestheticBundle(aestheticDramaId)
+          const aestheticSlug = aestheticBundle.slug
+          const aestheticTokens = aestheticBundle.tokens
+          const aestheticNote = aestheticBundle.note
+          if (aestheticTokens || aestheticNote) {
             const shotAestheticCharacters = vRecord.storyboardId
               ? resolveShotAestheticCharacters(vRecord.storyboardId)
               : []
-            const injected = injectAestheticIntoVideoPrompt(finalPrompt, aestheticTokens, shotAestheticCharacters)
+            // ★ 中性档 (无档位 token) + 只有 note ⇒ note 单独补 (不补 ⇒ 微调被静默丢掉)
+            const injected = aestheticTokens
+              ? injectAestheticIntoVideoPrompt(finalPrompt, aestheticTokens, shotAestheticCharacters, aestheticNote)
+              : ensureAestheticNoteInPrompt(finalPrompt, shotAestheticCharacters, aestheticNote)
             if (injected.injected) {
               finalPrompt = injected.text
               // ★ 重建 request —— 让 adapter 把注入后的 prompt 放进它该放的位置 (body.prompt / content[0].text)
@@ -767,7 +772,8 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
                 reason: injected.reason,
                 injectedCharacters: injected.injectedCharacters,
                 skippedNonHuman: injected.skippedNonHuman,
-                hint: '角色美学 token 已注进最终视频提示词 (生成期注入; 落库 video_prompt 未改 ⇒ 换档位不用重拆)',
+                noteApplied: !!aestheticNote,
+                hint: '角色美学 token / 剧级 note 已注进最终视频提示词 (生成期注入; 落库 video_prompt 未改 ⇒ 换档位不用重拆)',
               })
             } else if (injected.reason === 'no-characters-in-shot' || injected.reason === 'all-characters-non-human') {
               // ★ 029 的口径: 无人镜 / 全非人角色 ⇒ 本来就不该注 ⇒ 记 INFO 不记告警 (空镜很常见, 别刷屏)

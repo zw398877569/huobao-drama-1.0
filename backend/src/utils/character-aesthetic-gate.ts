@@ -19,6 +19,9 @@
  */
 
 /** 本镜出现的一个角色 (名字与 characters.name 一致) */
+// ★ msg-20261224-007: note 的拼接句式 (剧级 ⇒ 整条 prompt 只拼一次)
+import { buildNoteClause } from './character-aesthetic-v2.js'
+
 export interface AestheticGateCharacter {
   /** 角色名 (与 characters.name 一致) */
   name: string
@@ -177,23 +180,38 @@ export function injectAestheticIntoShotPrompt(
 /**
  * 兜底 —— 两道 LLM 工序 (改写 + 翻译) 可能把 token 改写掉, 补一句保证最终提示词里还查得到。
  * ★ 同样受闸门约束: 无人镜 / 全非人 ⇒ 不补 (不凭空往没人出现的镜头里塞人脸描述)。
+ *
+ * ★ msg-20261224-007 (AC7): 加 note (剧级中文微调的译文) —— 拼在档位 token 【之后】,
+ *   整条 prompt 只拼一次 (M2: 同框多角色不重复)。
+ *   ★ note 传空 ⇒ 行为与 A0 (msg-20261224-006) 逐字一致。
  */
 export function ensureAestheticTokensInShotPrompt(
   prompt: string,
   tokens: string,
   characters: AestheticGateCharacter[],
+  note?: string | null,
 ): AestheticGateTextResult {
   const src = String(prompt || '')
   const decision = decideShotAesthetic(tokens, characters)
   if (!decision.injected) return { ...decision, text: src }
   const t = decision.tokens
+  const noteClause = buildNoteClause(note)
   if (src.toLowerCase().includes(t.toLowerCase())) {
-    return { ...decision, injected: false, reason: 'already-present', injectedCharacters: [], text: src }
+    // 档位 token 已在 ⇒ 只有 note 还没拼时才继续 (note 为空 ⇒ 与 A0 逐字一致)
+    if (!noteClause) {
+      return { ...decision, injected: false, reason: 'already-present', injectedCharacters: [], text: src }
+    }
+    return {
+      ...decision,
+      injected: true,
+      reason: 'note-appended-at-tail',
+      text: `${src.replace(/[；;，,\s]*$/, '')}${noteClause}`,
+    }
   }
   return {
     ...decision,
     reason: 'appended-at-tail',
-    text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}`,
+    text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}${noteClause}`,
   }
 }
 
@@ -216,4 +234,39 @@ export function decideCharacterAestheticTokens(
   name?: string,
 ): AestheticGateDecision {
   return decidePortraitAesthetic(tokens, isNonHuman, name)
+}
+
+/**
+ * ★ msg-20261224-007 (AC11): 角色立绘的【尾部兜底注入】——
+ *   立绘 prompt 里的档位 token 是【模板拼进去】的, 两道 LLM 工序 (改写 + 翻译) 可能把它洗掉
+ *   ⇒ 在【送给 provider 之前】补一句保证查得到 (与镜头图侧 ensure 同一口径)。
+ *   ★ 非人角色不注入 (029 豁免一字不动); ★ note (剧级) 一起补, 整条 prompt 只拼一次。
+ *   ★ 立绘其余逻辑一个字不动 —— 本函数只在【送给 provider 之前】多跑一步。
+ */
+export function ensurePortraitAestheticTokens(
+  prompt: string,
+  tokens: string,
+  isNonHuman: boolean | null | undefined,
+  name: string,
+  note?: string | null,
+): { text: string; injected: boolean; reason: string } {
+  const src = String(prompt || '')
+  const decision = decidePortraitAesthetic(tokens, isNonHuman, name)
+  if (!decision.injected) return { text: src, injected: false, reason: decision.reason }
+  const t = decision.tokens
+  const noteClause = buildNoteClause(note)
+  if (src.toLowerCase().includes(t.toLowerCase())) {
+    // 档位 token 还在 ⇒ 只补 note (note 为空 ⇒ 与改动前逐字一致)
+    if (!noteClause) return { text: src, injected: false, reason: 'already-present' }
+    return {
+      text: `${src.replace(/[；;，,\s]*$/, '')}${noteClause}`,
+      injected: true,
+      reason: 'note-appended-at-tail',
+    }
+  }
+  return {
+    text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}${noteClause}`,
+    injected: true,
+    reason: 'appended-at-tail',
+  }
 }

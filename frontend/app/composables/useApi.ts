@@ -53,6 +53,13 @@ export async function downloadBinaryFile(path: string, fallbackName: string): Pr
   setTimeout(() => URL.revokeObjectURL(url), 3000)
 }
 
+// ★ msg-20261224-007 (AC3): 角色美学选项的单一事实源 (档位表 / 维度映射 / 冲突词 / 最终拼接预览)
+export const characterAestheticsAPI = {
+  get: (params?: Record<string, any>) => api.get('/character-aesthetics', params),
+  // ★ 重新翻译 note (V4: 翻译失败 ⇒ note 整条不生效, 档位 token 不受影响)
+  translateNote: (dramaId: number, note: string) => api.post(`/dramas/${dramaId}/character-aesthetic-note/translate`, { note }),
+}
+
 export const api = {
   get: <T = any>(p: string, params?: any) => {
     if (params) {

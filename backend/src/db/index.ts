@@ -505,6 +505,15 @@ ensureColumn('storyboards', 'off_screen_speakers', 'TEXT')
 ensureColumn('storyboards', 'source_shot', 'INTEGER')
 ensureColumn('storyboards', 'shot_origin', 'TEXT')
 
+// ★ msg-20261224-007 (AC4): dramas 加三列 —— 角色美学 v2 (新档位 / 中文原文 / 存时译文)
+//   · character_aesthetic_v2   新档位 slug (有值 ⇒ 优先于旧列 character_aesthetic)
+//   · character_aesthetic_note 中文原文 (剧级微调)
+//   · character_aesthetic_note_en 存时翻好的译文 (头部带原文指纹 ⇒ 原文改了旧译文自动失效)
+//   —— 走既有 ensureColumn 幂等机制 (启动期自动补列); 存量行保持 NULL 不回填 (零回归)。
+ensureColumn('dramas', 'character_aesthetic_v2', 'TEXT')
+ensureColumn('dramas', 'character_aesthetic_note', 'TEXT')
+ensureColumn('dramas', 'character_aesthetic_note_en', 'TEXT')
+
 // P0 Scene Intention: derived from scene_intention agent
 ensureColumn('storyboards', 'scene_intention', 'TEXT')
 

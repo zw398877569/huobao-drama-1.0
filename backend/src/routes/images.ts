@@ -24,9 +24,9 @@ import { injectAestheticIntoShotPrompt, ensureAestheticTokensInShotPrompt } from
 // ★ msg-20261208-029: 取角色美学正向 token (east-asian / western 那串)
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261224-006: 角色美学注入的【事实源查询】(本镜角色 / 剧集档位) —— 生图侧与生视频侧共用一处
-import { resolveCharactersByName, resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
+import { resolveCharactersByName, resolveDramaAestheticBundle, resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
 // ★ msg-20261224-006: 从提示词里的『X外貌:』块反查角色 (关联表缺行时的兜底)
-import { extractAppearanceBlockOwners } from '../utils/character-aesthetic-prompt-injection.js'
+import { ensureAestheticNoteInPrompt, extractAppearanceBlockOwners } from '../utils/character-aesthetic-prompt-injection.js'
 // ★ msg-20261207-024 组 E: 画风样例图 —— 直接本地组提示词 (画风 token + 同风格尾), 不走 LLM 改写
 import { composeFinalImagePrompt } from '../utils/visual-style-prompt.js'
 
@@ -190,6 +190,11 @@ app.post('/', async (c) => {
     const shotDramaId = isShotFrame
       ? (body?.drama_id ?? lookupDramaIdByStoryboardId(body?.storyboard_id) ?? null)
       : null
+    // ★ msg-20261224-007 (AC5/AC7/AC8): 生效档位 (v2 → 旧列 → neutral) + 【降权后】的档位 token
+    //   + 生效的 note (译文)。★ 落库的 prompt 一个字不动 —— 全部在生成期注入。
+    const aestheticBundle = isShotFrame ? resolveDramaAestheticBundle(shotDramaId) : null
+    const aestheticTokens = aestheticBundle?.tokens ?? getCharacterAestheticTokens(dramaAesthetic)
+    const aestheticNote = aestheticBundle?.note ?? null
     // ★ msg-20261208-029: 该镜【确实出现】的角色 (无人镜 ⇒ 空数组 ⇒ 一律不注入, 也不追加独立外貌块)
     let shotAestheticCharacters = isShotFrame && body.storyboard_id
       ? resolveShotAestheticCharacters(Number(body.storyboard_id)) : []
@@ -214,7 +219,6 @@ app.post('/', async (c) => {
       }
     }
     if (dramaAesthetic) {
-      const aestheticTokens = getCharacterAestheticTokens(dramaAesthetic)
       const injected = injectAestheticIntoShotPrompt(promptInput, aestheticTokens, shotAestheticCharacters)
       if (injected.injected) {
         promptInput = injected.text
@@ -324,7 +328,8 @@ app.post('/', async (c) => {
     // ★ msg-20261207-024 组 D③ (1.5): 兜底 —— 两道 LLM 工序可能把 token 改写掉 ⇒ 补一句保证送到 provider 的提示词里有它
     if (dramaAesthetic) {
       // ★ msg-20261208-029: 兜底同样受闸门约束 (无人镜 / 全非人 ⇒ 不补, 不凭空塞人脸描述)
-      const ensured = ensureAestheticTokensInShotPrompt(safePrompt, getCharacterAestheticTokens(dramaAesthetic), shotAestheticCharacters)
+      // ★ msg-20261224-007 (AC7): note (剧级) 跟档位 token 一起补 —— 整条 prompt 只拼一次, 且在档位 token 之后
+      const ensured = ensureAestheticTokensInShotPrompt(safePrompt, aestheticTokens, shotAestheticCharacters, aestheticNote)
       if (ensured.injected) {
         safePrompt = ensured.text
         logTaskProgress('ImageAPI', 'character-aesthetic-token-appended', {
@@ -348,6 +353,21 @@ app.post('/', async (c) => {
           aesthetic: dramaAesthetic,
           characters: shotAestheticCharacters.map(c => c.name),
           hint: '尾部兜底也没补上 ⇒ 本镜没有可注入的角色 (无人镜 / 全非人角色 ⇒ 按 029 口径不该注)',
+        })
+      }
+    }
+    // ★ msg-20261224-007 (AC7): 中性档 (档位 token 为空) + 用户写了 note ⇒ note 单独补一次
+    //   (档位 token 为空时上面那道闸门会直接放行 ⇒ 不补 note ⇒ 微调被静默丢掉)
+    if (aestheticNote && !aestheticTokens) {
+      const noted = ensureAestheticNoteInPrompt(safePrompt, shotAestheticCharacters, aestheticNote)
+      if (noted.injected) {
+        safePrompt = noted.text
+        logTaskProgress('ImageAPI', 'character-aesthetic-note-appended', {
+          dramaId: shotDramaId,
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: noted.reason,
+          hint: '剧级 note (译好的) 已补进最终镜头图 prompt (档位为中性 ⇒ 没有档位 token)',
         })
       }
     }

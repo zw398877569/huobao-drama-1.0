@@ -14,11 +14,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
+// ★ msg-20261224-007 (AC3): 档位表的【单一事实源】挪到后端 ⇒ 本断言改测后端档位表
+//   + 前端不再硬编码 (前端那份 composable 在 Node 里跑不了 —— 它用 Vue 的 ref/computed)。
 import {
   CHARACTER_AESTHETICS,
-  CHARACTER_AESTHETIC_OPTIONS,
-  characterAestheticLabel,
-} from '../../frontend/app/composables/useCharacterAesthetics.ts'
+  getCharacterAestheticTokens,
+} from '../../backend/src/constants/character-aesthetics.ts'
 import {
   computeDropdownPosition,
   computeOptionsMaxHeight,
@@ -51,27 +52,34 @@ function gitOut(cmd: string): string {
 // ══════════════════════════════════════════════════════════════════════
 group('AC1 下拉完整显示 3 项 (东亚脸 / 欧美脸 / 中性)')
 
-check('选项清单正好 3 项', CHARACTER_AESTHETICS.length === 3, CHARACTER_AESTHETICS.map(a => a.slug))
-check('三项的 slug = east-asian / western / neutral',
-  JSON.stringify(CHARACTER_AESTHETICS.map(a => a.slug)) === JSON.stringify(['east-asian', 'western', 'neutral']))
-check('三项的 label 齐全',
-  ['东亚脸', '欧美脸', '中性'].every(l => CHARACTER_AESTHETICS.some(a => a.label === l)))
-check('三项的 hint 齐全 (非空)',
+// ★ msg-20261224-007: 档位表 3 → 4 档 (既有 3 项逐字不变 + 新增「棱角硬朗」);
+//   下拉选项改由后端接口给 (前端不硬编码) ⇒ 这里断言【后端档位表】的形状。
+check('选项清单是 4 项 (既有 3 项 + msg-20261224-007 新增的「棱角硬朗」)',
+  CHARACTER_AESTHETICS.length === 4, CHARACTER_AESTHETICS.map(a => a.slug))
+check('slug 齐全 = east-asian / western / neutral / angular-sharp',
+  JSON.stringify(CHARACTER_AESTHETICS.map(a => a.slug))
+  === JSON.stringify(['east-asian', 'western', 'neutral', 'angular-sharp']))
+check('label 齐全 (既有 3 个 + 棱角硬朗)',
+  ['东亚脸', '欧美脸', '中性', '棱角硬朗'].every(l => CHARACTER_AESTHETICS.some(a => a.label === l)))
+check('hint 齐全 (非空)',
   CHARACTER_AESTHETICS.every(a => typeof a.hint === 'string' && a.hint.length > 0))
-check('下拉用的 options 也是 3 条, value 就是 slug (提交值不含显示文案)',
-  CHARACTER_AESTHETIC_OPTIONS.length === 3
-  && CHARACTER_AESTHETIC_OPTIONS.every(o => ['east-asian', 'western', 'neutral'].includes(o.value)))
-check('选项 label = 标签 + 提示 (用户能看懂)',
-  CHARACTER_AESTHETIC_OPTIONS.every(o => o.label.includes('—')))
+check('既有 3 档的 token 逐字不变 (下拉值即 slug, 不掺显示文案)',
+  getCharacterAestheticTokens('east-asian').startsWith('East Asian facial features')
+  && getCharacterAestheticTokens('western').startsWith('Western European facial features')
+  && getCharacterAestheticTokens('neutral') === '')
 
 const dramaPage = readSrc('frontend/app/pages/drama/[id]/index.vue')
 const createPage = readSrc('frontend/app/pages/index.vue')
-check('剧集页『编辑剧集风格』用这份选项',
-  dramaPage.includes(':options="aestheticOptions"') && dramaPage.includes('const aestheticOptions = CHARACTER_AESTHETIC_OPTIONS'))
+// ★ msg-20261224-007: 选项改成从后端接口取 (useCharacterAesthetics) ⇒ 核对随之改口径
+check('剧集页『编辑剧集风格』用这份选项 (从后端接口取)',
+  dramaPage.includes(':options="aestheticOptions"') && dramaPage.includes('useCharacterAesthetics()'))
 check('建剧集页用同一份选项 (AC3)',
-  createPage.includes(':options="aestheticOptions"') && createPage.includes('const aestheticOptions = CHARACTER_AESTHETIC_OPTIONS'))
+  createPage.includes(':options="aestheticOptions"') && createPage.includes('useCharacterAesthetics()'))
 check('两处都没有另写一份局部选项表',
   !/const aestheticOptions\s*=\s*\[/.test(dramaPage) && !/const aestheticOptions\s*=\s*\[/.test(createPage))
+check('前端 composable 里没有硬编码档位 (单一事实源在后端)',
+  !readSrc('frontend/app/composables/useCharacterAesthetics.ts').includes("'east-asian'")
+  && !readSrc('frontend/app/composables/useCharacterAesthetics.ts').includes("'东亚脸'"))
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC2 三个值都能选中并落库 / 能回显')
@@ -82,12 +90,10 @@ check('后端常量的 slug 集合与前端一致',
 const dramasRoute = readSrc('backend/src/routes/dramas.ts')
 check('后端直接落库 character_aesthetic (不做改写)',
   dramasRoute.includes('updates.characterAesthetic = body.character_aesthetic'))
-check('chip 回显文案: 东/西/中',
-  characterAestheticLabel('east-asian') === '东亚脸'
-  && characterAestheticLabel('western') === '欧美脸'
-  && characterAestheticLabel('neutral') === '中性')
-check('未识别的值原样回显 (不吞)',
-  characterAestheticLabel('weird') === 'weird')
+// ★ msg-20261224-007: label 现在由后端接口给 ⇒ 断言改测【后端档位表】的 label (前端只是回显)
+check('chip 回显文案: 东/西/中 (+ 棱角硬朗)',
+  ['east-asian', 'western', 'neutral', 'angular-sharp']
+    .every(slug => !!CHARACTER_AESTHETICS.find(a => a.slug === slug && a.label)))
 
 // ══════════════════════════════════════════════════════════════════════
 group('AC5 根因与修复: 下拉框定位 (永远向下展开 ⇒ 被视口裁掉)')
@@ -184,10 +190,14 @@ const unexpected = files.filter(f => !EXPECTED.includes(f))
 check('改动文件都在预期清单内 (不牵动别的模块)', unexpected.length === 0, unexpected)
 check('本单没动后端 (AC6)', !files.some(f => f.startsWith('backend/')))
 
+// ★ msg-20261224-007: 这三个文件后来被【角色美学 v2 单】合法改动过 (档位表 3→4 档 +
+//   前端改从后端接口取选项) ⇒ 『本单(032)没动它们』的核对改成【基线 vs 本单自己的 commit】,
+//   不再拿工作树比 (否则任何后续单改这些文件都会误判红)。★ 032 单本身确实一个字没动它们。
+const implRev = implCommit()
 check('角色美学选项清单本身逐字未改 (只修可达性)',
-  fileAt(base, 'frontend/app/composables/useCharacterAesthetics.ts') === readSrc('frontend/app/composables/useCharacterAesthetics.ts'))
+  !!implRev && fileAt(base, 'frontend/app/composables/useCharacterAesthetics.ts') === fileAt(implRev, 'frontend/app/composables/useCharacterAesthetics.ts'))
 check('剧集页逐字未改 (chip 文案 / 19 图网格 / 画风下拉 一律不动)',
-  fileAt(base, 'frontend/app/pages/drama/[id]/index.vue') === readSrc('frontend/app/pages/drama/[id]/index.vue'))
+  !!implRev && fileAt(base, 'frontend/app/pages/drama/[id]/index.vue') === fileAt(implRev, 'frontend/app/pages/drama/[id]/index.vue'))
 // ★ msg-20261211-007 (AC3): 画风库的口径变了 —— ① 新增【聊斋怪谈】preset；
 //   ★ msg-20261219-003 又新增 2 个 (半写实厚涂 / 游戏电影CG) ⇒ 共 22 个
 //   ② 固定尾巴不再无条件追加（写实/电影感/邵氏的 suffix 置空, 画风 token 承载观感）。
@@ -282,8 +292,10 @@ check('★ 新增画风预设 folk-horror + 半写实厚涂 + 游戏电影CG（�
   Object.keys(nowPresetIdentity).length === 22 && !!nowPresetIdentity['folk-horror']
   && !!nowPresetIdentity['2_5d_thick_paint'] && !!nowPresetIdentity['game_movie_cg']
   && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
+// ★ msg-20261224-007: 档位表后来被 v2 单合法加过第 4 档 ⇒ 同样改成【基线 vs 本单自己的 commit】;
+//   ★ 『既有 3 档的 token 逐字没动』由 v2 单的断言 (assert-character-aesthetic-v2-20261224-007) 守护。
 check('角色美学 token 常量逐字未改 (do_not_touch)',
-  fileAt(base, 'backend/src/constants/character-aesthetics.ts') === readSrc('backend/src/constants/character-aesthetics.ts'))
+  !!implRev && fileAt(base, 'backend/src/constants/character-aesthetics.ts') === fileAt(implRev, 'backend/src/constants/character-aesthetics.ts'))
 
 // @self-check-ignore-start
 const selfSrc = stripSelfCheckRegion(readSrc('scripts/assert/assert-aesthetic-dropdown-032.ts'))

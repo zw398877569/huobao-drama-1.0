@@ -16,13 +16,15 @@ import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
 import { extractGenderTrait, ensureGenderInPrompt } from '../utils/gender-guard.js'
 // Sprint 36 (PM msg-20261106-155): 角色档案里的【剧情道具】剥离 (保温箱混进 permanent_outfit → 角色图画出箱子 → 每镜多一个道具)
 import { stripPropsFromAppearance } from '../utils/prop-guard.js'
-import { logTaskError, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
+import { logTaskError, logTaskStart, logTaskSuccess, logTaskWarn, logTaskProgress } from '../utils/task-logger.js'
 import { getStylePreset } from '../services/negative-prompt-presets.js'
 // ★ msg-20261208-038: prompt 覆盖层 (用户改过的【主体描述段】) —— 覆盖层为空 ⇒ 逐字不变。
 import { applyPromptOverride } from '../services/prompt-override-service.js'
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261208-029: 非人角色豁免 —— 标记后立绘不注入角色美学正向 token (纯函数闸门)
-import { decidePortraitAesthetic } from '../utils/character-aesthetic-gate.js'
+import { decidePortraitAesthetic, ensurePortraitAestheticTokens } from '../utils/character-aesthetic-gate.js'
+// ★ msg-20261224-007: 生效档位 (v2 → 旧列 → neutral) + 降权后的 token + 生效的 note
+import { resolveDramaAestheticBundle } from '../utils/shot-aesthetic-characters.js'
 import { getAgeAnchorTokens } from '../constants/age-anchor.js'
 import { selectForCodeSide, logFewshotSelection } from '../services/face-archive-service.js'
 // ★ msg-20261208-031: 角色别名 (说话人 → 角色 匹配用; 纯函数 ⇒ 可离线断言)
@@ -297,10 +299,15 @@ app.post('/:id/generate-image', async (c) => {
     .from(schema.dramas).where(eq(schema.dramas.id, char.dramaId)).all()
   const stylePreset = getStylePreset(drama?.style || undefined)
   // 2026-09-23 PM msg-20260923-002 fix #2: 注入角色美学 token (独立维度, 与 stylePreset 解耦)
-  const aestheticTokensRaw = getCharacterAestheticTokens(drama?.characterAesthetic)
+  // ★ msg-20261224-007 (AC5): 生效档位 = v2 → 旧列 → neutral (存量剧集走旧列 ⇒ 零回归);
+  //   降权后的 token (note 命中某维 ⇒ 删掉那一维那一句) + 生效的 note (译文)。
+  const aestheticBundle = resolveDramaAestheticBundle(char.dramaId)
+  const aestheticTokensRaw = aestheticBundle.tokens
   // ★ msg-20261208-029: 非人角色豁免 —— 标记为非人 ⇒ 立绘不注入角色美学正向 token。
   //   ★ 默认关 (未标记 = 老口径, 老数据零变化); 角色原文 / 画风 / 年龄锚点 一律不碰。
   const aestheticTokens = decidePortraitAesthetic(aestheticTokensRaw, char.isNonHuman, char.name).tokens
+  // ★ 非人角色 ⇒ note 也不拼 (029 豁免一字不动)
+  const aestheticNote = char.isNonHuman ? null : aestheticBundle.note
   // Sprint 5 Task D: face-archive code-side 1-2 条精选 (latest archivedAt DESC)
   // V2 治本 (msg-20261010-001): appearance 列已被 RENAME → DROP, 不再传给 CharacterContext
   // ★ Sprint 24 fix_1 (PM msg-20261026-101): face-archive 档案块【不再拼进生图 prompt】。
@@ -358,8 +365,20 @@ app.post('/:id/generate-image', async (c) => {
     characterId: id,
     dramaId: char.dramaId,
   })
+  // ★ msg-20261224-007 (AC11): 立绘的【尾部兜底注入】——
+  //   两道 LLM 工序 (改写 + 翻译) 可能把模板拼进去的档位 token 洗掉 ⇒ 补一句保证查得到。
+  //   ★ 非人角色不注入 (029 豁免); ★ 立绘其余逻辑一个字不动。
+  const portraitEnsured = ensurePortraitAestheticTokens(prompt, aestheticTokensRaw, char.isNonHuman, char.name, aestheticNote)
+  if (portraitEnsured.injected) {
+    logTaskProgress('CharacterImage', 'character-aesthetic-token-appended', {
+      characterId: id,
+      dramaId: char.dramaId,
+      reason: portraitEnsured.reason,
+      hint: '角色立绘的尾部兜底注入 (档位 token / 剧级 note)',
+    })
+  }
   // ★ msg-20261208-038: 套用 prompt 覆盖层 (覆盖层为空 ⇒ 原样返回, 与改动前逐字一致 · AC2)
-  const effectivePrompt = applyPromptOverride('character', id, drama?.style ?? null, prompt)
+  const effectivePrompt = applyPromptOverride('character', id, drama?.style ?? null, portraitEnsured.injected ? portraitEnsured.text : prompt)
   try {
     logTaskStart('CharacterImage', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
     // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
@@ -507,11 +526,15 @@ app.post('/batch-generate-images', async (c) => {
   // 2026-09-23 PM msg-20260923-002 fix #2: 预查询 drama.style + characterAesthetic (避免 N+1)
   const dramaStyleMap = new Map<number, ReturnType<typeof getStylePreset>>()
   const dramaAestheticMap = new Map<number, string>()
+  // ★ msg-20261224-007: 批量路径同样用【生效档位】(v2 → 旧列 → neutral) + 生效的 note
+  const dramaAestheticNoteMap = new Map<number, string | null>()
   for (const did of uniqueDramaIds) {
     const [drama] = db.select({ style: schema.dramas.style, characterAesthetic: schema.dramas.characterAesthetic })
       .from(schema.dramas).where(eq(schema.dramas.id, did)).all()
     dramaStyleMap.set(did, getStylePreset(drama?.style || undefined))
-    dramaAestheticMap.set(did, getCharacterAestheticTokens(drama?.characterAesthetic))
+    const bundle = resolveDramaAestheticBundle(did)
+    dramaAestheticMap.set(did, bundle.tokens)
+    dramaAestheticNoteMap.set(did, bundle.note)
   }
   const results: number[] = []
   for (const cid of ids) {
@@ -532,6 +555,7 @@ app.post('/batch-generate-images', async (c) => {
     const stylePreset = dramaStyleMap.get(char.dramaId) || getStylePreset(undefined)
     // ★ msg-20261208-029: 批量路径同样走非人豁免闸门 (逐角色粒度)
     const aestheticTokens = decidePortraitAesthetic(dramaAestheticMap.get(char.dramaId) || '', char.isNonHuman, char.name).tokens
+    const aestheticNote = char.isNonHuman ? null : (dramaAestheticNoteMap.get(char.dramaId) ?? null)
     // Sprint 5 Task D: face-archive code-side 1-2 条精选 (batch 路径)
     // ★ Sprint 24 fix_1: 同单个路径 —— 档案块只留痕, 不进 prompt (古风污染源)
     const faceArchiveEntries = selectForCodeSide({ id: char.dramaId, style: dramaStyleMap.get(char.dramaId)?.slug, characterAesthetic: dramaAestheticMap.get(char.dramaId) || undefined }, { id: char.id, name: char.name, personality: char.personality, dramaId: char.dramaId, appearancePermanent: char.appearancePermanent, permanentTraits: char.permanentTraits }, 2)
@@ -567,8 +591,10 @@ app.post('/batch-generate-images', async (c) => {
       characterId: cid,
       dramaId: char.dramaId,
     })
+    // ★ msg-20261224-007 (AC11): 批量路径同样有【尾部兜底注入】
+    const portraitEnsured = ensurePortraitAestheticTokens(prompt, dramaAestheticMap.get(char.dramaId) || '', char.isNonHuman, char.name, aestheticNote)
     // ★ msg-20261208-038: 批量路径同样套用覆盖层 (每个角色各用自己的那条)
-    const effectivePrompt = applyPromptOverride('character', cid, dramaStyleMap.get(char.dramaId)?.slug || null, prompt)
+    const effectivePrompt = applyPromptOverride('character', cid, dramaStyleMap.get(char.dramaId)?.slug || null, portraitEnsured.injected ? portraitEnsured.text : prompt)
     try {
       // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
       const { configId: explicitConfigId, model: explicitModel } = parseConfigIdWithModel(body?.config_id)

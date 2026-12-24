@@ -27,6 +27,7 @@ import {
   type AestheticGateCharacter,
   type AestheticGateTextResult,
 } from './character-aesthetic-gate.js'
+import { buildNoteClause } from './character-aesthetic-v2.js'
 
 /**
  * 从外貌块前缀里取出角色名。
@@ -113,16 +114,21 @@ function injectTokensIntoVideoAppearanceBlocks(
 export function appendAestheticToSubjectDefinitions(
   prompt: string,
   tokens: string,
+  note?: string | null,
 ): { text: string; changed: boolean; reason: string } {
   const src = String(prompt || '')
   if (!src) return { text: src, changed: false, reason: 'empty-prompt' }
-  if (src.toLowerCase().includes(String(tokens || '').toLowerCase())) {
+  const hasTokens = tokens ? src.toLowerCase().includes(String(tokens).toLowerCase()) : false
+  const noteClause = buildNoteClause(note)
+  if (hasTokens && !noteClause) {
     return { text: src, changed: false, reason: 'already-present' }
   }
   const re = /((?:^|\n)(\s*)subject_definitions\s*:)([\s\S]*?)(?=\n\s*(?:detailed_description|overall_soundscape|non_diegetic_music)\s*:|$)/i
   const m = re.exec(src)
   if (!m) return { text: src, changed: false, reason: 'no-subject-definitions-section' }
-  const clause = `Character appearance: ${tokens}.`
+  // ★ note 在主体声明段里单独成句 (段内是散文, 不能用『, character note:』这种尾部从句)
+  const noteSentence = note ? ` Character note: ${String(note).trim()}.` : ''
+  const clause = hasTokens ? noteSentence.trim() : `Character appearance: ${tokens}.${noteSentence}`
   const head = m[1]
   const body = String(m[3] || '').trim()
   const ended = /[.!?。！？]$/.test(body)
@@ -142,6 +148,7 @@ export function injectAestheticIntoVideoPrompt(
   prompt: string,
   tokens: string,
   characters: AestheticGateCharacter[],
+  note?: string | null,
 ): AestheticGateTextResult {
   const src = String(prompt || '')
   const decision = decideShotAesthetic(tokens, characters)
@@ -153,6 +160,8 @@ export function injectAestheticIntoVideoPrompt(
   const list = Array.isArray(characters) ? characters : []
   const human = list.filter(c => !c.isNonHuman).map(c => String(c.name || '').trim()).filter(Boolean)
   const skippedNonHuman = [...decision.skippedNonHuman]
+  // ★ msg-20261224-007 (AC7): note 是【剧级】⇒ 整条 prompt 只拼一次 (M2), 且拼在档位 token 之后。
+  const noteClause = buildNoteClause(note)
 
   // ① 老格式: 逐角色精确注进真人角色的外貌块
   const blocks = injectTokensIntoVideoAppearanceBlocks(src, t, list, skippedNonHuman)
@@ -163,12 +172,13 @@ export function injectAestheticIntoVideoPrompt(
       reason: `injected-into-${blocks.injectedCharacters.length}-appearance-block(s)`,
       injectedCharacters: blocks.injectedCharacters,
       skippedNonHuman,
-      text: blocks.text,
+      // 档位 token 在角色段里 ⇒ note 仍整条拼一次 (尾部)
+      text: `${blocks.text.replace(/[；;，,\s]*$/, '')}${noteClause}`,
     }
   }
 
-  // ② 新格式 (H3): subject_definitions 段末尾补一句
-  const subject = appendAestheticToSubjectDefinitions(src, t)
+  // ② 新格式 (H3): subject_definitions 段末尾补一句 (档位 token + note 一起进段内)
+  const subject = appendAestheticToSubjectDefinitions(src, t, note)
   if (subject.changed) {
     return {
       ...decision,
@@ -187,6 +197,41 @@ export function injectAestheticIntoVideoPrompt(
     reason: 'appended-at-tail',
     injectedCharacters: human,
     skippedNonHuman,
-    text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}`,
+    text: `${src.replace(/[；;，,\s]*$/, '')}, character appearance: ${t}${noteClause}`,
+  }
+}
+
+/**
+ * ★ msg-20261224-007: 剧级 note 【单独】注入 —— 档位 token 为空时 (中性档) 也要能生效
+ *   (用户只写了一句微调、档位留中性 ⇒ 微调不该被静默丢掉)。
+ *   ★ 闸门与档位 token 同源: 该镜没有真人角色 ⇒ 不注 (不凭空往没人出现的镜头里塞人物描述)。
+ *   ★ 整条 prompt 只拼一次 (M2: 同框多角色不重复)。
+ */
+export function ensureAestheticNoteInPrompt(
+  prompt: string,
+  characters: AestheticGateCharacter[],
+  note?: string | null,
+): AestheticGateTextResult {
+  const src = String(prompt || '')
+  const clause = buildNoteClause(note)
+  const list = Array.isArray(characters) ? characters : []
+  const human = list.filter(c => !c.isNonHuman).map(c => String(c.name || '').trim()).filter(Boolean)
+  const skippedNonHuman = list.filter(c => c.isNonHuman).map(c => c.name)
+  if (!clause) {
+    return { tokens: '', injected: false, reason: 'no-note', injectedCharacters: [], skippedNonHuman, text: src }
+  }
+  if (!list.length) {
+    return { tokens: '', injected: false, reason: 'no-characters-in-shot', injectedCharacters: [], skippedNonHuman, text: src }
+  }
+  if (!human.length) {
+    return { tokens: '', injected: false, reason: 'all-characters-non-human', injectedCharacters: [], skippedNonHuman, text: src }
+  }
+  return {
+    tokens: '',
+    injected: true,
+    reason: 'note-appended-at-tail',
+    injectedCharacters: human,
+    skippedNonHuman,
+    text: `${src.replace(/[；;，,\s]*$/, '')}${clause}`,
   }
 }

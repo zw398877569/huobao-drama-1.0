@@ -207,8 +207,9 @@ check('AC4 视频侧日志字段含剧 / 角色 / 镜头',
   /character-aesthetic-injected'[\s\S]{0,600}?dramaId:/.test(vidSvcSrc)
   && /character-aesthetic-injected'[\s\S]{0,600}?storyboardId:/.test(vidSvcSrc)
   && /character-aesthetic-injected'[\s\S]{0,600}?injectedCharacters:/.test(vidSvcSrc))
+// ★ msg-20261224-007: 视频侧取档位改成【共用注入包】resolveDramaAestheticBundle (v2 → 旧列 → neutral)
 check('AC7 视频侧只读不写 (注入用的是只读查询模块)',
-  vidSvcSrc.includes('resolveShotAestheticCharacters') && vidSvcSrc.includes('resolveDramaCharacterAestheticSlug'))
+  vidSvcSrc.includes('resolveShotAestheticCharacters') && vidSvcSrc.includes('resolveDramaAestheticBundle'))
 
 // ══════════════════════════════════════════════════════════════════════════
 // [E] AC5 · 死文件已删除 + 业务代码不得再引用

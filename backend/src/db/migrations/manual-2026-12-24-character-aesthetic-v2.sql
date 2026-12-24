@@ -1,0 +1,32 @@
+-- ★ msg-20261224-007 — dramas 加【角色美学 v2】三列
+--
+-- 背景: 角色美学 (drama.character_aesthetic) 只有 3 档整剧一刀切 ⇒ 用户要的两块表达力没入口:
+--       ① 更细的档位 (v2: 新增「棱角硬朗」) ② 逐剧微调 (一句中文补一刀)。
+--       三列: character_aesthetic_v2 (新档位 slug) / character_aesthetic_note (中文原文)
+--              / character_aesthetic_note_en (存时翻好的译文, ★ 头部带原文指纹)。
+--
+-- ★ 后端启动时会自动补列 (backend/src/db/index.ts):
+--     ensureColumn('dramas', 'character_aesthetic_v2', 'TEXT')
+--     ensureColumn('dramas', 'character_aesthetic_note', 'TEXT')
+--     ensureColumn('dramas', 'character_aesthetic_note_en', 'TEXT')
+--   幂等, 已有列就跳过 ⇒ 正常部署不需要手工执行本文件。
+--   本文件是给运维/回滚用的显式脚本 (SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS,
+--   重复执行会报 duplicate column error, 忽略即可 —— 列已经在那里了)。
+--
+-- 执行 (生产库):
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas ADD COLUMN character_aesthetic_v2 TEXT'"
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas ADD COLUMN character_aesthetic_note TEXT'"
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas ADD COLUMN character_aesthetic_note_en TEXT'"
+--
+-- 回滚:
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas DROP COLUMN character_aesthetic_v2'"
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas DROP COLUMN character_aesthetic_note'"
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas DROP COLUMN character_aesthetic_note_en'"
+--   ★ 回滚 = v2 的档位与中文微调【全部失效】⇒ 剧集回到旧列 character_aesthetic 的口径
+--     (解析顺序 v2 → 旧列 → neutral; 旧列还在 ⇒ 存量剧集零回归)。
+--   ★ character_aesthetic_note / _note_en 只是用户自己写的中文微调 + 它的译文
+--     ⇒ 丢弃无信息损失 (用户原文可在前端重写一遍)。
+--   ★ 存量行一律保持 NULL ⇒ 本单【不批量回填】任何既有剧集行 (AC7)。
+ALTER TABLE dramas ADD COLUMN character_aesthetic_v2 TEXT;
+ALTER TABLE dramas ADD COLUMN character_aesthetic_note TEXT;
+ALTER TABLE dramas ADD COLUMN character_aesthetic_note_en TEXT;

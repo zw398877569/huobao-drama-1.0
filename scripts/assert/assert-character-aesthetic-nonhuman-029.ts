@@ -169,8 +169,12 @@ check('AC2 PUT 角色接受 is_non_human / isNonHuman',
 check('AC1 立绘 single + batch 两条路径都过非人闸门',
   (charRouteSrc.match(/decidePortraitAesthetic\(/g) || []).length >= 2
   && charRouteSrc.includes('char.isNonHuman'), charRouteSrc.match(/decidePortraitAesthetic\(/g)?.length)
+// ★ msg-20261224-007: 立绘的档位取值改走共用模块 (resolveDramaAestheticBundle: v2 → 旧列 → neutral)
+//   ⇒ 『老口径没动』的核对随之改口径 (取值口径本身没变: 仍是该剧的角色美学, 存量剧集走旧列 ⇒ 零回归)。
 check('AC2 立绘仍按 drama 的角色美学取值 (老口径没动)',
-  charRouteSrc.includes('getCharacterAestheticTokens(drama?.characterAesthetic)'))
+  charRouteSrc.includes('resolveDramaAestheticBundle(char.dramaId)')
+  && charRouteSrc.includes('aestheticBundle.tokens')
+  && charRouteSrc.includes('decidePortraitAesthetic(aestheticTokensRaw'))
 
 const imgRouteSrc = readSrc('backend/src/routes/images.ts')
 check('AC3 镜头图走新闸门 (inject + ensure)',

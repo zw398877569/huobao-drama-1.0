@@ -6,17 +6,45 @@ import { stringifyDramaMetadata } from '../utils/drama-aspect.js'
 import { DEFAULT_TEMPLATE_ID } from '../prompt-templates/index.js'
 import { success, badRequest, notFound, created, now } from '../utils/response.js'
 import { toSnakeCase, toSnakeCaseArray } from '../utils/transform.js'
-import { getActiveVideoConfigLabel } from '../services/ai.js'
+import { getActiveVideoConfigLabel, translateImagePromptToEnglish } from '../services/ai.js'
+// ★ msg-20261224-007: 角色美学 v2 —— note 的存时翻译 (指纹头写进 note_en)
+import { encodeNoteTranslation } from '../utils/character-aesthetic-v2.js'
 // ★ msg-20261219-001: 删剧连带清该剧所有集的素材 (软删语义不变, 只多清磁盘文件)
 import { cleanupDramaAssets } from '../services/asset-cleanup-service.js'
 // ★ Sprint 50 T2 (PM msg-20261117-201): 存量角色重算要有 flow-log 记录 (处理了哪些角色/新旧值)
-import { logTaskProgress, logTaskSuccess } from '../utils/task-logger.js'
+import { logTaskProgress, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数的批量自动推导
 import {
   deriveCharacterVoiceParams, serializeVoiceParams, isVoiceParamsEmpty, parseVoiceParams,
 } from '../services/character-voice-params.js'
 
 const app = new Hono()
+
+/**
+ * ★ msg-20261224-007: 往 drama.metadata 里合并一个键 (不加列) ——
+ *   「用户显式替代了哪几个维度」(AC9 的按钮) 存在这里。
+ */
+function mergeDramaMetadata(current: string | null | undefined, patch: Record<string, unknown>): string {
+  let base: any = {}
+  try { base = current ? JSON.parse(String(current)) : {} } catch { base = {} }
+  if (!base || typeof base !== 'object' || Array.isArray(base)) base = {}
+  return JSON.stringify({ ...base, ...patch })
+}
+
+/**
+ * ★ msg-20261224-007 (AC6 / V4): note 的存时翻译 —— 复用现成的 translateImagePromptToEnglish
+ *   (拍板清单 §1-6: 不新建服务)。★ 只在【存时】翻一次 (逐镜翻 ⇒ 跨镜脸漂)。
+ *   @returns 英文译文; 失败抛错 (调用方按『note 整条不生效』处理, 绝不塞中文原文)。
+ */
+async function translateAestheticNote(note: string): Promise<string> {
+  const raw = String(note || '').trim()
+  if (!raw) throw new Error('空 note')
+  const out = String(await translateImagePromptToEnglish(raw) || '').trim()
+  if (!out) throw new Error('译文为空')
+  // ★ 译文里还有中文 ⇒ 当失败 (绝不塞中文进英文 prompt)
+  if (/[\u4e00-\u9fff]/.test(out)) throw new Error('译文仍含中文')
+  return out
+}
 
 // GET /dramas - List dramas
 app.get('/', async (c) => {
@@ -159,14 +187,77 @@ app.put('/:id', async (c) => {
   if (body.genre !== undefined) updates.genre = body.genre
   if (body.style !== undefined) updates.style = body.style
   if (body.character_aesthetic !== undefined) updates.characterAesthetic = body.character_aesthetic
+  // ★ msg-20261224-007 (AC4/AC5): v2 档位 + 中文原文 (存量剧集没这两个键 ⇒ 旧列继续生效 ⇒ 零回归)
+  if (body.character_aesthetic_v2 !== undefined) updates.characterAestheticV2 = body.character_aesthetic_v2 || null
+  if (body.character_aesthetic_note !== undefined) updates.characterAestheticNote = body.character_aesthetic_note || null
+  // ★ 用户显式点了「用我的写法替代该维度」(AC9) ⇒ 记进 drama.metadata (不加列)
+  if (Array.isArray(body.character_aesthetic_replaced_dims)) {
+    const [current] = db.select({ metadata: schema.dramas.metadata })
+      .from(schema.dramas).where(eq(schema.dramas.id, id)).all()
+    updates.metadata = mergeDramaMetadata(current?.metadata, {
+      character_aesthetic_replaced_dims: body.character_aesthetic_replaced_dims.map((x: any) => String(x || '')).filter(Boolean),
+    })
+  }
   if (body.status !== undefined) updates.status = body.status
   if (body.tags !== undefined) updates.tags = JSON.stringify(body.tags)
   if (body.metadata !== undefined) {
     // ★ 单 002: 支持传对象或 JSON 字符串, 统一按字符串落库 (dramas.metadata 是 TEXT)
     updates.metadata = stringifyDramaMetadata(body.metadata)
   }
+  const [before] = db.select({ note: schema.dramas.characterAestheticNote })
+    .from(schema.dramas).where(eq(schema.dramas.id, id)).all()
   db.update(schema.dramas).set(updates).where(eq(schema.dramas.id, id)).run()
+
+  // ★ msg-20261224-007 (AC6 / V4): 存时翻一次 —— 【保存立即回, 后台翻完回填】。
+  //   翻译失败 ⇒ note 整条不生效 (生成期只用档位 token, 绝不塞中文原文) + UI 明示可重试。
+  const nextNote = body.character_aesthetic_note !== undefined ? String(body.character_aesthetic_note || '') : (before?.note || '')
+  const noteChanged = body.character_aesthetic_note !== undefined && nextNote !== String(before?.note || '')
+  if (noteChanged && nextNote.trim()) {
+    void (async () => {
+      try {
+        const english = await translateAestheticNote(nextNote)
+        db.update(schema.dramas)
+          .set({ characterAestheticNoteEn: encodeNoteTranslation(nextNote, english), updatedAt: now() })
+          .where(eq(schema.dramas.id, id)).run()
+        logTaskProgress('DramaAPI', 'aesthetic-note-translated', { dramaId: id, chars: english.length })
+      } catch (err: any) {
+        logTaskWarn('DramaAPI', 'aesthetic-note-translate-failed', {
+          dramaId: id,
+          error: err?.message || String(err),
+          hint: 'note 整条不生效 (绝不塞中文原文); 档位 token 不受影响; UI 明示可重试',
+        })
+      }
+    })()
+  }
   return success(c)
+})
+
+/**
+ * ★ msg-20261224-007 (AC10): 重新翻译 note —— 弹窗里的「重新翻译」按钮调它。
+ *   ★ 同步返回译文 (前端当场更新预览); 成功后回填 note_en (带指纹头)。
+ *   ★ 失败 ⇒ 返回 status='failed' + 不写 note_en ⇒ note 整条不生效, 档位 token 不受影响。
+ */
+app.post('/:id/character-aesthetic-note/translate', async (c) => {
+  const id = Number(c.req.param('id'))
+  const body = await c.req.json().catch(() => ({} as any))
+  const [row] = db.select({ note: schema.dramas.characterAestheticNote })
+    .from(schema.dramas).where(eq(schema.dramas.id, id)).all()
+  const note = body?.note !== undefined ? String(body.note || '') : String(row?.note || '')
+  if (!note.trim()) return success(c, { status: 'none', english: null })
+  try {
+    const english = await translateAestheticNote(note)
+    db.update(schema.dramas)
+      .set({ characterAestheticNoteEn: encodeNoteTranslation(note, english), updatedAt: now() })
+      .where(eq(schema.dramas.id, id)).run()
+    logTaskProgress('DramaAPI', 'aesthetic-note-retranslated', { dramaId: id, chars: english.length })
+    return success(c, { status: 'ok', english })
+  } catch (err: any) {
+    logTaskWarn('DramaAPI', 'aesthetic-note-translate-failed', {
+      dramaId: id, error: err?.message || String(err),
+      hint: 'note 整条不生效 (绝不塞中文原文); 档位 token 不受影响; UI 明示可重试',
+    })
+    return success(c, { status: 'failed', english: null, error: err?.message || String(err) })
+  }
 })
 
 // DELETE /dramas/:id - Soft delete

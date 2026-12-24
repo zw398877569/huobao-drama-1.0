@@ -425,11 +425,14 @@ check('生图路由接上了角色美学注入 (只对镜头图)',
   imagesRouteSrc.includes('resolveDramaCharacterAesthetic') && imagesRouteSrc.includes('isShotFrame ? resolveDramaCharacterAesthetic(body) : null'))
 check('角色立绘链路没被牵动 (characters.ts 仍按老口径注入角色美学)',
   readSrc('backend/src/routes/characters.ts').includes('getCharacterAestheticTokens'))
-check('角色美学维度本身没改 (3 个选项 + 东亚脸 token 逐字)',
-  CHARACTER_AESTHETICS.length === 3
+// ★ msg-20261224-007: 档位表加了第 4 档「棱角硬朗」(用户 2026-12-24 拍板) ⇒
+//   这条改成【既有 3 档的 token 逐字没动 + 新档存在】(既有档一个字节都不许改 = 本单 AC1)
+check('角色美学维度本身没改 (既有 3 个选项的 token 逐字 + 新增第 4 档)',
+  CHARACTER_AESTHETICS.length === 4
   && getCharacterAestheticTokens('east-asian').startsWith('East Asian facial features, soft jawline')
   && getCharacterAestheticTokens('western').startsWith('Western European facial features')
-  && getCharacterAestheticTokens('neutral') === '')
+  && getCharacterAestheticTokens('neutral') === ''
+  && !!CHARACTER_AESTHETICS.find(a => a.slug === 'angular-sharp'))
 
 // ══════════════════════════════════════════════════════════════════════
 // [AC12] 零扣费 / 零副作用 (静态)

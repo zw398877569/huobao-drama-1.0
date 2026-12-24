@@ -16,6 +16,14 @@ export const dramas = sqliteTable('dramas', {
   //   - characterAesthetic: east-asian / western / neutral (控制角色脸型/肤色/发色)
   //   nullable, 默认 null → 代码 fallback 'neutral' → 不注入 token, 现状兼容
   characterAesthetic: text('character_aesthetic'),
+  // ★ msg-20261224-007 (角色美学 v2): 三列 —— 新档位 / 中文原文 / 存时翻好的译文(带原文指纹)
+  //   characterAestheticV2  : 新档位 slug (有值 ⇒ 优先于旧列 characterAesthetic; 解析顺序 v2 → 旧列 → neutral)
+  //   characterAestheticNote : 中文原文 (剧级微调; 整条 prompt 只拼一次, 不按角色段重复)
+  //   characterAestheticNoteEn: 存时翻好的译文 (★ 头部带原文指纹 ⇒ 原文改了旧译文自动失效, 绝不塞中文)
+  //   ★ 存量行一律保持 NULL (走既有 ensureColumn 幂等机制, 不回填 ⇒ 存活剧集零回归)
+  characterAestheticV2: text('character_aesthetic_v2'),
+  characterAestheticNote: text('character_aesthetic_note'),
+  characterAestheticNoteEn: text('character_aesthetic_note_en'),
   totalEpisodes: integer('total_episodes').default(1),
   totalDuration: integer('total_duration').default(0),
   status: text('status').notNull().default('draft'),

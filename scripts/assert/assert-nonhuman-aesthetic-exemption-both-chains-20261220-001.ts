@@ -124,14 +124,20 @@ async function main() {
   // ══════════════════════════════════════════════════════════════════════
   const baseline = await loadBaselineAesthetics()
   if (baseline) {
-    const nowTierTokens = CHARACTER_AESTHETICS.map((t) => [t.slug, t.label, t.hint, t.tokens] as const)
+    // ★ msg-20261224-007: 档位表加了第 4 档「棱角硬朗」(用户 2026-12-24 拍板) ⇒
+    //   这两条改口径: 【既有 3 档逐字不变】(本单 AC1) + 【只多出 1 个新档, 既有档一个字节没动】。
+    const baseSlugs = baseline.CHARACTER_AESTHETICS.map((t: any) => t.slug)
+    const nowTierTokens = CHARACTER_AESTHETICS
+      .filter((t: any) => baseSlugs.includes(t.slug))
+      .map((t: any) => [t.slug, t.label, t.hint, t.tokens] as const)
     const baseTierTokens = baseline.CHARACTER_AESTHETICS.map((t: any) => [t.slug, t.label, t.hint, t.tokens] as const)
     check(`★ 既有三档 (slug/label/hint/tokens) 与基线 commit ${BASE_COMMIT} 逐字相同`,
       JSON.stringify(nowTierTokens) === JSON.stringify(baseTierTokens),
       { now: nowTierTokens, base: baseTierTokens })
-    check('★ 档位表本身没加档位（仍是 3 档）',
-      CHARACTER_AESTHETICS.length === 3 && baseline.CHARACTER_AESTHETICS.length === 3,
-      CHARACTER_AESTHETICS.length)
+    check('★ 既有 3 档逐字没动, 只多出 1 个新档 (msg-20261224-007 加的「棱角硬朗」)',
+      CHARACTER_AESTHETICS.length === baseline.CHARACTER_AESTHETICS.length + 1
+      && baseSlugs.every((s: string) => CHARACTER_AESTHETICS.some((t: any) => t.slug === s)),
+      CHARACTER_AESTHETICS.map((t: any) => t.slug))
     check('★ 三档 token 字符串逐字回归（east-asian / western / neutral）',
       ['east-asian', 'western', 'neutral'].every((slug) =>
         getCharacterAestheticTokens(slug) === baseline.getCharacterAestheticTokens(slug)),

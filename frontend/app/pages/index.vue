@@ -154,7 +154,8 @@
 import { toast } from 'vue-sonner'
 import { dramaAPI } from '~/composables/useApi'
 import { useStylePresets } from '~/composables/useStylePresets'
-import { CHARACTER_AESTHETIC_OPTIONS } from '~/composables/useCharacterAesthetics'
+// ★ msg-20261224-007 (AC3): 档位表单一事实源 = 后端接口 (前端不硬编码)
+import { useCharacterAesthetics } from '~/composables/useCharacterAesthetics'
 import BaseSelect from '~/components/BaseSelect.vue'
 
 const dramas = ref([])
@@ -187,12 +188,13 @@ async function setDramaAspect(d, eOrAspect) {
 }
 // 视觉风格 — 来自后端 /api/v1/style-presets, 不在前端硬编码
 const { stylePresets, load: loadStylePresets } = useStylePresets()
-onMounted(() => { loadStylePresets() })
+onMounted(() => { loadStylePresets(); loadAesthetics() })
 const styleSelectOptions = computed(() =>
   stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
 )
 // 2026-09-23 PM msg-20260923-002 fix #2: 角色美学独立选项 (与 drama.style 解耦)
-const aestheticOptions = CHARACTER_AESTHETIC_OPTIONS
+// ★ msg-20261224-007 (AC3): 选项来自后端接口 (不硬编码) ⇒ 后端加档前端自动跟上
+const { aestheticOptions, load: loadAesthetics } = useCharacterAesthetics()
 
 async function load() {
   loading.value = true
