@@ -1,4 +1,9 @@
 import type { Ref, ComputedRef } from 'vue'
+// ★ msg-20261224-004: 角色形象这一步的分子/分母口径 (纯函数; 与制作台『需生成形象角色』同一把尺子)
+import { countCharacterImageStep } from '~/utils/character-image-step'
+import { characterCanGenerateImages } from '~/utils/character-episode-appearance'
+// ★ msg-20261224-004: 人工新建的角色条目 (sort_order = -1) ⇒ 计入【需生成形象角色】(同 msg-20261214-011 口径)
+import { isManuallyCreatedCharacter } from '~/utils/manual-character-flag'
 
 type Deps = {
   ctx: {
@@ -51,8 +56,32 @@ export function useEpisodePipeline(deps: Deps) {
   const shotVidCount = computed(() => ctx.sbs.value.filter(s => s.video_url || s.videoUrl).length)
   const visualCharTotal = computed(() => (visualChars.value?.length ?? 0))
 
+  // ★ msg-20261224-004: 本集【能不能提供生图入口】的角色判定 ——
+  //   与制作台的 canGenCharImages() 同一把尺子 (本集关联数 = 0 / 档案明写脸不可见 / 后端算的 visible_in_any_shot=false ⇒ 都不出镜)
+  //   ⇒ 画外声 / 不出镜的角色 (例: 更夫) 本来就没有形象图, 不该拖住『角色形象』这一步。
+  function charNeedsImage(c: any): boolean {
+    const archive = `${(c as any)?.appearance_permanent || (c as any)?.appearancePermanent || ''} ${(c as any)?.description || ''}`
+    const linkedCount = (ctx.sbs.value || []).filter((sb: any) => {
+      const ids = sb?.character_ids || sb?.characterIds || []
+      return Array.isArray(ids) && ids.map(Number).includes(Number((c as any)?.id))
+    }).length
+    const visibleInAnyShot = (c as any)?.visible_in_any_shot ?? (c as any)?.visibleInAnyShot
+    if (isManuallyCreatedCharacter(c)) return true
+    return characterCanGenerateImages({
+      linkedStoryboardCount: linkedCount,
+      archiveText: archive,
+      visibleInAnyShot: visibleInAnyShot === undefined ? undefined : !!visibleInAnyShot,
+    })
+  }
+  // ★ 分母 = 应有形象图的角色数 (需生成的 ∪ 已经有图的); 分子 = 已有形象图的角色数 ⇒ 比例恒 ≤ 1
+  const charImageStep = computed(() => countCharacterImageStep((visualChars.value || []).map((c: any) => ({
+    needsImage: charNeedsImage(c),
+    hasImage: !!(c.image_url || c.imageUrl),
+  }))))
+
   function prodStepDone(id: string) {
-    if (id === 'chars') return !visualCharTotal.value || charImgCount.value === visualCharTotal.value
+    // ★ msg-20261224-004: 判定口径 = 分子分母同源（分母 = 应有形象图的角色数）
+    if (id === 'chars') return charImageStep.value.done
     if (id === 'scenes') return !!(ctx.scenes.value?.length ?? 0) && sceneImgCount.value === (ctx.scenes.value?.length ?? 0)
     if (id === 'props') return !!(ctx.keyProps.value?.length ?? 0) && propImgCount.value === (ctx.keyProps.value?.length ?? 0)
     if (id === 'dubbing') return !!(ctx.sbs.value?.length ?? 0) && (!ttsEligibleCount.value || ttsGeneratedCount.value === ttsEligibleCount.value)
@@ -96,7 +125,7 @@ export function useEpisodePipeline(deps: Deps) {
   }
 
   const prodTabDefs = computed(() => [
-    { id: 'chars', label: '角色形象', icon: 'Users', badge: visualCharTotal.value ? `${charImgCount.value}/${visualCharTotal.value}` : '' },
+    { id: 'chars', label: '角色形象', icon: 'Users', badge: charImageStep.value.expected ? `${charImageStep.value.withImage}/${charImageStep.value.expected}` : '' },
     { id: 'scenes', label: '场景图片', icon: 'MapPin', badge: sceneImgCount.value ? `${sceneImgCount.value}/${(ctx.scenes.value?.length ?? 0)}` : '' },
     { id: 'props', label: '道具图片', icon: 'Package', badge: propImgCount.value ? `${propImgCount.value}/${(ctx.keyProps.value?.length ?? 0)}` : '' },
     { id: 'dubbing', label: '配音生成', icon: 'Mic2', badge: '' },
@@ -298,7 +327,7 @@ export function useEpisodePipeline(deps: Deps) {
     // state
     prodTab, prodTabIdx, exportTab, frameMode, frameModeOptions,
     // counts
-    charImgCount, sceneImgCount, propImgCount, ttsEligibleCount, ttsGeneratedCount, shotImgCount, shotVidCount, visualCharTotal, visualChars,
+    charImgCount, sceneImgCount, propImgCount, ttsEligibleCount, ttsGeneratedCount, shotImgCount, shotVidCount, visualCharTotal, visualChars, charImageStep,
     // gating
     prodStepDone, canExport, goNextProd,
     // script step nav
