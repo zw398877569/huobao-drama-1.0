@@ -29,6 +29,10 @@ import { rewriteSubjectDefinitions, type ShotSubjectFacts } from '../utils/video
 //   · 前置动作本身放在零 import 的纯函数模块里 (断言台可离线断言 AC1~AC3)
 import { resolveVisualStyle, splitStyleTokens } from '../utils/visual-style-prompt.js'
 import { prependVideoStyleTokens } from '../utils/video-style-token.js'
+// ★ msg-20261224-006: 角色美学 (剧集级档位) 的【生成期注入】—— 视频侧此前完全没有注入点
+import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
+import { injectAestheticIntoVideoPrompt } from '../utils/character-aesthetic-prompt-injection.js'
+import { resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
 // ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
 import {
   normalizePlaceTokens,
@@ -733,6 +737,65 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
             })
           }
         }
+        // ★ msg-20261224-006 (AC3): 视频请求发出前的【角色美学 token 兜底注入】——
+        //   角色美学 token 之前只在【拆解期老格式】里进过 prompt (agents/tools/storyboard-tools.ts 的
+        //   charRoles 段) ⇒ H3 新格式 (subject_definitions 一类) 的视频提示词里根本没有这组 token
+        //   ⇒ 用户设了档位却看不到效果, 也无从判断是没生效还是效果不明显。
+        //   ★ 落在【所有 prompt 改写之后】(翻译 / 清洗 / 注入 / 长度 / 主体段 / 音频声明都改过)
+        //     ⇒ 这一份就是真正发给 provider 的那一份 ⇒ 查 video_generations.prompt 就能验。
+        //   ★ 排在【画风 token 前置】之前: 画风 token 要待在整个提示词最前面 ⇒ 注入排它后面;
+        //     (同时不落进 020 单那段代码的断言区间 —— 那一段只管画风, 不该混进角色美学)
+        //   ★ 只改【请求层】: 落库 storyboards.video_prompt 一字不动 ⇒ 换档位后不用重拆。
+        {
+          const aestheticDramaId = vRecord.dramaId ?? lookupDramaIdByStoryboardId(vRecord.storyboardId)
+          const aestheticSlug = resolveDramaCharacterAestheticSlug(aestheticDramaId)
+          const aestheticTokens = getCharacterAestheticTokens(aestheticSlug)
+          if (aestheticTokens) {
+            const shotAestheticCharacters = vRecord.storyboardId
+              ? resolveShotAestheticCharacters(vRecord.storyboardId)
+              : []
+            const injected = injectAestheticIntoVideoPrompt(finalPrompt, aestheticTokens, shotAestheticCharacters)
+            if (injected.injected) {
+              finalPrompt = injected.text
+              // ★ 重建 request —— 让 adapter 把注入后的 prompt 放进它该放的位置 (body.prompt / content[0].text)
+              built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+              logTaskProgress('VideoTask', 'character-aesthetic-injected', {
+                id,
+                storyboardId: vRecord.storyboardId,
+                dramaId: aestheticDramaId,
+                aesthetic: aestheticSlug,
+                reason: injected.reason,
+                injectedCharacters: injected.injectedCharacters,
+                skippedNonHuman: injected.skippedNonHuman,
+                hint: '角色美学 token 已注进最终视频提示词 (生成期注入; 落库 video_prompt 未改 ⇒ 换档位不用重拆)',
+              })
+            } else if (injected.reason === 'no-characters-in-shot' || injected.reason === 'all-characters-non-human') {
+              // ★ 029 的口径: 无人镜 / 全非人角色 ⇒ 本来就不该注 ⇒ 记 INFO 不记告警 (空镜很常见, 别刷屏)
+              logTaskProgress('VideoTask', 'character-aesthetic-skipped', {
+                id,
+                storyboardId: vRecord.storyboardId,
+                dramaId: aestheticDramaId,
+                aesthetic: aestheticSlug,
+                reason: injected.reason,
+                characters: shotAestheticCharacters.map(c => c.name),
+                skippedNonHuman: injected.skippedNonHuman,
+                hint: '本镜没有可注入的角色 (无人镜 / 全非人角色) ⇒ 按 029 口径不注入角色美学正向 token',
+              })
+            } else {
+              logTaskWarn('VideoTask', 'character-aesthetic-not-injected', {
+                id,
+                storyboardId: vRecord.storyboardId,
+                dramaId: aestheticDramaId,
+                aesthetic: aestheticSlug,
+                reason: injected.reason,
+                characters: shotAestheticCharacters.map(c => c.name),
+                skippedNonHuman: injected.skippedNonHuman,
+                hint: '这条视频提示词里查不到角色美学 token ⇒ 查注入链路',
+              })
+            }
+          }
+        }
+
         // ★ msg-20261218-020: 生视频请求前置剧集画风 token (让成片画风与出图对齐)
         //   · 口径 (PM 2026-12-18 拍板): 画风唯一源 = 剧集画风设置; 与出图侧【同一串 token、同一位置=提示词最前面】。
         //   · 放在【所有 prompt 改写之后】(翻译 / 清洗 / 注入 / 长度 / 主体段 / 音频声明都改过)

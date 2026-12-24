@@ -41,10 +41,13 @@ import {
   parseStyleCandidates,
   listStyleOptionsForPrompt,
 } from '../../backend/src/services/style-recommendation.ts'
+// ★ msg-20261224-006 (AC5): 死文件 utils/shot-aesthetic-injection.ts 已删除 ——
+//   本组断言改测【活模块】utils/character-aesthetic-gate.ts (镜头图注入的生产实现),
+//   断言意图 (镜头图的角色外貌块吃 dramas.characterAesthetic) 一字未改。
 import {
-  injectCharacterAestheticIntoPrompt,
-  ensureAestheticTokensInPrompt,
-} from '../../backend/src/utils/shot-aesthetic-injection.ts'
+  injectAestheticIntoShotPrompt,
+  ensureAestheticTokensInShotPrompt,
+} from '../../backend/src/utils/character-aesthetic-gate.ts'
 import { CHARACTER_AESTHETICS, getCharacterAestheticTokens } from '../../backend/src/constants/character-aesthetics.ts'
 
 let pass = 0
@@ -395,23 +398,28 @@ group('AC11 组 D③: 镜头图的角色外貌块吃 dramas.characterAesthetic (
 
 const eaTokens = getCharacterAestheticTokens('east-asian')
 const shotPrompt = '镜头标题：暮色归人；画面描述：女子转头；景别：中景；角色：客服；客服外貌:二十二三岁 | 鹅蛋脸，柳叶眉；地点：老街'
-const injected = injectCharacterAestheticIntoPrompt(shotPrompt, 'east-asian')
+const KEAI = [{ name: '客服', isNonHuman: false }]
+const injected = injectAestheticIntoShotPrompt(shotPrompt, eaTokens, KEAI)
 check('镜头图的角色外貌块被注入了角色美学 token',
   injected.injected && injected.text.includes(eaTokens), injected.text.slice(-160))
 check('注入后原有外貌内容一字不少',
   injected.text.includes('二十二三岁 | 鹅蛋脸，柳叶眉'))
 check('中性脸不注入 (角色美学维度本身一个字不改)',
-  injectCharacterAestheticIntoPrompt(shotPrompt, 'neutral').injected === false
-  && injectCharacterAestheticIntoPrompt(shotPrompt, null).injected === false)
+  injectAestheticIntoShotPrompt(shotPrompt, getCharacterAestheticTokens('neutral'), KEAI).injected === false
+  && injectAestheticIntoShotPrompt(shotPrompt, '', KEAI).injected === false)
 check('注入是幂等的 (拆解期那条链路本来就注入过 ⇒ 不重复注入)',
-  injectCharacterAestheticIntoPrompt(injected.text, 'east-asian').injected === false)
-check('没有外貌块时也能补 (老数据只有角色名)',
-  injectCharacterAestheticIntoPrompt('角色：客服；地点：老街', 'east-asian').injected === true)
-const ensured = ensureAestheticTokensInPrompt('a rewritten english prompt without the tokens', 'east-asian')
+  injectAestheticIntoShotPrompt(injected.text, eaTokens, KEAI).injected === false)
+// ★ msg-20261224-006: 口径变了 —— msg-20261208-029 起【禁止】追加独立的『角色外貌:』描述块
+//   (无人镜不许凭空塞人脸描述) ⇒ 没有外貌块时结构化注入不生效, 由尾部兜底把 token 补进最终提示词。
+//   断言意图 (token 仍然进最终提示词) 不变, 只是改测活模块的真实行为。
+check('没有外貌块时也能补 (老数据只有角色名 ⇒ 尾部兜底)',
+  injectAestheticIntoShotPrompt('角色：客服；地点：老街', eaTokens, KEAI).injected === false
+  && ensureAestheticTokensInShotPrompt('角色：客服；地点：老街', eaTokens, KEAI).text.includes(eaTokens))
+const ensured = ensureAestheticTokensInShotPrompt('a rewritten english prompt without the tokens', eaTokens, KEAI)
 check('兜底: LLM 改写把 token 丢了 ⇒ 补回最终提示词',
   ensured.injected && ensured.text.includes(eaTokens))
 check('兜底: token 还在时一个字节都不动',
-  ensureAestheticTokensInPrompt(injected.text, 'east-asian').injected === false)
+  ensureAestheticTokensInShotPrompt(injected.text, eaTokens, KEAI).injected === false)
 const imagesRouteSrc = readSrc('backend/src/routes/images.ts')
 check('生图路由接上了角色美学注入 (只对镜头图)',
   imagesRouteSrc.includes('resolveDramaCharacterAesthetic') && imagesRouteSrc.includes('isShotFrame ? resolveDramaCharacterAesthetic(body) : null'))
@@ -430,7 +438,6 @@ group('AC12 零扣费 / 零副作用 (静态核对)')
 
 for (const [file, forbidden] of [
   ['backend/src/services/image-prompt-refresh.ts', /fetch\(|generateImage|db\./],
-  ['backend/src/utils/shot-aesthetic-injection.ts', /fetch\(|generateImage|db\./],
   ['backend/src/utils/visual-style-prompt.ts', /^\s*import\s/m],
 ] as const) {
   check(`${file} 里没有生成/网络/数据库调用`, !forbidden.test(readSrc(file)))

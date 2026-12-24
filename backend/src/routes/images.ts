@@ -23,6 +23,10 @@ import { lookupDramaIdByStoryboardId } from '../utils/drama-aspect.js'
 import { injectAestheticIntoShotPrompt, ensureAestheticTokensInShotPrompt } from '../utils/character-aesthetic-gate.js'
 // ★ msg-20261208-029: 取角色美学正向 token (east-asian / western 那串)
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
+// ★ msg-20261224-006: 角色美学注入的【事实源查询】(本镜角色 / 剧集档位) —— 生图侧与生视频侧共用一处
+import { resolveCharactersByName, resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
+// ★ msg-20261224-006: 从提示词里的『X外貌:』块反查角色 (关联表缺行时的兜底)
+import { extractAppearanceBlockOwners } from '../utils/character-aesthetic-prompt-injection.js'
 // ★ msg-20261207-024 组 E: 画风样例图 —— 直接本地组提示词 (画风 token + 同风格尾), 不走 LLM 改写
 import { composeFinalImagePrompt } from '../utils/visual-style-prompt.js'
 
@@ -40,26 +44,14 @@ function resolveDramaStyle(body: any): string | null {
 /** ★ msg-20261207-024 组 D③ (1.5): 取该图的剧集角色美学 (镜头图的角色外貌块要吃它) */
 function resolveDramaCharacterAesthetic(body: any): string | null {
   const dramaId = body?.drama_id ?? lookupDramaIdByStoryboardId(body?.storyboard_id) ?? null
-  if (!dramaId) return null
-  const [drama] = db.select({ aesthetic: schema.dramas.characterAesthetic })
-    .from(schema.dramas).where(eq(schema.dramas.id, dramaId)).all()
-  return drama?.aesthetic ?? null
+  // ★ msg-20261224-006: 取值口径一个字没动 (仍是 dramas.character_aesthetic), 只是查询挪到共用模块
+  //   —— 生视频侧要取同一份档位, 两边各写一份查询迟早走偏。
+  return resolveDramaCharacterAestheticSlug(dramaId)
 }
 
-/**
- * ★ msg-20261208-029: 取该镜【确实出现】的角色 + 各自的非人标记。
- *   来源 = storyboard_characters 关联表 (拆解期写入) ⇒ 无人镜 ⇒ 空数组 ⇒ 一律不注入角色美学。
- */
-function resolveShotAestheticCharacters(storyboardId: number): { name: string; isNonHuman: boolean }[] {
-  if (!storyboardId || Number.isNaN(storyboardId)) return []
-  const links = db.select({ characterId: schema.storyboardCharacters.characterId })
-    .from(schema.storyboardCharacters).where(eq(schema.storyboardCharacters.storyboardId, storyboardId)).all()
-  const ids = links.map(l => l.characterId).filter(Boolean)
-  if (!ids.length) return []
-  const rows = db.select({ name: schema.characters.name, isNonHuman: schema.characters.isNonHuman })
-    .from(schema.characters).where(inArray(schema.characters.id, ids)).all()
-  return rows.map(r => ({ name: r.name, isNonHuman: !!r.isNonHuman }))
-}
+// ★ msg-20261208-029 / msg-20261224-006: 取该镜【确实出现】的角色 + 各自的非人标记。
+//   来源 = storyboard_characters 关联表 (拆解期写入) ⇒ 无人镜 ⇒ 空数组 ⇒ 一律不注入角色美学。
+//   ★ 查询挪到 utils/shot-aesthetic-characters.ts —— 生视频侧要取同一份事实源 (msg-20261224-006)。
 
 /**
  * ★ msg-20261207-023: 取本镜的【风格位】(image_prompt_permanent.scene_aesthetic)。
@@ -194,27 +186,79 @@ app.post('/', async (c) => {
     let injectedPropTexts: { name: string; texts: string[] }[] = []
     // ★ msg-20261207-024 组 D③ (1.5): 镜头图的角色外貌块补上角色美学 token (只对镜头图, 只【补】不砍)
     const dramaAesthetic = isShotFrame ? resolveDramaCharacterAesthetic(body) : null
+    // ★ msg-20261224-006: 本镜所属剧集 (日志字段 + 关联表缺行时按角色名反查用)
+    const shotDramaId = isShotFrame
+      ? (body?.drama_id ?? lookupDramaIdByStoryboardId(body?.storyboard_id) ?? null)
+      : null
     // ★ msg-20261208-029: 该镜【确实出现】的角色 (无人镜 ⇒ 空数组 ⇒ 一律不注入, 也不追加独立外貌块)
-    const shotAestheticCharacters = isShotFrame && body.storyboard_id
+    let shotAestheticCharacters = isShotFrame && body.storyboard_id
       ? resolveShotAestheticCharacters(Number(body.storyboard_id)) : []
+    // ★ msg-20261224-006 (AC1): 关联表缺行时的兜底 ——
+    //   提示词自己写了『王生外貌:…』⇒ 这个角色就在画面里 (prompt 自己说的) ⇒
+    //   不该因为关联表缺一行就整镜不注入 (那正是"设了角色美学却看不到效果"的一类原因)。
+    //   ★ 只【补缺】不覆盖关联表的判定 ⇒ 非人角色的豁免照样生效 (按名字查到 is_non_human)。
+    if (isShotFrame && !shotAestheticCharacters.length) {
+      const owners = extractAppearanceBlockOwners(promptInput)
+      if (owners.length) {
+        const byName = resolveCharactersByName(shotDramaId, owners)
+        if (byName.length) {
+          shotAestheticCharacters = byName
+          logTaskProgress('ImageAPI', 'character-aesthetic-characters-by-name', {
+            dramaId: shotDramaId,
+            storyboardId: body.storyboard_id,
+            frameType: body.frame_type,
+            characters: byName.map(c => ({ name: c.name, isNonHuman: !!c.isNonHuman })),
+            hint: '本镜 storyboard_characters 缺行 ⇒ 按提示词里的『X外貌:』块反查角色 (prompt 说他在画面里) ⇒ 继续注入角色美学 token',
+          })
+        }
+      }
+    }
     if (dramaAesthetic) {
-      const injected = injectAestheticIntoShotPrompt(promptInput, getCharacterAestheticTokens(dramaAesthetic), shotAestheticCharacters)
-      if (!injected.injected && injected.reason === 'all-characters-non-human') {
+      const aestheticTokens = getCharacterAestheticTokens(dramaAesthetic)
+      const injected = injectAestheticIntoShotPrompt(promptInput, aestheticTokens, shotAestheticCharacters)
+      if (injected.injected) {
+        promptInput = injected.text
+        logTaskProgress('ImageAPI', 'character-aesthetic-injected', {
+          dramaId: shotDramaId,
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: injected.reason,
+          aesthetic: dramaAesthetic,
+          injectedCharacters: injected.injectedCharacters,
+          hint: '镜头图的角色外貌块补了 drama.characterAesthetic 的正向 token (角色立绘一直有, 镜头图之前没有)',
+        })
+      } else if (injected.reason === 'all-characters-non-human') {
         logTaskProgress('ImageAPI', 'character-aesthetic-skipped', {
+          stage: 'structured-injection',
+          dramaId: shotDramaId,
           storyboardId: body.storyboard_id,
           frameType: body.frame_type,
           reason: injected.reason,
           skippedNonHuman: injected.skippedNonHuman,
           hint: '本镜角色被标记为非人 ⇒ 不注入角色美学正向 token',
         })
-      }
-      if (injected.injected) {
-        promptInput = injected.text
-        logTaskProgress('ImageAPI', 'character-aesthetic-injected', {
+      } else if (injected.reason === 'no-characters-in-shot') {
+        // ★ msg-20261224-006 (AC4): 无人镜 ⇒ 按 029 口径【本来就不该注】⇒ 记 INFO 不记告警 (空镜很常见, 别刷屏)
+        logTaskProgress('ImageAPI', 'character-aesthetic-skipped', {
+          stage: 'structured-injection',
+          dramaId: shotDramaId,
           storyboardId: body.storyboard_id,
           frameType: body.frame_type,
           reason: injected.reason,
-          hint: '镜头图的角色外貌块补了 drama.characterAesthetic 的正向 token (角色立绘一直有, 镜头图之前没有)',
+          hint: '本镜没有关联到角色 (无人镜) ⇒ 按 029 口径不注入角色美学正向 token',
+        })
+      } else if (injected.reason === 'no-appearance-block') {
+        // ★ msg-20261224-006 (AC2): 找不到可注入的外貌块 ⇒ 不再静默跳过, 记一条告警。
+        //   告警里能看出是哪个剧 / 哪个角色 / 哪一镜没注进去 (之前这一路只有一条 progress 日志)。
+        logTaskWarn('ImageAPI', 'character-aesthetic-not-injected', {
+          stage: 'structured-injection',
+          dramaId: shotDramaId,
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: injected.reason,
+          aesthetic: dramaAesthetic,
+          characters: shotAestheticCharacters.map(c => c.name),
+          hint: '本镜有角色, 但提示词里没有『X外貌:』块 ⇒ 结构化注入没注进去 (尾部兜底仍会补一句); 抽帧 prompt 的角色外貌段格式变了先查这里',
         })
       }
     }
@@ -284,9 +328,26 @@ app.post('/', async (c) => {
       if (ensured.injected) {
         safePrompt = ensured.text
         logTaskProgress('ImageAPI', 'character-aesthetic-token-appended', {
+          dramaId: shotDramaId,
           storyboardId: body.storyboard_id,
           frameType: body.frame_type,
           reason: ensured.reason,
+          aesthetic: dramaAesthetic,
+          injectedCharacters: ensured.injectedCharacters,
+          hint: '两道 LLM 工序 (改写 + 翻译) 把 token 洗掉了 ⇒ 尾部补一句保证送到 provider 的提示词里有它',
+        })
+      } else if (ensured.reason !== 'already-present' && ensured.reason !== 'no-aesthetic-tokens') {
+        // ★ msg-20261224-006 (AC4): 兜底也没补上 ⇒ 只剩两种"本来就不该注"的情况
+        //   (无人镜 / 全非人角色 —— 029 的口径) ⇒ 记 INFO 不记告警 (空镜很常见, 别刷屏)。
+        logTaskProgress('ImageAPI', 'character-aesthetic-skipped', {
+          stage: 'tail-fallback',
+          dramaId: shotDramaId,
+          storyboardId: body.storyboard_id,
+          frameType: body.frame_type,
+          reason: ensured.reason,
+          aesthetic: dramaAesthetic,
+          characters: shotAestheticCharacters.map(c => c.name),
+          hint: '尾部兜底也没补上 ⇒ 本镜没有可注入的角色 (无人镜 / 全非人角色 ⇒ 按 029 口径不该注)',
         })
       }
     }

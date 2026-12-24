@@ -177,10 +177,15 @@ check('AC3 镜头图走新闸门 (inject + ensure)',
   imgRouteSrc.includes('injectAestheticIntoShotPrompt(') && imgRouteSrc.includes('ensureAestheticTokensInShotPrompt('))
 check('AC3 镜头图不再调用【无闸门】的旧注入函数',
   !imgRouteSrc.includes('injectCharacterAestheticIntoPrompt(') && !imgRouteSrc.includes('ensureAestheticTokensInPrompt('))
+// ★ msg-20261224-006: 本镜角色的查询挪到 utils/shot-aesthetic-characters.ts
+//   (生图侧与生视频侧共用一处 —— 视频侧此前完全没有注入点) ⇒ 这两条源码核对随之改口径
+//   (改动内容/原因逐条列在 DEV_to_PM_msg-20261224-006.json)。
+const shotAestheticSrc = readSrc('backend/src/utils/shot-aesthetic-characters.ts')
 check('AC3 该镜角色来自 storyboard_characters 关联表',
-  imgRouteSrc.includes('schema.storyboardCharacters.characterId') && imgRouteSrc.includes('resolveShotAestheticCharacters'))
+  shotAestheticSrc.includes('schema.storyboardCharacters.characterId')
+  && imgRouteSrc.includes('resolveShotAestheticCharacters'))
 check('AC1 非人标记只来自 characters 表 (不靠关键词/LLM)',
-  imgRouteSrc.includes('schema.characters.isNonHuman'))
+  shotAestheticSrc.includes('schema.characters.isNonHuman'))
 check('AC2 024 的镜头图画风取值行没动 (024 单不回归)',
   imgRouteSrc.includes('isShotFrame ? resolveDramaCharacterAesthetic(body) : null'))
 
@@ -200,9 +205,11 @@ check('AC5 do_not_touch: 负面词通道 / 年龄锚点 没被牵动',
   !charRouteSrc.includes('age-anchor') === false
   && /import \{[^}]*decideCharacterAestheticTokens[^}]*\} from '\.\.\/\.\.\/utils\/character-aesthetic-gate'/.test(sbToolsSrc))
 
-const legacySrc = readSrc('backend/src/utils/shot-aesthetic-injection.ts')
-check('AC5 024 的旧模块保持原样 (024 断言仍绿)', legacySrc.includes('injectCharacterAestheticIntoPrompt')
-  && legacySrc.includes('appended-standalone'))
+// ★ msg-20261224-006 (AC5): 024 的旧模块 (utils/shot-aesthetic-injection.ts) 已删除 ——
+//   它除断言外没有任何业务调用方 (死文件) ⇒ 删掉; 『业务代码不得再引用它』由 006 单的新断言守护。
+//   ⇒ 029 当年那条『024 旧模块保持原样』随之改口径 (改动内容/原因写进 DEV_to_PM_msg-20261224-006.json)。
+const legacyPath = 'backend/src/utils/shot-aesthetic-injection.ts'
+check('AC5 024 的旧模块已删除 (msg-20261224-006 AC5: 死文件删除)', !existsSync(resolve(ROOT, legacyPath)))
 
 const feCharPage = readSrc('frontend/app/pages/characters/[id].vue')
 check('AC2 角色编辑页有显式开关 + 立即保存',
@@ -292,11 +299,12 @@ if (committed) {
   note('本单 commit 范围对比 (未提交时跳过, commit 后复跑即生效)')
 }
 
-// 024 的旧模块必须与基线逐字一致 (024 断言不能被本单改坏)
+// ★ msg-20261224-006: 旧模块已删 ⇒ 『与基线逐字一致』改成『基线里还在, 工作树里已经没了』
+//   (基线里没有 = 本单之前就不存在这条 ⇒ 不是本单删的 ⇒ 判红)
 const legacyBase = gitOut(`git show ${baseCommit}:backend/src/utils/shot-aesthetic-injection.ts`)
-check('AC5 024 旧模块与基线逐字一致',
-  legacyBase.length > 0 && legacyBase.trim() === legacySrc.trim(),
-  { baseLen: legacyBase.length, nowLen: legacySrc.length })
+check('AC5 024 旧模块已从工作树删除 (基线里还在 ⇒ 确实是本单删的)',
+  legacyBase.length > 0 && !existsSync(resolve(ROOT, legacyPath)),
+  { baseLen: legacyBase.length })
 
 // ══════════════════════════════════════════════════════════════════════════
 // [E] 零扣费 / 零副作用 自检

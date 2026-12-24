@@ -52,7 +52,7 @@ export interface AestheticGateTextResult extends AestheticGateDecision {
  *   ★ '永久外貌(年龄/脸型/...):xxx' 这种拆解期写法不匹配 ('外貌' 后面是 '(' 不是 ':')
  *     ⇒ 不会把拆解期的永久外貌块当角色块误注入。
  */
-const APPEARANCE_BLOCK_RE = /([^，,；;：:]{1,24})外貌([：:])([^；;]*)/g
+export const APPEARANCE_BLOCK_RE = /([^，,；;：:]{1,24})外貌([：:])([^；;]*)/g
 
 /**
  * 立绘闸门 —— 角色被标记非人 ⇒ 不注入角色美学正向 token。
