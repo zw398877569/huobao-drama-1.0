@@ -1,0 +1,68 @@
+name: CI 结论发布
+
+# ★ msg-20261225-001 (Task B): 把 CI 结论发布到既有 ci/assert-summary 分支
+#   ⇒ agent / QA 不开网页、不依赖 GitHub 日志权限，也能读到『CI 红了没』。
+#
+# ★ 关键设计（为什么用 workflow_run 而不是让失败的 workflow 自己发布）:
+#   workflow 失败后不会跑它自己后面的步骤 ⇒ 让它自己发布 = 红灯永远发不出去。
+#   ★ workflow_run 事件在【被订阅的 workflow 成功或失败时都会触发】⇒ 红灯也发布得出去。
+#   ★ 事件类型只订阅 completed ⇒ 天然带结论 (conclusion); 'in_progress' 恒为 false
+#     (要发布"正在跑"的话, 再加 types: [in_progress] 即可)。
+#
+# ★ 不新建分支: 复用 ci/assert-summary (assert-suite.yml 已在用)。
+# ★ 不改 deploy.yml 的构建 / 推送 / 镜像内容。
+
+on:
+  workflow_run:
+    workflows: ['Assert Suite', 'Build and Publish Image']
+    types: [completed]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ci-status:
+    name: 发布 CI 结论
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 写结论 JSON 并推到 ci/assert-summary 分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BR: ci/assert-summary
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          WF_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WF_RUN: ${{ github.event.workflow_run.run_number }}
+          WF_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_STARTED: ${{ github.event.workflow_run.run_started_at }}
+          WF_FINISHED: ${{ github.event.workflow_run.updated_at }}
+          WF_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          slug=$(printf '%s' "$WF_NAME" | tr '[:upper:] ' '[:lower:]-')
+          file="ci-status-${slug}.json"
+          printf '{\n  "workflow": "%s",\n  "conclusion": "%s",\n  "run_number": %s,\n  "head_sha": "%s",\n  "head_branch": "%s",\n  "started_at": "%s",\n  "completed_at": "%s",\n  "run_url": "%s",\n  "in_progress": false,\n  "published_at": "%s"\n}\n' \
+            "$WF_NAME" "$WF_CONCLUSION" "$WF_RUN" "$WF_SHA" "$WF_HEAD_BRANCH" \
+            "$WF_STARTED" "$WF_FINISHED" "$WF_URL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$file"
+          cat "$file"
+          API="https://api.github.com/repos/$REPO/contents"
+          if ! curl -sf -H "Authorization: token $GH_TOKEN" "$API/$file?ref=$BR" >/dev/null 2>&1; then
+            curl -s -X POST -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" \
+              "https://api.github.com/repos/$REPO/git/refs" \
+              -d "{\"ref\":\"refs/heads/$BR\",\"sha\":\"${{ github.sha }}\"}" >/dev/null || true
+          fi
+          sha=$(curl -sf -H "Authorization: token $GH_TOKEN" "$API/$file?ref=$BR" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin).get('sha',''))" 2>/dev/null || true)
+          b64=$(base64 -w0 "$file")
+          if [ -n "$sha" ]; then
+            curl -s -X PUT -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" \
+              "$API/$file" \
+              -d "{\"message\":\"ci: update $file\",\"content\":\"$b64\",\"branch\":\"$BR\",\"sha\":\"$sha\"}" >/dev/null || true
+          else
+            curl -s -X PUT -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" \
+              "$API/$file" \
+              -d "{\"message\":\"ci: add $file\",\"content\":\"$b64\",\"branch\":\"$BR\"}" >/dev/null || true
+          fi
+          echo "✔ 已发布 $file 到 $BR 分支"

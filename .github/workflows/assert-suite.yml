@@ -48,6 +48,15 @@ jobs:
         working-directory: backend
         run: npm ci
 
+      # ★ msg-20261225-001 (Task A): 前端 SFC 语法守卫 ——
+      #   没有 lang="ts" 的 <script setup> 里混进 TS-only 语法 ⇒ nuxt generate 失败 ⇒ 镜像推不上 GHCR
+      #   (2026-12-24 22:38 起连红 4 次的根因)。断言台只做源码字符串核对、解析不了 SFC ⇒ 这里补这个洞。
+      #   ★ 与 vite 同一解析器 (esbuild loader=js) ⇒ 判定一致; ★ TS 块按 TS 解析 ⇒ 零误报。
+      - name: 前端 SFC 语法体检 (无 lang 的 script 块里不许有 TS-only 语法)
+        id: vueSfc
+        continue-on-error: true
+        run: node scripts/assert/check-vue-sfc-syntax.mjs
+
       - name: Run full assert suite
         id: suite
         working-directory: backend
@@ -125,6 +134,10 @@ jobs:
           fi
           if [ "${{ steps.tsc.outcome }}" = "failure" ]; then
             echo "❌ tsc 出现基线外的新错误 ⇒ job 判红"
+            exit 1
+          fi
+          if [ "${{ steps.vueSfc.outcome }}" = "failure" ]; then
+            echo "❌ 前端 SFC 语法体检不过 (无 lang 的 script 块里混进了 TS-only 语法) ⇒ job 判红"
             exit 1
           fi
           echo "✅ 断言台 + tsc 基线内"
