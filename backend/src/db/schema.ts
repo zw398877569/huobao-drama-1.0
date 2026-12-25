@@ -22,6 +22,9 @@ export const dramas = sqliteTable('dramas', {
   //   characterAestheticNoteEn: 存时翻好的译文 (★ 头部带原文指纹 ⇒ 原文改了旧译文自动失效, 绝不塞中文)
   //   ★ 存量行一律保持 NULL (走既有 ensureColumn 幂等机制, 不回填 ⇒ 存活剧集零回归)
   characterAestheticV2: text('character_aesthetic_v2'),
+  // ★ msg-20261225-015 (B1): 修饰档 slug（角色美学 v2 的第二段: 族 + 修饰）
+  //   ★ null = 无修饰（存量行全部为 NULL ⇒ 行为与 B1 之前逐字一致）
+  characterAestheticModifier: text('character_aesthetic_modifier'),
   characterAestheticNote: text('character_aesthetic_note'),
   characterAestheticNoteEn: text('character_aesthetic_note_en'),
   totalEpisodes: integer('total_episodes').default(1),

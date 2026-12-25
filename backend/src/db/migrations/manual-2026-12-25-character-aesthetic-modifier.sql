@@ -1,0 +1,23 @@
+-- ★ msg-20261225-015 (B1) — dramas 加【角色美学修饰档】列 (character_aesthetic_modifier)
+--
+-- 背景: 角色美学 v2 改成两段结构 —— 【脸型族】(east-asian / western / neutral) + 【修饰】(angular-sharp)。
+--       character_aesthetic_v2 存族 slug, 本列存修饰 slug; null = 无修饰。
+--       ★ 存量行的 character_aesthetic_v2 若是 'angular-sharp'（B1 之前选的单档），
+--         解析时按"族=neutral + 修饰=angular-sharp"处理 ⇒ 最终 token 与 B1 之前逐字一致（画面不变）。
+--
+-- ★ 后端启动时会自动补列 (backend/src/db/index.ts):
+--     ensureColumn('dramas', 'character_aesthetic_modifier', 'TEXT')
+--   幂等, 已有列就跳过 ⇒ 正常部署不需要手工执行本文件。
+--   本文件是给运维/回滚用的显式脚本 (SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS,
+--   重复执行会报 duplicate column error, 忽略即可 —— 列已经在那里了)。
+--
+-- 执行 (生产库):
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas ADD COLUMN character_aesthetic_modifier TEXT'"
+--
+-- 回滚:
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE dramas DROP COLUMN character_aesthetic_modifier'"
+--   ★ 回滚 = 修饰档全部失效 ⇒ 剧集回到【只有脸型族】的单段形态
+--     （注: v2 里若原本是 'angular-sharp', 回滚后它会落在"修饰"集合里 ⇒ 解析成 族=neutral + 修饰=angular-sharp 仍成立,
+--       因为本列只是显式存储位, 解析还认 v2 的旧值 ⇒ 回滚不会丢画面）。
+--   ★ 存量行一律保持 NULL (本单【不批量回填】任何既有剧集行 ⇒ 零回归)。
+ALTER TABLE dramas ADD COLUMN character_aesthetic_modifier TEXT;

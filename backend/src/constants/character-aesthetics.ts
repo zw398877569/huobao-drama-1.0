@@ -151,6 +151,36 @@ export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
   },
 ]
 
+/**
+ * ★ msg-20261225-015 (B1): 档位表拆成【脸型族】+【修饰】两段。
+ *   · 【族】= 脸型: east-asian / western / neutral（决定脸型与肤色族）
+ *   · 【修饰】= 渲染强度修饰: angular-sharp（任一族都能叠它）
+ *   ★ 两段的 token 逐字不动; CHARACTER_AESTHETICS 仍是【两段合起来的全集】（前端旧接口不断）。
+ */
+export const CHARACTER_AESTHETIC_FAMILY_SLUGS = ['east-asian', 'western', 'neutral'] as const
+export const CHARACTER_AESTHETIC_MODIFIER_SLUGS = ['angular-sharp'] as const
+
+export type CharacterAestheticFamily = (typeof CHARACTER_AESTHETIC_FAMILY_SLUGS)[number]
+export type CharacterAestheticModifier = (typeof CHARACTER_AESTHETIC_MODIFIER_SLUGS)[number]
+
+/** 是不是一个【脸型族】slug */
+export function isCharacterAestheticFamily(slug?: string | null): boolean {
+  return !!slug && (CHARACTER_AESTHETIC_FAMILY_SLUGS as readonly string[]).includes(slug)
+}
+
+/** 是不是一个【修饰】slug */
+export function isCharacterAestheticModifier(slug?: string | null): boolean {
+  return !!slug && (CHARACTER_AESTHETIC_MODIFIER_SLUGS as readonly string[]).includes(slug)
+}
+
+/** 【族】集合（按档位表顺序） */
+export const CHARACTER_AESTHETIC_FAMILIES: CharacterAestheticOption[] =
+  CHARACTER_AESTHETICS.filter(t => isCharacterAestheticFamily(t.slug))
+
+/** 【修饰】集合（按档位表顺序） */
+export const CHARACTER_AESTHETIC_MODIFIERS: CharacterAestheticOption[] =
+  CHARACTER_AESTHETICS.filter(t => isCharacterAestheticModifier(t.slug))
+
 /** slug → option 索引, 用于前端 dropdown */
 export const CHARACTER_AESTHETIC_MAP: Record<CharacterAesthetic, CharacterAestheticOption> =
   Object.fromEntries(CHARACTER_AESTHETICS.map(a => [a.slug, a])) as any

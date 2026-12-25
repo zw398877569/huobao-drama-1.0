@@ -28,6 +28,8 @@ import {
 import {
   AESTHETIC_DIMENSIONS,
   CHARACTER_AESTHETICS,
+  CHARACTER_AESTHETIC_FAMILIES,
+  CHARACTER_AESTHETIC_MODIFIERS,
   getCharacterAestheticOption,
 } from '../constants/character-aesthetics.js'
 import {
@@ -113,6 +115,17 @@ app.get('/', async (c) => {
       dimensions: t.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
     })),
     dimensions: AESTHETIC_DIMENSIONS.map(d => ({ dim: d.dim, label: d.label, keywords: d.keywords })),
+    // ★ msg-20261225-015 (B1): 两段结构 —— 脸型族（3 个）+ 修饰（可选）
+    families: CHARACTER_AESTHETIC_FAMILIES.map(t => ({
+      slug: t.slug, label: t.label, hint: t.hint ?? null, tokens: t.tokens,
+      keywords: t.keywords, conflictWords: t.conflictWords,
+      dimensions: t.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
+    })),
+    modifiers: CHARACTER_AESTHETIC_MODIFIERS.map(t => ({
+      slug: t.slug, label: t.label, hint: t.hint ?? null, tokens: t.tokens,
+      keywords: t.keywords, conflictWords: t.conflictWords,
+      dimensions: t.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
+    })),
     // ★ msg-20261224-009: 实例图的主体清单 (前端不硬编码) + 实例图的 image_type
     thumbnailSubjects: AESTHETIC_THUMBNAIL_SUBJECTS.map(x => ({ key: x.key, label: x.label })),
     thumbnailImageType: AESTHETIC_THUMBNAIL_IMAGE_TYPE,

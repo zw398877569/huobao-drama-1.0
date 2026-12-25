@@ -14,11 +14,17 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import type { AestheticGateCharacter } from './character-aesthetic-gate.js'
-import { getCharacterAestheticOption, type CharacterAestheticOption } from '../constants/character-aesthetics.js'
 import {
+  getCharacterAestheticOption,
+  isCharacterAestheticFamily,
+  isCharacterAestheticModifier,
+  type CharacterAestheticOption,
+} from '../constants/character-aesthetics.js'
+import {
+  buildEffectiveAestheticTier,
   composeTierTokens,
   decodeNoteTranslation,
-  resolveAestheticTierSlug,
+  resolveAestheticSegments,
   type AestheticNoteStatus,
 } from './character-aesthetic-v2.js'
 
@@ -40,7 +46,7 @@ export function resolveShotAestheticCharacters(storyboardId: number | null | und
 }
 
 /**
- * 剧集的【生效】角色美学档位 slug (AC5 解析顺序: v2 → 旧列 → neutral)。
+ * 剧集的【生效】角色美学【族】slug (B1 解析: v2 → 旧列 → neutral; 修饰另存)。
  *   ★ 存量剧集 (没有 v2) ⇒ 走旧列 ⇒ 与改动前逐字一致 (零回归)。
  */
 export function resolveDramaCharacterAestheticSlug(dramaId: number | null | undefined): string | null {
@@ -48,10 +54,11 @@ export function resolveDramaCharacterAestheticSlug(dramaId: number | null | unde
   const [drama] = db.select({
     v2: schema.dramas.characterAestheticV2,
     legacy: schema.dramas.characterAesthetic,
+    modifier: schema.dramas.characterAestheticModifier,
   })
     .from(schema.dramas).where(eq(schema.dramas.id, Number(dramaId))).all()
   if (!drama) return null
-  return resolveAestheticTierSlug(drama.v2, drama.legacy)
+  return resolveAestheticSegments(drama.v2, drama.legacy, drama.modifier).family
 }
 
 /** drama.metadata 里的『用户显式替代的维度』(AC9 按钮) —— 存在既有 metadata JSON 里, 不加列 */
@@ -67,8 +74,10 @@ function readReplacedDimensions(metadata: string | null | undefined): string[] {
 }
 
 export interface DramaAestheticBundle {
-  /** 生效档位 slug */
+  /** 生效的【脸型族】slug */
   slug: string
+  /** ★ B1: 生效的【修饰】slug（null = 无修饰） */
+  modifierSlug: string | null
   /** 档位定义 */
   tier: CharacterAestheticOption | null
   /** 【降权后】的档位 token (注入用) */
@@ -95,7 +104,7 @@ export interface DramaAestheticBundle {
  */
 export function resolveDramaAestheticBundle(dramaId: number | null | undefined): DramaAestheticBundle {
   const empty: DramaAestheticBundle = {
-    slug: 'neutral', tier: null, tokens: '', fullTokens: '',
+    slug: 'neutral', modifierSlug: null, tier: null, tokens: '', fullTokens: '',
     hitDimensions: [], droppedDimensions: [], note: null, noteStatus: 'none',
     noteRaw: null, replacedDimensions: [],
   }
@@ -103,6 +112,7 @@ export function resolveDramaAestheticBundle(dramaId: number | null | undefined):
   const [drama] = db.select({
     v2: schema.dramas.characterAestheticV2,
     legacy: schema.dramas.characterAesthetic,
+    modifier: schema.dramas.characterAestheticModifier,
     note: schema.dramas.characterAestheticNote,
     noteEn: schema.dramas.characterAestheticNoteEn,
     metadata: schema.dramas.metadata,
@@ -110,14 +120,18 @@ export function resolveDramaAestheticBundle(dramaId: number | null | undefined):
     .from(schema.dramas).where(eq(schema.dramas.id, Number(dramaId))).all()
   if (!drama) return empty
 
-  const slug = resolveAestheticTierSlug(drama.v2, drama.legacy)
-  const tier = getCharacterAestheticOption(slug)
+  // ★ B1: 族 + 修饰 合成 effective tier ⇒ 最终 token = 族 token + ', ' + 修饰 token（族在前）
+  const seg = resolveAestheticSegments(drama.v2, drama.legacy, drama.modifier)
+  const slug = seg.family
+  const tier = buildEffectiveAestheticTier(seg.family, seg.modifier)
   const noteRaw = drama.note ? String(drama.note) : null
   const replacedDimensions = readReplacedDimensions(drama.metadata)
   const decoded = decodeNoteTranslation(drama.noteEn, noteRaw)
   const comp = composeTierTokens(tier, noteRaw, replacedDimensions)
   return {
     slug,
+    /** ★ B1: 生效的修饰 slug（null = 无修饰） */
+    modifierSlug: seg.modifier,
     tier,
     tokens: comp.tokens,
     fullTokens: comp.fullTokens,

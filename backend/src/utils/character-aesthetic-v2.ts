@@ -20,6 +20,8 @@ import {
   AESTHETIC_DIMENSIONS,
   CHARACTER_AESTHETICS,
   getCharacterAestheticOption,
+  isCharacterAestheticFamily,
+  isCharacterAestheticModifier,
   type CharacterAestheticOption,
 } from '../constants/character-aesthetics.js'
 import { VISUAL_STYLES } from '../utils/visual-style-prompt.js'
@@ -72,6 +74,65 @@ export function decodeNoteTranslation(
   if (!english) return { english: null, status: 'pending' }
   if (m[1] !== noteFingerprint(current)) return { english: null, status: 'stale' }
   return { english, status: 'ok' }
+}
+
+/**
+ * ★ msg-20261225-015 (B1): 角色美学 v2 的【两段解析】—— 脸型族 + 修饰（纯函数, 零 DB ⇒ 可离线断言）。
+ *   ① v2 ∈ 族集合         ⇒ 族 = v2、修饰 = null
+ *   ② v2 = 'angular-sharp' ⇒ 族 = neutral（token 空串）+ 修饰 = 'angular-sharp'
+ *                          ⇒ ★ 最终 token 与 B1 之前逐字一致（已有剧集画面不变）
+ *   ③ v2 为空              ⇒ 族 = 旧列 character_aesthetic（是族才算）、修饰 = null
+ *   ④ 全空                 ⇒ 族 = neutral、修饰 = null
+ *   ★ 修饰优先级: 新列 character_aesthetic_modifier 的显式值 > ② 从 v2 推导出来的
+ *     （⇒ 用户在 UI 里选族 + 修饰 = 真叠加; 没选修饰 = 走旧值推导 ⇒ 零回归）
+ */
+export function resolveAestheticSegments(
+  v2?: string | null,
+  legacy?: string | null,
+  modifier?: string | null,
+): { family: string; modifier: string | null } {
+  let family = 'neutral'
+  let mod = ''
+  if (isCharacterAestheticModifier(v2)) {
+    // ② B1 之前选的单档（棱角硬朗）⇒ 拆成 族=neutral + 修饰=angular-sharp
+    family = 'neutral'
+    mod = String(v2)
+  } else if (isCharacterAestheticFamily(v2)) {
+    // ① v2 落在族集合里
+    family = String(v2)
+  } else if (!v2 && isCharacterAestheticFamily(legacy)) {
+    // ③ 没有 v2 ⇒ 走旧列
+    family = String(legacy)
+  }
+  // ④ 全空 ⇒ family 保持 neutral
+  if (isCharacterAestheticModifier(modifier)) mod = String(modifier)
+  return { family, modifier: mod || null }
+}
+
+/**
+ * ★ msg-20261225-015 (B1): 把【族 + 修饰】合成一个 effective tier。
+ *   · tokens = 族 token + ', ' + 修饰 token（★ 族在前; 两段 token 本身逐字不动）
+ *   · dimensions = 族.dimensions ∪ 修饰.dimensions
+ *     ⇒ note 命中某维时, 只删【该维所在段】的那一句（族段的维在族 token 里、修饰段的维在修饰 token 里），
+ *       其余保留 —— 对单段场景（无修饰）与 B1 之前行为完全一致。
+ */
+export function buildEffectiveAestheticTier(
+  familySlug?: string | null,
+  modifierSlug?: string | null,
+): CharacterAestheticOption | null {
+  const fam = getCharacterAestheticOption(familySlug || 'neutral')
+  const mod = modifierSlug ? getCharacterAestheticOption(modifierSlug) : null
+  if (!fam) return null
+  if (!mod) return fam
+  const tokens = [fam.tokens, mod.tokens].map(x => String(x || '').trim()).filter(Boolean).join(', ')
+  return {
+    ...fam,
+    label: `${fam.label} + ${mod.label}`,
+    tokens,
+    keywords: [...(fam.keywords || []), ...(mod.keywords || [])],
+    conflictWords: [...(fam.conflictWords || []), ...(mod.conflictWords || [])],
+    dimensions: [...(fam.dimensions || []), ...(mod.dimensions || [])],
+  }
 }
 
 /**

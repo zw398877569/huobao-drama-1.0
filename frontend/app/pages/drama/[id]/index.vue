@@ -291,8 +291,12 @@
         </div>
         <form @submit.prevent="saveAesthetic" class="dialog-form">
           <label class="field">
-            <span class="field-label">角色美学</span>
-            <BaseSelect v-model="editForm.character_aesthetic_v2" :options="aestheticOptions" placeholder="选择角色美学" searchable />
+            <span class="field-label">角色美学 · 脸型族</span>
+            <BaseSelect v-model="editForm.character_aesthetic_v2" :options="aestheticOptions" placeholder="选择脸型族" searchable />
+            <!-- ★ msg-20261225-015 (B1): 两个【并列】下拉, 各自独立、可各自为空、不做级联（用户拍板『单组就行』）-->
+            <span class="field-label" style="margin-top:8px">修饰（可选）</span>
+            <BaseSelect v-model="editForm.character_aesthetic_modifier" :options="modifierOptions" placeholder="不加修饰" />
+            <p class="dim" style="font-size:11px; margin:4px 0 0">脸型族决定脸型与肤色族；修饰只加渲染强度（棱角硬朗）。两者独立，修饰可留空。</p>
             <!-- ★ msg-20261224-009 (AC7): 角色美学实例图位 —— 4 档 × 男女 = 8 张
                  (007 留的占位接上了; 图由用户点下面的按钮生成 ⇒ 扣费归用户)
                  ★ msg-20261224-011 (AC5): 改成 4 列 × 2 行（每格更大、档位名可读、一屏可见 8 张, 不再挤成 6+2 藏进 300px 容器） -->
@@ -308,6 +312,7 @@
                 />
                 <div v-else class="style-gallery-ph">{{ cell.placeholder }}</div>
                 <div class="style-gallery-name">{{ cell.label }}</div>
+                <div v-if="cell.badge" class="style-gallery-badge">{{ cell.badge }}</div>
               </div>
             </div>
             <button
@@ -418,6 +423,8 @@ const editForm = ref({
   style: '',
   // ★ msg-20261224-007: v2 档位 + 中文原文 + 用户显式替代的维度
   character_aesthetic_v2: 'neutral',
+  // ★ B1: 修饰档 slug（'' = 无修饰）
+  character_aesthetic_modifier: '',
   character_aesthetic_note: '',
   character_aesthetic_replaced_dims: [],
 })
@@ -446,7 +453,8 @@ const styleSelectOptions = computed(() =>
 // 2026-09-23: 角色美学独立选项 (与 drama.style 解耦)
 // ★ msg-20261224-007: 选项 / 预览 来自后端接口 (前端不硬编码档位表)
 const {
-  aestheticOptions, load: loadAesthetics, preview, conflictHits, hitDimensionLabels,
+  aestheticOptions, modifierOptions, modifiers,
+  load: loadAesthetics, preview, conflictHits, hitDimensionLabels,
   noteStatusText, aestheticDimensionLabel, dramaState, characterAestheticLabel,
   // ★ msg-20261224-009: 实例图 (4 档 × 男女)
   tiers, thumbnailSubjects, aestheticThumbUrl, markAestheticThumbFailed,
@@ -470,11 +478,14 @@ const aestheticThumbCells = computed(() => {
   for (const t of tiers.value) {
     for (const s of thumbnailSubjects.value) {
       const url = aestheticThumbUrl(t.slug, s.key)
+      // ★ B1 (AC7): 8 张里 6 张是【族】的效果, 2 张是【修饰】效果示意 ⇒ 标出来
+      const isModifier = modifiers.value.some(m => m.slug === t.slug)
       out.push({
         key: `${t.slug}:${s.key}`,
         tier: t.slug,
         subject: s.key,
         label: `${t.label} · ${s.label}`,
+        badge: isModifier ? '修饰示意' : '',
         url,
         placeholder: url ? '' : (busy ? `生成中…（${ready}/${total}）` : (failed ? '未完成' : '待生成')),
       })
@@ -657,6 +668,8 @@ function fillEditForm() {
     style: drama.value?.style || '',
     // 生效档位: v2 有值 ⇒ v2; 否则后端算出的生效档位 (旧列 → neutral)
     character_aesthetic_v2: drama.value?.character_aesthetic_v2 || drama.value?.characterAestheticV2 || dramaState.value?.slug || 'neutral',
+    // ★ B1: 修饰档（空 = 无修饰）
+    character_aesthetic_modifier: drama.value?.character_aesthetic_modifier || drama.value?.characterAestheticModifier || '',
     character_aesthetic_note: drama.value?.character_aesthetic_note || drama.value?.characterAestheticNote || dramaState.value?.noteRaw || '',
     character_aesthetic_replaced_dims: [...(dramaState.value?.replacedDims || [])],
   }
@@ -706,6 +719,8 @@ async function saveAesthetic() {
     await dramaAPI.update(dramaId, {
       // ★ msg-20261224-007: 档位写 v2 列 (旧列保留 ⇒ 用户改主意还能回退)
       character_aesthetic_v2: editForm.value.character_aesthetic_v2 || null,
+      // ★ B1: 修饰档（空 = 无修饰 ⇒ 落 NULL）
+      character_aesthetic_modifier: editForm.value.character_aesthetic_modifier || null,
       character_aesthetic_note: editForm.value.character_aesthetic_note || null,
       character_aesthetic_replaced_dims: editForm.value.character_aesthetic_replaced_dims || [],
     })
@@ -1009,6 +1024,8 @@ onMounted(() => { load(); loadConfigs() })
   margin-top: 8px;
 }
 .aesthetic-thumb-grid .style-gallery-name { font-size: 12px; opacity: 0.92; }
+/* ★ B1: 实例图上的『修饰示意』徽标（8 张里 2 张是修饰效果示意） */
+.style-gallery-badge { font-size: 10px; color: var(--text-3); opacity: 0.9; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .dialog-head-copy { display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
 .dialog-kicker {

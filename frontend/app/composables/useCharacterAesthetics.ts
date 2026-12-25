@@ -75,6 +75,9 @@ const loaded = ref(false)
 //   数据来源: GET /api/v1/images?image_type=aesthetic_thumbnail (★ 零新增端点; 显式带类型才取得到)
 //   URL 取值优先级复用画风样例图那套 (localPath → minioUrl → imageUrl) ⇒ 本地副本永不过期。
 const thumbnailSubjects = ref<Array<{ key: string; label: string }>>([])
+// ★ msg-20261225-015 (B1): 脸型族（3 个）+ 修饰（可选）两段
+const families = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
+const modifiers = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
 const aestheticThumbs = ref<Record<string, string>>({})
 const aestheticThumbFailed = ref<Record<string, boolean>>({})
 const generatingAestheticThumbs = ref(false)
@@ -200,11 +203,20 @@ function startAestheticThumbPolling() {
   aestheticPollTimer = setTimeout(tick, AESTHETIC_POLL_INTERVAL_MS)
 }
 
-/** 下拉选项 (label 带 hint) */
-const aestheticOptions = computed(() => tiers.value.map(t => ({
+/** 下拉选项 (label 带 hint) —— ★ B1: 脸型族下拉只列【族】（3 个）*/
+const aestheticOptions = computed(() => families.value.map(t => ({
   label: t.hint ? `${t.label} — ${t.hint}` : t.label,
   value: t.slug,
 })))
+
+/** ★ B1: 修饰下拉（可选, 与族独立; 不做级联 / 不做 optgroup）*/
+const modifierOptions = computed(() => [
+  { label: '无修饰', value: '' },
+  ...modifiers.value.map(m => ({
+    label: m.hint ? `${m.label} — ${m.hint}` : m.label,
+    value: m.slug,
+  })),
+])
 
 /** slug → label (不识别 slug 返 raw 值) */
 function characterAestheticLabel(slug?: string | null): string {
@@ -247,6 +259,9 @@ export function useCharacterAesthetics() {
     if (Array.isArray(data?.thumbnailSubjects) && data.thumbnailSubjects.length) {
       thumbnailSubjects.value = data.thumbnailSubjects
     }
+    // ★ B1: 族 / 修饰 两个集合（接口给; 前端不硬编码）
+    if (Array.isArray(data?.families)) families.value = data.families
+    if (Array.isArray(data?.modifiers)) modifiers.value = data.modifiers
     loaded.value = true
     return data
   }
@@ -266,7 +281,8 @@ export function useCharacterAesthetics() {
 
   return {
     tiers, dimensions, conflictWords, preview, dramaState, loaded,
-    aestheticOptions, characterAestheticLabel, aestheticDimensionLabel,
+    aestheticOptions, modifierOptions, families, modifiers,
+    characterAestheticLabel, aestheticDimensionLabel,
     conflictHits, hitDimensionLabels, noteStatusText,
     // ★ msg-20261224-009: 实例图
     thumbnailSubjects, aestheticThumbs, aestheticThumbFailed, generatingAestheticThumbs,
