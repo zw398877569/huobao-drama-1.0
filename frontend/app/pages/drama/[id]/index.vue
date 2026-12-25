@@ -29,25 +29,31 @@
         </div>
       </div>
       <!-- ★ msg-20261224-011 (AC1): 拆成【剧集风格】/【角色风格】两个入口, 各管各的信息
-           （原来一个『编辑风格』把视觉风格 + 角色美学塞一起 ⇒ 下面的角色美学够不着） -->
-      <button class="btn" @click="openEditStyle" title="编辑剧集视觉风格（画风）" style="margin-right:8px">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
-        </svg>
-        剧集风格
-      </button>
-      <button class="btn" @click="openEditAesthetic" title="编辑角色美学（档位 / 中文微调 / 实例图）" style="margin-right:8px">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>
-        </svg>
-        角色风格
-      </button>
-      <button class="btn btn-primary" @click="openAddEpisode">
+           （原来一个『编辑风格』把视觉风格 + 角色美学塞一起 ⇒ 下面的角色美学够不着）
+           ★ msg-20261225-013 追加 (AC10): 两个入口按钮【相邻】(同一父容器, 间距 10px);
+             与右侧『添加集』保持原有 8px 间距; chip 与其它元素位置不动。 -->
+      <div class="head-actions">
+        <div class="style-actions">
+          <button class="btn" @click="openEditStyle" title="编辑剧集视觉风格（画风）">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+            </svg>
+            剧集风格
+          </button>
+          <button class="btn" @click="openEditAesthetic" title="编辑角色美学（档位 / 中文微调 / 实例图）">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>
+            </svg>
+            角色风格
+          </button>
+        </div>
+        <button class="btn btn-primary" @click="openAddEpisode">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
           <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
         </svg>
         添加集
-      </button>
+        </button>
+      </div>
     </div>
 
     <!-- Episode List -->
@@ -251,9 +257,10 @@
               <img
                 v-if="selectedStyleSample.url"
                 :src="selectedStyleSample.url"
-                class="style-thumb"
+                class="style-thumb clickable-img"
                 :alt="selectedStyleSample.label + ' 画风样例图'"
                 @error="markThumbFailed(editForm.style)"
+                @click="openLightbox(selectedStyleSample.url, selectedStyleSample.label + ' 画风样例图')"
               />
               <div v-else class="style-sample-ph">{{ selectedStyleSample.hint }}</div>
               <div v-if="selectedStyleSample.label" class="style-sample-name">{{ selectedStyleSample.label }}</div>
@@ -294,9 +301,10 @@
                 <img
                   v-if="cell.url"
                   :src="cell.url"
-                  class="style-gallery-img"
+                  class="style-gallery-img clickable-img"
                   :alt="cell.label + ' 实例图'"
                   @error="markAestheticThumbFailed(cell.tier, cell.subject)"
+                  @click="openLightbox(cell.url, cell.label + ' 实例图')"
                 />
                 <div v-else class="style-gallery-ph">{{ cell.placeholder }}</div>
                 <div class="style-gallery-name">{{ cell.label }}</div>
@@ -358,6 +366,15 @@
         </form>
       </div>
     </div>
+    <!-- ★ msg-20261225-013 追加 (AC9): 图片点击放大 —— 画风样例图 / 角色美学实例图都可点开大图
+         ★ Esc 关闭 + 点遮罩关闭; 放大的是【原图 URL】(不额外请求); 不改现有布局、不引入新依赖。
+         ★ Teleport 到 body: 弹窗自身有层级, 留在原地会被 BaseSelect 的 backdrop 盖住 ⇒ 点不到遮罩。 -->
+    <Teleport to="body">
+      <div v-if="lightboxUrl" class="lightbox-mask" @click.self="closeLightbox">
+        <img class="lightbox-img" :src="lightboxUrl" :alt="lightboxAlt" @click.stop />
+        <button type="button" class="btn lightbox-close" @click="closeLightbox">关闭</button>
+      </div>
+    </Teleport>
 </template>
 
 <script setup>
@@ -378,9 +395,16 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 // ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
 const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
-onMounted(() => { loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs() })
+onMounted(() => {
+  loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs()
+  // ★ msg-20261225-013 追加 (AC9): 放大层的 Esc 关闭
+  window.addEventListener('keydown', onLightboxKey)
+})
 // ★ msg-20261224-012: 离开页面时停掉实例图轮询（别在后台一直轮询）
-onBeforeUnmount(() => { stopAestheticThumbPolling() })
+onBeforeUnmount(() => {
+  stopAestheticThumbPolling()
+  window.removeEventListener('keydown', onLightboxKey)
+})
 
 const dramaId = Number(route.params.id)
 const addDialog = ref(false)
@@ -459,6 +483,25 @@ const aestheticThumbCells = computed(() => {
   return out
 })
 const expectedThumbCount = computed(() => expectedAestheticThumbCount())
+
+/**
+ * ★ msg-20261225-013 追加 (AC9): 图片点击放大。
+ *   ★ 放大的是原图 URL（不额外请求）; Esc 关闭 + 点遮罩关闭; 不改任何现有布局。
+ */
+const lightboxUrl = ref('')
+const lightboxAlt = ref('')
+function openLightbox(url, alt) {
+  if (!url) return
+  lightboxUrl.value = url
+  lightboxAlt.value = alt || ''
+}
+function closeLightbox() {
+  lightboxUrl.value = ''
+  lightboxAlt.value = ''
+}
+function onLightboxKey(e) {
+  if (e.key === 'Escape') closeLightbox()
+}
 
 /** ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 8 张实例图排队 (扣费归用户) */
 async function onGenerateAestheticThumbs() {
@@ -742,6 +785,9 @@ onMounted(() => { load(); loadConfigs() })
   gap: 20px;
 }
 .head-left { display: flex; align-items: flex-start; gap: 12px; }
+/* ★ msg-20261225-013 追加 (AC10): 右上角操作区 —— 两个风格入口相邻(10px), 与『添加集』8px */
+.head-actions { display: flex; align-items: center; gap: 8px; }
+.style-actions { display: flex; align-items: center; gap: 10px; }
 .head-info { display: flex; flex-direction: column; gap: 8px; }
 
 .back-btn {
@@ -1106,6 +1152,21 @@ onMounted(() => { load(); loadConfigs() })
   background: rgba(148, 163, 184, 0.08); border-radius: 8px;
 }
 .style-sample-name { font-size: 12px; font-weight: 600; color: var(--text-1); }
+
+/* ★ msg-20261225-013 追加 (AC9): 图片点击放大 */
+.clickable-img { cursor: zoom-in; }
+.lightbox-mask {
+  position: fixed;
+  inset: 0;
+  /* ★ 高于 BaseSelect 的 backdrop(9998) ⇒ 放大层始终在最上面, 点得到遮罩 */
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 20, 0.82);
+}
+.lightbox-img { max-width: 92vw; max-height: 86vh; object-fit: contain; border-radius: 10px; }
+.lightbox-close { position: absolute; top: 18px; right: 22px; }
 
 /* ★ msg-20261207-026 C2: 全部画风样例图对照网格 */
 .style-gallery {

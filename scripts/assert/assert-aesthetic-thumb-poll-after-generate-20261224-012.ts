@@ -110,8 +110,9 @@ check('④ 生成接口只有一个调用点（页面里 onGenerateAestheticThum
 // ══════════════════════════════════════════════════════════════════════════
 group('E ⑤ 刷新页面兜底仍可用 + 既有功能没动')
 
+// ★ 013 追加后 onMounted 变成多行块（多了 Esc 监听）⇒ 改成正则匹配, 不再锁死单行写法
 check('⑤ 页面挂载时仍会拉一次实例图列表（刷新页面 = 兜底路径）',
-  pageSrc.includes('onMounted(() => { loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs() })'))
+  /onMounted\(\(\)\s*=>\s*\{[\s\S]{0,260}loadAestheticThumbs\(\)/.test(pageSrc))
 check('⑤ 既有生成按钮文案一字未改',
   pageSrc.includes('生成 8 张实例图（4 档 × 男女 · 会扣费）'))
 check('⑤ 011 的弹窗结构没动（两个入口 + 可滚层 + 4 列 × 2 行）',

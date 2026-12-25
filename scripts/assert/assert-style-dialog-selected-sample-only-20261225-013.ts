@@ -101,6 +101,39 @@ check('⑤ 011 的实例图 4 列 × 2 行还在', src.includes('grid-template-c
 check('⑤ 012 的生成后轮询还在', src.includes('startAestheticThumbPolling()'))
 check('⑤ 角色美学那半不含画风样例区', !aestheticDialog.includes('class="style-sample"'))
 
+// ══════════════════════════════════════════════════════════════════════════
+// [F] 追加 AC9/AC10/AC11（用户 2026-12-25 追加的三条）
+// ══════════════════════════════════════════════════════════════════════════
+group('F 追加① 图片点击放大（画风样例图 + 角色美学实例图）')
+
+check('① 剧集风格弹窗的画风样例图可点击放大', styleDialog.includes("@click=\"openLightbox(selectedStyleSample.url"))
+check('① 角色风格弹窗的实例图可点击放大', aestheticDialog.includes("@click=\"openLightbox(cell.url"))
+check('① 放大层有【点遮罩关闭】分支', src.includes('class="lightbox-mask"') && src.includes('@click.self="closeLightbox"'))
+check('① 放大层有【Esc 关闭】分支', src.includes("e.key === 'Escape'") && src.includes("window.addEventListener('keydown', onLightboxKey)"))
+check('① 放大的是原图 URL（不额外请求）: 放大层的 src 就是打开时传进来的那份',
+  src.includes(':src="lightboxUrl"') && src.includes('lightboxUrl.value = url'))
+check('① 放大层不引入新依赖（import 段里没有 lightbox / viewer / zoom 之类的新包）',
+  src.includes('const lightboxUrl = ref(')
+  && !/from\s+['\"][^'\"]*(lightbox|viewer|zoom)/i.test(src))
+
+group('G 追加② 两个入口按钮相邻（同父容器, 间距 8~12px）')
+
+const actionsBlock = (() => {
+  const i = src.indexOf('<div class="style-actions">')
+  if (i < 0) return ''
+  const j = src.indexOf('</div>', i)
+  return src.slice(i, j)
+})()
+check('② 两个入口按钮在同一个 .style-actions 容器里', actionsBlock.includes('@click="openEditStyle"') && actionsBlock.includes('@click="openEditAesthetic"'))
+check('② 容器是 flex 且间距在 8~12px（10px）', /\.style-actions \{[^}]*gap: 10px/.test(src))
+check('② 两个按钮是相邻兄弟（中间没有别的按钮/容器）',
+  actionsBlock.includes('剧集风格') && actionsBlock.includes('角色风格')
+  && !actionsBlock.includes('添加集'))
+check('② 与右侧『添加集』保持原有间距（同一 head-actions 容器, gap 8px）',
+  src.includes('<div class="head-actions">') && /\.head-actions \{[^}]*gap: 8px/.test(src))
+check('② chip 与其它既有元素位置没动（page-head 的结构只多了一个 head-actions 容器）',
+  src.includes('class="head-left"') && src.includes('class="head-info"') && src.includes('class="meta-item"'))
+
 // ── 汇总 ────────────────────────────────────────────────────────────────────
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)
 if (fail > 0) process.exit(1)
