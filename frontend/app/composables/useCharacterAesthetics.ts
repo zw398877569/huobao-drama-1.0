@@ -107,6 +107,8 @@ async function loadAestheticThumbs() {
       if (key && url && !map[key]) map[key] = url
     }
     aestheticThumbs.value = map
+    // ★ msg-20261224-012: 就绪张数 (轮询据此判断是否齐了)
+    aestheticThumbsReady.value = Object.keys(map).length
   } catch {
     /* 实例图可有可无 —— 拿不到就显示占位, 不影响选档 */
   }
@@ -127,6 +129,75 @@ async function generateAestheticThumbnails() {
   } finally {
     generatingAestheticThumbs.value = false
   }
+}
+
+// ── ★ msg-20261224-012: 生成后自动轮询出图（防止用户重复点击 ⇒ 重复扣费）────────────
+//   ★ 背景: 生成接口只负责排队, 页面若不重拉就一直显示『待生成』⇒ 用户以为没生成 ⇒ 又点一次 ⇒ 又扣 8 张。
+//   ★ 轮询【只做 GET】(loadAestheticThumbs) ⇒ 轮询路径里没有第二次调生成接口 ⇒ 轮询本身不会重复扣费。
+//   ★ 轮询有间隔与上限: 3s 一次、最多 5 分钟; 到点仍未齐 ⇒ 停 ⇒ 状态 timeout（页面显示未完成 + 给重试入口）。
+export const AESTHETIC_POLL_INTERVAL_MS = 3000
+export const AESTHETIC_POLL_MAX_MS = 5 * 60 * 1000
+
+/** idle | generating | polling | ready | timeout | failed */
+const aestheticThumbsPhase = ref('idle')
+/** 已就绪（拉到 URL）的张数 */
+const aestheticThumbsReady = ref(0)
+let aestheticPollTimer: any = null
+let aestheticPollStartedAt = 0
+
+/** 生成中 / 轮询中 ⇒ 按钮禁用（★ 防重复扣费） */
+const aestheticThumbsBusy = computed(
+  () => aestheticThumbsPhase.value === 'generating' || aestheticThumbsPhase.value === 'polling',
+)
+
+function setAestheticThumbsPhase(phase: string) {
+  aestheticThumbsPhase.value = phase
+}
+
+function stopAestheticThumbPolling() {
+  if (aestheticPollTimer) {
+    clearTimeout(aestheticPollTimer)
+    aestheticPollTimer = null
+  }
+}
+
+function countReadyAestheticThumbs(): number {
+  return Object.keys(aestheticThumbs.value || {}).length
+}
+
+/** 期望张数 = 档位数 × 主体数 (拿不到就按 4×2 = 8 算) */
+function expectedAestheticThumbCount(): number {
+  const tierCount = tiers.value.length || 4
+  const subjectCount = thumbnailSubjects.value.length || 2
+  return tierCount * subjectCount
+}
+
+/**
+ * ★ 生成排队成功后启动轮询: 每 3s 拉一次列表, 最多 5 分钟。
+ *   ★ 齐了就停（ready）; 到点没齐也停（timeout）—— 绝不无限轮询。
+ *   ★ 轮询只调 loadAestheticThumbs()（GET /images?image_type=aesthetic_thumbnail）—— 不碰生成接口。
+ */
+function startAestheticThumbPolling() {
+  stopAestheticThumbPolling()
+  aestheticThumbsPhase.value = 'polling'
+  aestheticPollStartedAt = Date.now()
+  const tick = async () => {
+    await loadAestheticThumbs()
+    const ready = countReadyAestheticThumbs()
+    aestheticThumbsReady.value = ready
+    if (ready >= expectedAestheticThumbCount()) {
+      aestheticThumbsPhase.value = 'ready'
+      stopAestheticThumbPolling()
+      return
+    }
+    if (Date.now() - aestheticPollStartedAt >= AESTHETIC_POLL_MAX_MS) {
+      aestheticThumbsPhase.value = 'timeout'
+      stopAestheticThumbPolling()
+      return
+    }
+    aestheticPollTimer = setTimeout(tick, AESTHETIC_POLL_INTERVAL_MS)
+  }
+  aestheticPollTimer = setTimeout(tick, AESTHETIC_POLL_INTERVAL_MS)
 }
 
 /** 下拉选项 (label 带 hint) */
@@ -200,6 +271,11 @@ export function useCharacterAesthetics() {
     // ★ msg-20261224-009: 实例图
     thumbnailSubjects, aestheticThumbs, aestheticThumbFailed, generatingAestheticThumbs,
     aestheticThumbUrl, markAestheticThumbFailed, loadAestheticThumbs, generateAestheticThumbnails,
+    // ★ msg-20261224-012: 生成后轮询
+    aestheticThumbsPhase, aestheticThumbsBusy, aestheticThumbsReady,
+    setAestheticThumbsPhase, startAestheticThumbPolling, stopAestheticThumbPolling,
+    countReadyAestheticThumbs, expectedAestheticThumbCount,
+    AESTHETIC_POLL_INTERVAL_MS, AESTHETIC_POLL_MAX_MS,
     load,
   }
 }

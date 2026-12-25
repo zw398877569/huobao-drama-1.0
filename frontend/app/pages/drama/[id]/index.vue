@@ -312,7 +312,7 @@
                   :alt="cell.label + ' 实例图'"
                   @error="markAestheticThumbFailed(cell.tier, cell.subject)"
                 />
-                <div v-else class="style-gallery-ph">待生成</div>
+                <div v-else class="style-gallery-ph">{{ cell.placeholder }}</div>
                 <div class="style-gallery-name">{{ cell.label }}</div>
               </div>
             </div>
@@ -320,9 +320,20 @@
               type="button"
               class="btn"
               style="margin-top:6px; font-size:11px"
-              :disabled="generatingAestheticThumbs"
+              :disabled="aestheticThumbsBusy"
               @click="onGenerateAestheticThumbs"
-            >{{ generatingAestheticThumbs ? '生成中…' : '生成 8 张实例图（4 档 × 男女 · 会扣费）' }}</button>
+            >{{ aestheticThumbsBusy ? '生成中…' : '生成 8 张实例图（4 档 × 男女 · 会扣费）' }}</button>
+            <!-- ★ msg-20261224-012 (AC3): 未完成 / 失败 ⇒ 显式重试入口（重试必须用户手点） -->
+            <p v-if="aestheticThumbsPhase === 'timeout' || aestheticThumbsPhase === 'failed'" class="dim" style="font-size:11px; color:#e0a458; margin:6px 0 0">
+              {{ aestheticThumbsPhase === 'timeout' ? '已等满 5 分钟仍有没出的' : '这次没排上' }}（已就绪 {{ aestheticThumbsReady }}/{{ expectedThumbCount }}）—— 可点下面重试（会再扣费）
+            </p>
+            <button
+              v-if="aestheticThumbsPhase === 'timeout' || aestheticThumbsPhase === 'failed'"
+              type="button"
+              class="btn"
+              style="margin-top:6px; font-size:11px"
+              @click="onGenerateAestheticThumbs"
+            >重试生成 8 张实例图（会扣费）</button>
           </label>
           <label class="field">
             <span class="field-label">自由微调（中文，可选）</span>
@@ -382,6 +393,8 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
 const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
 onMounted(() => { loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs() })
+// ★ msg-20261224-012: 离开页面时停掉实例图轮询（别在后台一直轮询）
+onBeforeUnmount(() => { stopAestheticThumbPolling() })
 
 const dramaId = Number(route.params.id)
 const addDialog = ref(false)
@@ -412,34 +425,54 @@ const {
   // ★ msg-20261224-009: 实例图 (4 档 × 男女)
   tiers, thumbnailSubjects, aestheticThumbUrl, markAestheticThumbFailed,
   generatingAestheticThumbs, loadAestheticThumbs, generateAestheticThumbnails,
+  // ★ msg-20261224-012: 生成后自动轮询出图（只 GET, 不碰生成接口 ⇒ 不重复扣费）
+  aestheticThumbsPhase, aestheticThumbsBusy, aestheticThumbsReady,
+  setAestheticThumbsPhase, startAestheticThumbPolling, stopAestheticThumbPolling,
+  expectedAestheticThumbCount,
 } = useCharacterAesthetics()
 const retranslating = ref(false)
 
 /** ★ msg-20261224-009: 实例图格子 (档位 × 主体) */
 const aestheticThumbCells = computed(() => {
   const out = []
+  // ★ msg-20261224-012: 生成中 / 未完成 / 待生成 三态明确区分（『待生成』会被读成没生成）
+  const phase = aestheticThumbsPhase.value
+  const busy = phase === 'generating' || phase === 'polling'
+  const failed = phase === 'timeout' || phase === 'failed'
+  const ready = aestheticThumbsReady.value
+  const total = expectedAestheticThumbCount()
   for (const t of tiers.value) {
     for (const s of thumbnailSubjects.value) {
+      const url = aestheticThumbUrl(t.slug, s.key)
       out.push({
         key: `${t.slug}:${s.key}`,
         tier: t.slug,
         subject: s.key,
         label: `${t.label} · ${s.label}`,
-        url: aestheticThumbUrl(t.slug, s.key),
+        url,
+        placeholder: url ? '' : (busy ? `生成中…（${ready}/${total}）` : (failed ? '未完成' : '待生成')),
       })
     }
   }
   return out
 })
+const expectedThumbCount = computed(() => expectedAestheticThumbCount())
 
 /** ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 8 张实例图排队 (扣费归用户) */
 async function onGenerateAestheticThumbs() {
+  // ★ msg-20261224-012: 生成中 / 轮询中一律【不许再调生成接口】⇒ 防重复扣费（重试必须用户手点）
+  if (aestheticThumbsBusy.value) return
+  setAestheticThumbsPhase('generating')
   try {
     const data = await generateAestheticThumbnails()
     const failed = data?.failed?.length || 0
     if (failed) toast.error(`有 ${failed} 张没排上（详见 flow-log）`)
     else toast.success('已排 8 张实例图的生成任务（扣费归你）')
+    // ★ msg-20261224-012 (AC1): 排队成功后自动轮询出图（每 3s 一次, 上限 5 分钟）
+    //   ★ 轮询只 GET /images?image_type=aesthetic_thumbnail ⇒ 不会重复调生成接口 ⇒ 不会重复扣费
+    startAestheticThumbPolling()
   } catch (e) {
+    setAestheticThumbsPhase('failed')
     toast.error(e?.message || '生成失败')
   }
 }
