@@ -99,7 +99,7 @@ if (fixCommit) {
 } else {
   console.log('  · (未找到本单 commit —— 「零后端改动 / 改动范围」两条待 commit 后复跑才判定)')
 }
-check('do_not_touch: 22 个画风预设（既有 20 个 + msg-20261219-003 新增 2 个）', VISUAL_STYLES.length === 22 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
+check('do_not_touch: 26 个画风预设（既有 20 个 + msg-20261219-003 新增 2 个 + msg-20261225-017 新增 4 个）', VISUAL_STYLES.length === 26 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
 check('do_not_touch: 后端 success() 统一响应形状没改',
   read('backend/src/utils/response.ts').includes("c.json({ code: 200, data, message: 'success' })"))
 

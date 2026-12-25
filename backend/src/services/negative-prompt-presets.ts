@@ -46,6 +46,8 @@ export interface StylePreset {
   label: string
   /** 前端 dropdown 的副标题 — 适合哪些类型的剧 (e.g. "都市写实 / 职场情感 / 家庭伦理") */
   hint?: string
+  /** ★ msg-20261225-017: 下拉分段用的组名（二维动画 / 三维与仿真 / 艺术与特殊） */
+  group?: string
   positiveCharacterTokens: string
   positiveShotTokens: string
   keywords: string[]
@@ -55,6 +57,8 @@ export const STYLE_PRESETS: StylePreset[] = VISUAL_STYLES.map((s) => ({
   slug: s.slug,
   label: s.label,
   hint: s.hint,
+  // ★ msg-20261225-017: 下拉按组分段 ⇒ group 透传给前端
+  group: s.group,
   positiveCharacterTokens: s.characterTokens,
   positiveShotTokens: s.shotTokens,
   keywords: s.keywords,

@@ -146,7 +146,8 @@ async function main() {
   // ══════════════════════════════════════════════════════════════════════
   group('AC1 两条预设条目齐全 (VISUAL_STYLES 追加两条)')
   // ══════════════════════════════════════════════════════════════════════
-  check('画风预设总数 = 22 (既有 20 + 本单 2)', VISUAL_STYLES.length === 22, VISUAL_STYLES.length)
+  // ★ msg-20261225-017 又新增 4 个 ⇒ 共 26 个（既有 20 + 003 新增 2 + 017 新增 4）
+  check('画风预设总数 = 26 (既有 20 + 本单 2 + 017 新增 4)', VISUAL_STYLES.length === 26, VISUAL_STYLES.length)
   check('回落预设仍是写实 (VISUAL_STYLES[0] 未被动 —— 新增只能追加在末尾)',
     VISUAL_STYLES[0].slug === 'realistic', VISUAL_STYLES[0].slug)
   for (const slug of NEW_SLUGS) {
@@ -159,9 +160,13 @@ async function main() {
       && Array.isArray(d?.conflictWords) && d!.conflictWords.length > 0, d)
     check(`${slug}: keywords 含 slug 本身 + 至少一个中文说法`,
       (d?.keywords || []).includes(slug) && (d?.keywords || []).some((k: string) => /[一-鿿]/.test(k)), d?.keywords)
+    // ★ 本单的两条排在【末尾区】；其后是 017 新增的 4 条（新增永远追加 ⇒ 既有解析顺序不变）
+    const LATER = ['korean_webtoon', 'chibi_comedy', 'cyberpunk', 'pixel_art']
     check(`${slug}: 排在末尾（不改变既有解析顺序）`,
-      VISUAL_STYLES[VISUAL_STYLES.length - 2].slug === THICK && VISUAL_STYLES[VISUAL_STYLES.length - 1].slug === GAME,
-      VISUAL_STYLES.slice(-3).map((s) => s.slug))
+      VISUAL_STYLES.slice(-LATER.length).map((s) => s.slug).join(',') === LATER.join(',')
+      && VISUAL_STYLES[VISUAL_STYLES.length - LATER.length - 2].slug === THICK
+      && VISUAL_STYLES[VISUAL_STYLES.length - LATER.length - 1].slug === GAME,
+      VISUAL_STYLES.slice(-6).map((s) => s.slug))
   }
   check('半写实厚涂: photorealFamily 不是写实家族', byslug(THICK)?.photorealFamily !== true, byslug(THICK)?.photorealFamily)
   check('游戏电影CG: photorealFamily 不是写实家族', byslug(GAME)?.photorealFamily !== true, byslug(GAME)?.photorealFamily)
@@ -261,7 +266,7 @@ async function main() {
   for (const slug of NEW_SLUGS) {
     check(`resolveVisualStyle('${slug}') 命中自己`, resolveVisualStyle(slug).slug === slug, resolveVisualStyle(slug).slug)
   }
-  check('★ 全部 22 个预设: resolveVisualStyle(slug) 都命中自己（slug 全等优先 ⇒ 新预设不抢既有）',
+  check('★ 全部 26 个预设: resolveVisualStyle(slug) 都命中自己（slug 全等优先 ⇒ 新预设不抢既有）',
     VISUAL_STYLES.every((p) => resolveVisualStyle(p.slug).slug === p.slug),
     VISUAL_STYLES.filter((p) => resolveVisualStyle(p.slug).slug !== p.slug).map((p) => p.slug))
   const baseline = await loadBaselineStyles()
@@ -312,7 +317,7 @@ async function main() {
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  group('AC8 既有断言台的画风计数同步（20 → 22）')
+  group('AC8 既有断言台的画风计数同步（20 → 26）')
   // ══════════════════════════════════════════════════════════════════════
   const countFiles = [
     'scripts/assert/assert-visual-style-system-2.0.ts',
@@ -325,7 +330,7 @@ async function main() {
   ]
   for (const f of countFiles) {
     const src = readOpt(f)
-    check(`${f}: 计数断言已同步为 22`, /\.length === 22/.test(src),
+    check(`${f}: 计数断言已同步为 26`, /\.length === 26/.test(src),
       (src.match(/\.length === \d+/g) || []).slice(0, 4))
   }
 

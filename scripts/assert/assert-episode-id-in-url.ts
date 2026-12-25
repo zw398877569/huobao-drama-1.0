@@ -145,7 +145,7 @@ if (fixCommit) {
   console.log('  · (未找到本单 commit —— 「本单零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
 }
 check('do_not_touch: 024 的 20 个画风预设（既有 19 个逐字未动 + 新增 folk-horror 1 个）',
-  VISUAL_STYLES.length === 22 && VISUAL_STYLES.some(s => s.slug === 'shaw') && VISUAL_STYLES.some(s => s.slug === 'watercolor'))
+  VISUAL_STYLES.length === 26 && VISUAL_STYLES.some(s => s.slug === 'shaw') && VISUAL_STYLES.some(s => s.slug === 'watercolor'))
 check('do_not_touch: 后端两个接口路径未改',
   read('backend/src/routes/episodes.ts').includes('/:id/refresh-image-prompts')
   && read('backend/src/routes/episodes.ts').includes('/:id/recommend-style'))

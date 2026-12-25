@@ -94,3 +94,95 @@
 
 ★ 这两条**不绑模型**（2026-12-19 用户拍板）：预设只描述画面风格，出图模型仍由剧集/用户单独选。
 措辞原文（用户已认可的验证提示词）留档：`docs/visual-style-preset-reference-prompts-20261219.md`。
+
+## ⑦ 分组与新增 4 个预设（2026-12-25 · msg-20261225-017）
+
+### ⑦-1 分组字段（`group`）
+- `VisualStyleDefinition` 新增可选字段 `group?: string`，取值只有三类：**二维动画 / 三维与仿真 / 艺术与特殊**。
+- ★ **只影响下拉分段显示**（剧集风格弹窗的画风下拉按组分段），**不参与任何判定**：
+  画风解析（`resolveVisualStyle`）、token 注入、相冲词剥词、样例图生成一律只认 slug。
+- ★ **新增预设永远追加在数组末尾** ⇒ 既有的解析顺序 / 回落顺序（`VISUAL_STYLES[0]` = 写实）一个字不变。
+
+| slug | label | group |
+|---|---|---|
+| **二维动画** | | |
+| anime | 动漫 | 二维动画 |
+| ghibli | 吉卜力 | 二维动画 |
+| comic | 美式漫画 | 二维动画 |
+| guoman | 国漫 | 二维动画 |
+| cel_flat | 平涂赛璐璐 | 二维动画 |
+| korean_webtoon | 韩漫风 | 二维动画 |
+| chibi_comedy | Q版沙雕漫 | 二维动画 |
+| **三维与仿真** | | |
+| realistic | 写实 | 三维与仿真 |
+| cinematic | 电影感 | 三维与仿真 |
+| shaw | 邵氏老港片 | 三维与仿真 |
+| republic_bw | 民国黑白片 | 三维与仿真 |
+| neon_hk | 港风霓虹夜 | 三维与仿真 |
+| noir | 暗黑写实 | 三维与仿真 |
+| animation_3d | 3D 动画 | 三维与仿真 |
+| film_retro | 复古胶片写真 | 三维与仿真 |
+| folk-horror | 聊斋怪谈 | 三维与仿真 |
+| game_movie_cg | 游戏电影CG | 三维与仿真 |
+| **艺术与特殊** | | |
+| ink | 水墨 | 艺术与特殊 |
+| watercolor | 水彩 | 艺术与特殊 |
+| dunhuang | 敦煌壁画 | 艺术与特殊 |
+| paper_cut | 剪纸皮影 | 艺术与特殊 |
+| oil_impasto | 油画厚涂 | 艺术与特殊 |
+| woodcut | 黑白版画 | 艺术与特殊 |
+| 2_5d_thick_paint | 2.5D 漫改 | 艺术与特殊 |
+| cyberpunk | 赛博朋克 | 艺术与特殊 |
+| pixel_art | 像素艺术 | 艺术与特殊 |
+
+### ⑦-2 本次新增的 4 个预设（token 逐字定稿）
+
+### 韩漫风（`korean_webtoon`）
+
+- **组**：二维动画
+- **hint**：韩式条漫 / 甜宠 / 奇幻 / 都市恋爱
+- **keywords**：`korean_webtoon、韩漫风、韩漫、韩式漫画、条漫、korean webtoon、manhwa、webtoon`
+- **shotTokens**：`korean webtoon illustration, airy delicate brush strokes, glossy pastel romance palette, soft bloom highlights, manhwa panel staging`
+- **characterTokens**：`korean webtoon character, slender elegant proportions, fine confident brush strokes, luminous glassy eyes, dewy rosy complexion`
+- **suffix**：`korean webtoon finish, delicate brush accents`
+- **photorealFamily**：`false`（四个新预设都不是写实家族）
+- **conflictWords**：写实/摄影/电影感族 + 逐条精选的互斥画风词（写实族 36 词 + 本风格专属互斥词）
+
+### Q版沙雕漫（`chibi_comedy`）
+
+- **组**：二维动画
+- **hint**：搞笑 / 日常 / 吐槽 / 职场喜剧
+- **keywords**：`chibi_comedy、Q版沙雕漫、Q版、沙雕漫、搞笑漫画、chibi、silly comedy cartoon`
+- **shotTokens**：`chibi comedy cartoon, oversized round head proportions, simplified rubbery silhouettes, flat pastel fills, playful comic staging`
+- **characterTokens**：`chibi comedy character, huge round head, tiny stubby body, dot bead eyes, bright primary color blocks`
+- **suffix**：`chibi comedy finish, clean flat pastel blocks`
+- **photorealFamily**：`false`（四个新预设都不是写实家族）
+- **conflictWords**：写实/摄影/电影感族 + 逐条精选的互斥画风词（写实族 36 词 + 本风格专属互斥词）
+
+### 赛博朋克（`cyberpunk`）
+
+- **组**：艺术与特殊
+- **hint**：科幻 / 未来都市 / 义体改造 / 霓虹夜
+- **keywords**：`cyberpunk、赛博朋克、赛博、霓虹赛博、未来都市、义体、cyber punk`
+- **shotTokens**：`cyberpunk neo tokyo scene, rain sheened neon reflections, holographic ad projections, chrome and acrylic hardware, magenta and teal color grading`
+- **characterTokens**：`cyberpunk character design, chrome cybernetic implants, neon rim light, layered techwear silhouette, high contrast teal and magenta palette`
+- **suffix**：`cyberpunk neon finish, wet reflective surfaces`
+- **photorealFamily**：`false`（四个新预设都不是写实家族）
+- **conflictWords**：写实/摄影/电影感族 + 逐条精选的互斥画风词（写实族 36 词 + 本风格专属互斥词）
+
+### 像素艺术（`pixel_art`）
+
+- **组**：艺术与特殊
+- **hint**：复古游戏 / 像素 RPG / 独立游戏
+- **keywords**：`pixel_art、像素艺术、像素、像素风、8bit、16bit、retro game art`
+- **shotTokens**：`pixel art scene, low resolution color blocks, visible dithered pixel grid, chunky stepped pixel sprite edges, limited retro game palette`
+- **characterTokens**：`pixel art character sprite, chunky square pixels, small sprite proportions, hard stepped pixel outlines, scarce limited color palette`
+- **suffix**：`pixel art finish, crisp pixel grid`
+- **photorealFamily**：`false`（四个新预设都不是写实家族）
+- **conflictWords**：写实/摄影/电影感族 + 逐条精选的互斥画风词（写实族 36 词 + 本风格专属互斥词）
+
+### ⑦-3 硬约束（新增预设时照这几条走）
+- **不得与既有预设撞车**：新 token 的逗号分段与既有 26 条零重复（离线断言机械比对）。
+- **token 必须自带该风格特征**（像素艺术 ⇒ 像素化 / 低分辨率色块 / 点阵边缘），不能是通用词堆砌。
+- **词表不要撞守卫**：token 里避免出现 `alias` 子串（别名链路守卫按子串扫 backend/src）——
+  像素美术要表达「锯齿边缘」用 `stepped pixel`，不要写 `aliased`。

@@ -150,7 +150,7 @@ async function main() {
     VISUAL_STYLES.filter((p) => !NEW_SLUGS.includes(p.slug) && resolveVisualStyle(p.slug).slug !== p.slug).map((p) => p.slug))
 
   // ══════════════════════════════════════════════════════════════════════
-  group('AC5 全量 22 条 keywords 两两互含体检（既有冲突只报告、不改）')
+  group('AC5 全量 26 条 keywords 两两互含体检（既有冲突只报告、不改）')
   // ══════════════════════════════════════════════════════════════════════
   const hitsAll: string[] = []
   for (let i = 0; i < VISUAL_STYLES.length; i++) {
@@ -173,13 +173,13 @@ async function main() {
     for (const h of hitsOld.slice(0, 20)) console.log(`      - ${h}`)
   }
   check('★ 涉及【新预设】的互含命中 = 0', hitsNew.length === 0, hitsNew)
-  check('体检跑到了全量（22 条 × 全部 keywords）',
-    hitsAll.length === hitsNew.length + hitsOld.length && VISUAL_STYLES.length === 22, VISUAL_STYLES.length)
+  check('体检跑到了全量（26 条 × 全部 keywords）',
+    hitsAll.length === hitsNew.length + hitsOld.length && VISUAL_STYLES.length === 26, VISUAL_STYLES.length)
 
   // ══════════════════════════════════════════════════════════════════════
   group('AC6 既有断言零回归 + 反向词表跟着改名')
   // ══════════════════════════════════════════════════════════════════════
-  check('画风预设总数仍是 22（只是改名/改词，没增删）', VISUAL_STYLES.length === 22, VISUAL_STYLES.length)
+  check('画风预设总数 = 26（既有 22 逐字不动 + msg-20261225-017 新增 4）', VISUAL_STYLES.length === 26, VISUAL_STYLES.length)
   check('回落预设仍是写实（VISUAL_STYLES[0] 未被动）', VISUAL_STYLES[0].slug === 'realistic', VISUAL_STYLES[0].slug)
   const assert003 = readOpt('scripts/assert/assert-add-two-visual-style-presets-20261219-003.ts')
   check('003 的断言已同步到新 slug（不是静默改期望值）',

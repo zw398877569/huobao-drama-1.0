@@ -55,6 +55,12 @@ export interface VisualStyleDefinition {
   photorealFamily?: boolean
   /** 与该风格相冲的画风词 (出现在【风格位】里就要剥) */
   conflictWords: string[]
+  /**
+   * ★ msg-20261225-017: 该画风归哪一组 (下拉按组分段展示)。
+   *   取值 ∈ {二维动画, 三维与仿真, 艺术与特殊}。
+   *   ★ 只影响【下拉怎么分段】, 不影响注入 / 剥词逻辑 (那两处一个字没动)。
+   */
+  group?: string
 }
 
 /**
@@ -103,6 +109,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'realistic',
     label: '写实',
+    group: '三维与仿真',
     hint: '都市写实 / 职场情感 / 家庭伦理',
     keywords: ['realistic', '写实', '真人', 'photorealistic'],
     shotTokens: 'photorealistic cinematography, natural lighting, realistic film still',
@@ -121,6 +128,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'cinematic',
     label: '电影感',
+    group: '三维与仿真',
     hint: '电影感 / 悬疑 / 犯罪 / 谍战',
     keywords: ['cinematic', '电影感', 'film', 'cinematography'],
     shotTokens: 'film still aesthetic, anamorphic lens, shallow DOF, film grain, teal-orange color grade',
@@ -134,6 +142,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'anime',
     label: '动漫',
+    group: '二维动画',
     hint: '日系热血 / 校园 / 奇幻 / 轻改',
     keywords: ['anime', '动漫', '二次元', '漫画', 'manga', 'cartoon'],
     shotTokens: 'anime scene illustration, cel-shaded, vibrant color palette, anime key visual style',
@@ -147,6 +156,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'ink',
     label: '水墨',
+    group: '艺术与特殊',
     hint: '国风 / 仙侠 / 江湖 / 古装',
     keywords: ['ink', '水墨', '国画', '写意', 'xieyi', 'chinese painting'],
     shotTokens: 'ink wash background, traditional Chinese painting composition, soft brush stroke texture, generous negative space',
@@ -157,6 +167,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'ghibli',
     label: '吉卜力',
+    group: '二维动画',
     hint: '吉卜力 / 治愈 / 童话 / 自然',
     keywords: ['ghibli', '吉卜力', '宫崎骏', 'studio ghibli'],
     shotTokens: 'Studio Ghibli background art, watercolor texture, soft pastel, dreamy atmosphere',
@@ -167,6 +178,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'comic',
     label: '美式漫画',
+    group: '二维动画',
     hint: '欧美图像小说 / 超级英雄 / 暗黑',
     keywords: ['comic', '漫画', '美式', 'superhero', 'comic book'],
     shotTokens: 'comic book panel, bold ink lines, halftone shading, dynamic comic composition',
@@ -178,6 +190,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'watercolor',
     label: '水彩',
+    group: '艺术与特殊',
     hint: '水彩插画 / 文艺 / 民国 / 江南',
     keywords: ['watercolor', '水彩', 'hand-painted', 'painting'],
     shotTokens: 'watercolor painting style, soft washes, paper texture, hand-painted illustration',
@@ -196,6 +209,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'shaw',
     label: '邵氏老港片',
+    group: '三维与仿真',
     hint: '老港片 / 志怪 / 民国 / 武侠 / 年代戏',
     keywords: ['shaw', '邵氏', 'shaw brothers', '老港片'],
     // ★ 邵氏基准 token = PM 2026-12-07 拍板的 E 版 (年代感更重), 逐字不改。
@@ -218,6 +232,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'republic_bw',
     label: '民国黑白片',
+    group: '三维与仿真',
     hint: '民国 / 年代 / 悬疑 / 黑白胶片',
     keywords: ['republic_bw', '民国', '黑白片', '银盐'],
     shotTokens: 'silver gelatin monochrome emulsion, aged silver print texture, 1930s Shanghai studio portrait lighting, soft halation around highlights, deep charcoal shadows, vintage emulsion grain',
@@ -236,6 +251,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'neon_hk',
     label: '港风霓虹夜',
+    group: '三维与仿真',
     hint: '都市 / 犯罪 / 悬疑 / 赛博夜色',
     keywords: ['neon_hk', '霓虹', '霓虹夜', '港风'],
     shotTokens: 'cold cyan and magenta neon glow, rain slicked asphalt reflections, handheld street snapshot feel, dense city signage bokeh, moody high contrast night grade',
@@ -254,6 +270,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'noir',
     label: '暗黑写实',
+    group: '三维与仿真',
     hint: '恐怖 / 鬼故事 / 悬疑 / 犯罪',
     keywords: ['noir', '暗黑', '暗黑写实', '黑色电影'],
     shotTokens: 'low key underexposed thriller look, heavy atmospheric haze, hard single source shadow, desaturated cold grade, crushed blacks with faint detail',
@@ -272,6 +289,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'dunhuang',
     label: '敦煌壁画',
+    group: '艺术与特殊',
     hint: '神话 / 佛道 / 志怪 / 古典壁绘',
     keywords: ['dunhuang', '敦煌', '壁画'],
     shotTokens: 'Dunhuang mural painting, mineral pigment palette of earth red and stone blue, flat decorative composition, flying ribbon motifs, aged plaster wall texture',
@@ -293,6 +311,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'paper_cut',
     label: '剪纸皮影',
+    group: '艺术与特殊',
     hint: '寓言 / 民间传说 / 志怪 / 童趣',
     keywords: ['paper_cut', '剪纸', '皮影', '剪纸皮影'],
     shotTokens: 'flat cut-paper silhouettes, two-tone red and black color blocking, crisp scissor-cut edges, side lit shadow play, fibrous handmade paper texture',
@@ -314,6 +333,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'oil_impasto',
     label: '油画厚涂',
+    group: '艺术与特殊',
     hint: '史诗 / 权谋 / 古装 / 油画质感',
     keywords: ['oil_impasto', '油画厚涂', '厚涂', '油画'],
     shotTokens: 'thick impasto oil brushwork, heavy pigment layering, visible canvas weave texture, rich glazing depth, museum varnish sheen',
@@ -335,6 +355,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'animation_3d',
     label: '3D 动画',
+    group: '三维与仿真',
     hint: '儿童 / 合家欢 / 奇幻 / 动画',
     keywords: ['animation_3d', '3D 动画', '3D动画', '三维动画'],
     shotTokens: 'rounded friendly character shapes, soft global illumination, plush subsurface material, stylized 3d animation look',
@@ -356,6 +377,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'guoman',
     label: '国漫',
+    group: '二维动画',
     hint: '国风 / 古风 / 仙侠 / 国漫',
     keywords: ['guoman', '国漫', '中式线稿'],
     shotTokens: 'Chinese manhua linework, ink contour with colored wash, elegant negative space, delicate costume pattern detail',
@@ -377,6 +399,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'cel_flat',
     label: '平涂赛璐璐',
+    group: '二维动画',
     hint: '青春 / 校园 / 二次元 / 动画',
     keywords: ['cel_flat', '平涂', '赛璐璐', '赛璐璐动画'],
     shotTokens: 'clean bold outlines, flat color blocking, hard shadow shapes, simple stylized face design',
@@ -398,6 +421,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'film_retro',
     label: '复古胶片写真',
+    group: '三维与仿真',
     hint: '日常 / 文艺 / 回忆 / 都市',
     keywords: ['film_retro', '复古胶片', '胶片写真', '复古'],
     shotTokens: 'Kodak Portra color rendering, light leak artifacts, warm faded highlights, home movie snapshot framing, gentle analog softness',
@@ -416,6 +440,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
   {
     slug: 'woodcut',
     label: '黑白版画',
+    group: '艺术与特殊',
     hint: '讽刺 / 纪实 / 民国黑白 / 强对比',
     keywords: ['woodcut', '版画', '木刻', '黑白版画'],
     shotTokens: 'bold carved black and white linework, coarse paper grain texture, woodcut relief carving, stark black and white contrast, rough cut edge',
@@ -440,6 +465,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //   ★ 样例图由用户生成, 本单不负责出图。
     slug: 'folk-horror',
     label: '聊斋怪谈',
+    group: '三维与仿真',
     hint: '聊斋 / 民间怪谈 / 民俗惊悚 (冷青环境 + 油灯暖琥珀双光源)',
     keywords: ['folk-horror', 'folk_horror', '聊斋', '怪谈', '民俗惊悚', '灵异'],
     shotTokens: 'folk horror period cinematography, cold jade-green environment tones, warm amber oil-lamp key light, '
@@ -471,6 +497,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //      ★ 中文名里的『半写实厚涂』挪进 hint (hint 不参与匹配) ⇒ 界面照样显示得到。
     slug: '2_5d_thick_paint',
     label: '2.5D 漫改',
+    group: '艺术与特殊',
     hint: '半写实厚涂 / 2.5D 漫改向 / 厚涂笔触 / 棱角分明的骨相',
     keywords: ['2_5d_thick_paint', '2.5D 漫改', '2.5D漫改', '2.5D 漫改向', '2.5D 笔触漫改', 'thick-paint 2.5d'],
     shotTokens: '2.5D animation-influenced semi-real illustration, painterly thick-paint impasto rendering with visible sculpted brush strokes, '
@@ -519,6 +546,7 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
     //     ③ IP 词 '爱死机' 换成中性描述 '末世工业游戏CG' (PM 口径: IP 词不进产品代码)。
     slug: 'game_movie_cg',
     label: '游戏电影CG',
+    group: '三维与仿真',
     hint: '3D CGI 游戏电影 / 脏锈工业 / 青橙对撞 / 胶片颗粒',
     keywords: ['game_movie_cg', '游戏电影CG', '游戏电影 CG', '3D CGI 游戏电影', 'game-movie cg', '末世工业游戏CG'],
     shotTokens: 'high-budget 3D CGI game-movie character render, stylized angular facial proportions, sculpted planes, '
@@ -549,6 +577,58 @@ export const VISUAL_STYLES: VisualStyleDefinition[] = [
       '二次元', '动漫', '卡通', '漫画', '美式漫画', '日漫', '水彩', '水墨', '国画', '写意',
       '绘本', '工笔画', '油画', '线稿', '平涂', '赛璐璐', '手绘', '插画风',
     ],
+  },
+  {
+    // ★ msg-20261225-017: 新增预设 —— 韩漫风（韩式条漫 / 甜宠 / 奇幻 / 都市恋爱）
+    slug: 'korean_webtoon',
+    label: '韩漫风',
+    group: '二维动画',
+    hint: '韩式条漫 / 甜宠 / 奇幻 / 都市恋爱',
+    keywords: ['korean_webtoon', '韩漫风', '韩漫', '韩式漫画', '条漫', 'korean webtoon', 'manhwa', 'webtoon'],
+    shotTokens: 'korean webtoon illustration, airy delicate brush strokes, glossy pastel romance palette, soft bloom highlights, manhwa panel staging',
+    characterTokens: 'korean webtoon character, slender elegant proportions, fine confident brush strokes, luminous glassy eyes, dewy rosy complexion',
+    suffix: 'korean webtoon finish, delicate brush accents',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '油画厚涂', 'oil painting', '3d render', '三维渲染', '像素艺术', 'pixel art', 'Q版', 'chibi'],
+  },
+  {
+    // ★ msg-20261225-017: 新增预设 —— Q版沙雕漫（搞笑 / 日常 / 吐槽 / 职场喜剧）
+    slug: 'chibi_comedy',
+    label: 'Q版沙雕漫',
+    group: '二维动画',
+    hint: '搞笑 / 日常 / 吐槽 / 职场喜剧',
+    keywords: ['chibi_comedy', 'Q版沙雕漫', 'Q版', '沙雕漫', '搞笑漫画', 'chibi', 'silly comedy cartoon'],
+    shotTokens: 'chibi comedy cartoon, oversized round head proportions, simplified rubbery silhouettes, flat pastel fills, playful comic staging',
+    characterTokens: 'chibi comedy character, huge round head, tiny stubby body, dot bead eyes, bright primary color blocks',
+    suffix: 'chibi comedy finish, clean flat pastel blocks',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '写实', 'realistic', '3d render', '三维渲染', '像素艺术', 'pixel art', '恐怖', 'horror', '水墨', 'ink wash', '油画厚涂', 'oil painting'],
+  },
+  {
+    // ★ msg-20261225-017: 新增预设 —— 赛博朋克（科幻 / 未来都市 / 义体改造 / 霓虹夜）
+    slug: 'cyberpunk',
+    label: '赛博朋克',
+    group: '艺术与特殊',
+    hint: '科幻 / 未来都市 / 义体改造 / 霓虹夜',
+    keywords: ['cyberpunk', '赛博朋克', '赛博', '霓虹赛博', '未来都市', '义体', 'cyber punk'],
+    shotTokens: 'cyberpunk neo tokyo scene, rain sheened neon reflections, holographic ad projections, chrome and acrylic hardware, magenta and teal color grading',
+    characterTokens: 'cyberpunk character design, chrome cybernetic implants, neon rim light, layered techwear silhouette, high contrast teal and magenta palette',
+    suffix: 'cyberpunk neon finish, wet reflective surfaces',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '剪纸皮影', 'paper cut', '黑白版画', 'woodcut', '水墨写实'],
+  },
+  {
+    // ★ msg-20261225-017: 新增预设 —— 像素艺术（复古游戏 / 像素 RPG / 独立游戏）
+    slug: 'pixel_art',
+    label: '像素艺术',
+    group: '艺术与特殊',
+    hint: '复古游戏 / 像素 RPG / 独立游戏',
+    keywords: ['pixel_art', '像素艺术', '像素', '像素风', '8bit', '16bit', 'retro game art'],
+    shotTokens: 'pixel art scene, low resolution color blocks, visible dithered pixel grid, chunky stepped pixel sprite edges, limited retro game palette',
+    characterTokens: 'pixel art character sprite, chunky square pixels, small sprite proportions, hard stepped pixel outlines, scarce limited color palette',
+    suffix: 'pixel art finish, crisp pixel grid',
+    photorealFamily: false,
+    conflictWords: [...PHOTOREAL_CONFLICT_WORDS, '水彩', 'watercolor', '水墨', 'ink wash', '国画', 'traditional chinese painting', '赛博朋克', 'cyberpunk', 'Q版', 'chibi', '黑白版画', 'woodcut'],
   },
 ]
 

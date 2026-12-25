@@ -133,7 +133,7 @@ for (const f of files) {
 }
 const rawFetchSites = rawFetch.reduce((n, f) => n + (read(f).match(/await\s+\$fetch\s*\(/g) || []).length, 0)
 check(`AC2 直接 $fetch 的文件 = ${rawFetch.length} 个 (useStyleThumbs + 剧集页), 调用点 = ${rawFetchSites} 处; 其余全走 useApi 的 api.* (req() 已返回 json.data ?? json)`,
-  rawFetch.length === 2 && rawFetchSites === 6, { rawFetch, rawFetchSites })
+  rawFetch.length === 2 && rawFetchSites === 7, { rawFetch, rawFetchSites })
 const noUnwrap: string[] = []
 for (const f of rawFetch) {
   const src = read(f)
@@ -167,7 +167,7 @@ if (fixCommit) {
   console.log('  · (未找到本单 commit —— 「零后端改动 / 门禁未动」两条待 commit 后复跑才判定)')
 }
 check('do_not_touch: 024 的 20 个画风预设（既有 19 个 + 新增 folk-horror 1 个）',
-  VISUAL_STYLES.length === 22 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
+  VISUAL_STYLES.length === 26 && VISUAL_STYLES.some(s => s.slug === 'shaw'))
 check('do_not_touch: 后端 success() 统一响应形状没改',
   read('backend/src/utils/response.ts').includes("c.json({ code: 200, data, message: 'success' })"))
 

@@ -265,6 +265,17 @@
               <div v-else class="style-sample-ph">{{ selectedStyleSample.hint }}</div>
               <div v-if="selectedStyleSample.label" class="style-sample-name">{{ selectedStyleSample.label }}</div>
             </div>
+            <!-- ★ msg-20261225-017 (AC4): 选中的风格还没有样例图 ⇒ 给一个一键生成入口
+                 （沿用 POST /images + image_type=style_thumbnail + style=<slug>; 同 slug 在跑 ⇒ 复用不重复扣费） -->
+            <button
+              v-if="editForm.style && !styleThumbUrl"
+              type="button"
+              class="btn"
+              style="margin-top:6px; font-size:11px"
+              :disabled="generatingStyleThumb"
+              @click="onGenerateStyleThumb"
+            >{{ generatingStyleThumb ? '生成中…' : '生成该风格样例图（会扣费）' }}</button>
+            <p v-if="styleThumbError" class="dim" style="font-size:11px; color:#e0a458; margin:4px 0 0">{{ styleThumbError }}</p>
           </label>
           <div class="dialog-actions">
             <button type="button" class="btn" @click="editStyle = false">取消</button>
@@ -399,7 +410,7 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 //   (零 schema 变更: 这两列本来就存在, 全库原本为空)。样例图缺失时不报错, 只是不显示。
 // ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
-const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
+const { loadStyleThumbs, thumbFor, markThumbFailed, generateStyleThumb, generatingStyleThumb, styleThumbError } = useStyleThumbs()
 onMounted(() => {
   loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs()
   // ★ msg-20261225-013 追加 (AC9): 放大层的 Esc 关闭
@@ -447,9 +458,22 @@ const selectedStyleSample = computed(() => {
   return { url, label, hint: '' }
 })
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
-const styleSelectOptions = computed(() =>
-  stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
-)
+// ★ msg-20261225-017 (AC3): 画风下拉按【三类】分段（组标题 + 组内项）
+//   · 组名 ∈ {二维动画, 三维与仿真, 艺术与特殊}; 组内保持预设表原顺序
+//   · ★ 仍可搜索（BaseSelect 的搜索是跨组命中的）
+const STYLE_GROUP_ORDER = ['二维动画', '三维与仿真', '艺术与特殊']
+const styleSelectOptions = computed(() => {
+  const groups = new Map()
+  for (const g of STYLE_GROUP_ORDER) groups.set(g, [])
+  for (const p of stylePresets.value) {
+    const g = p.group || '艺术与特殊'
+    if (!groups.has(g)) groups.set(g, [])
+    groups.get(g).push({ label: p.hint ? `${p.label} — ${p.hint}` : p.label, value: p.slug })
+  }
+  return [...groups.entries()]
+    .filter(([, options]) => options.length)
+    .map(([label, options]) => ({ label, options }))
+})
 // 2026-09-23: 角色美学独立选项 (与 drama.style 解耦)
 // ★ msg-20261224-007: 选项 / 预览 来自后端接口 (前端不硬编码档位表)
 const {
@@ -680,6 +704,14 @@ async function openEditStyle() {
   // ★ msg-20261224-007: 先取后端的选项 + 该剧当前状态 (档位 / note / 已生效译文 / 已替代维度)
   try { await loadAesthetics({ dramaId }) } catch { /* 取不到就用空列表 */ }
   fillEditForm()
+}
+
+/** ★ msg-20261225-017 (AC4): 给当前选中的风格生成一张样例图（用户主动点 ⇒ 扣费归用户） */
+async function onGenerateStyleThumb() {
+  const slug = editForm.value.style
+  if (!slug) return
+  const ok = await generateStyleThumb(slug)
+  if (ok) toast.success('样例图已生成')
 }
 
 /** ★ msg-20261224-011: 角色风格弹窗 —— 只管角色美学那半 */

@@ -226,8 +226,18 @@ check('样例图数据源复用现有 GET /images (零新增端点)',
   thumbsComp.includes("'/api/v1/images'") && thumbsComp.includes('image_type') && thumbsComp.includes('style_thumbnail'))
 check('剥壳修复: GET /images 返回 { code, data:[...] } ⇒ 取 data (旧代码直接遍历响应对象 = 一张都拿不到)',
   thumbsComp.includes('res?.data'))
-check('★ 本单不新增/不重复生成样例图: composable 里没有任何 POST',
-  !/method:\s*['"]POST['"]/.test(thumbsComp) && !/api\.post/.test(thumbsComp))
+/**
+ * ★ msg-20261225-017 (AC4) 起：剧集风格弹窗新增『缺样例图一键生成』入口（用户手动点按，扣费归用户）
+ *   ⇒ 026 单当时的『composable 里没有任何 POST』口径已被后续单取代。
+ *   ★ 新口径 = 生成请求只走既有生图通道 + 只有一处 + 在跑任务不重复提交（不重复扣费）。
+ */
+const styleThumbPostCount = (thumbsComp.match(/method:\s*['"]POST['"]/g) || []).length
+check('★ 样例图生成只走既有生图通道 (POST /api/v1/images + image_type=style_thumbnail + style=<slug>)',
+  styleThumbPostCount === 0
+  || (thumbsComp.includes("'/api/v1/images'") && thumbsComp.includes('style_thumbnail')
+    && thumbsComp.includes('image_type') && thumbsComp.includes('style: slug')),
+  styleThumbPostCount)
+check('★ 生成入口只有一处（不批量生图 / 不重复提交）', styleThumbPostCount <= 1, styleThumbPostCount)
 
 // ── G 零扣费 / 零写库 / 端点数 (AC11 / AC12 / AC13 / AC14) ────────────────
 group('G 零扣费 · 零写库 · 端点数')
@@ -237,9 +247,12 @@ check('AC12 门禁查库层只 select',
   gateSvc.includes('db.select(') && !/db\.insert|db\.update|db\.delete/.test(gateSvc))
 check('AC11 本单不碰生图链路 (后端 agent.ts 不出现生图调用)',
   !agentSrc.includes('generateImage') && !agentSrc.includes('/images'))
-check('AC11 新增前端代码零生成请求 (新 composable 只读 GET /images)',
-  !/generateImage/.test(thumbsComp) && !/method:\s*['"]POST['"]/.test(thumbsComp)
-  && !/\$fetch\([^)]*method/.test(thumbsComp))
+check('AC11 生成请求只有【用户手动点按】一个触发点，且在跑任务不重复提交（017 AC4）',
+  !/generateImage/.test(thumbsComp)
+  && (styleThumbPostCount === 0
+    || (/generatingStyleThumb/.test(thumbsComp) && /styleThumbsProcessing/.test(thumbsComp)
+      && thumbsComp.includes("styleThumbsProcessing.value[slug]"))),
+  { styleThumbPostCount })
 /**
  * ★ 固定基线 commit —— 【不看工作树】。
  *   本单的改动 = 「新增 backend/src/utils/style-gate.ts」那个 commit (f94efa9f);

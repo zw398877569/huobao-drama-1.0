@@ -289,7 +289,7 @@ group('★ qa-20261212-001 自证: 注入漂移 ⇒ 断言必须变红')
 }
 
 check('★ 新增画风预设 folk-horror + 半写实厚涂 + 游戏电影CG（总数 22, 排在末尾 ⇒ 空画风回落仍是写实）',
-  Object.keys(nowPresetIdentity).length === 22 && !!nowPresetIdentity['folk-horror']
+  Object.keys(nowPresetIdentity).length === 26 && !!nowPresetIdentity['folk-horror']
   && !!nowPresetIdentity['2_5d_thick_paint'] && !!nowPresetIdentity['game_movie_cg']
   && readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'folk-horror'") > readSrc('backend/src/utils/visual-style-prompt.ts').indexOf("slug: 'realistic'"))
 // ★ msg-20261224-007: 档位表后来被 v2 单合法加过第 4 档 ⇒ 同样改成【基线 vs 本单自己的 commit】;

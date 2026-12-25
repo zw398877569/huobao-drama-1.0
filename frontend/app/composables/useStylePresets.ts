@@ -15,6 +15,8 @@ export interface StylePreset {
   slug: string
   label: string
   hint?: string
+  /** ★ msg-20261225-017: 下拉分段用的组名（二维动画 / 三维与仿真 / 艺术与特殊） */
+  group?: string
   positiveCharacterTokens: string
   positiveShotTokens: string
   keywords: string[]

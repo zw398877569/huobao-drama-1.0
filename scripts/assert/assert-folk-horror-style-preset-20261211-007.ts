@@ -143,7 +143,7 @@ async function main() {
     }))
   check('★ 空画风 / 未注册画风 ⇒ 仍然回落【写实】（新 preset 排在末尾, 不改回落）',
     resolveVisualStyle('').slug === 'realistic' && resolveVisualStyle('___not_registered___').slug === 'realistic')
-  check('★ 画风预设总数 = 22（既有 20 + msg-20261219-003 新增 2）', VISUAL_STYLES.length === 22, VISUAL_STYLES.length)
+  check('★ 画风预设总数 = 26（既有 20 + msg-20261219-003 新增 2 + msg-20261225-017 新增 4）', VISUAL_STYLES.length === 26, VISUAL_STYLES.length)
   check('★ 存量 prompt 里那句旧电影感尾仍被认成【固定尾巴段】（不会掉进可编辑的主体描述段）',
     (() => {
       const legacy = 'cinematic still, dramatic tension, artistic composition'
