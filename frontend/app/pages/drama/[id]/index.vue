@@ -358,7 +358,7 @@ const editForm = ref({
   // ★ msg-20261224-007: v2 档位 + 中文原文 + 用户显式替代的维度
   character_aesthetic_v2: 'neutral',
   character_aesthetic_note: '',
-  character_aesthetic_replaced_dims: [] as string[],
+  character_aesthetic_replaced_dims: [],
 })
 // ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
 const styleThumbUrl = computed(() => thumbFor(editForm.value.style))
@@ -379,7 +379,7 @@ const retranslating = ref(false)
 
 /** ★ msg-20261224-009: 实例图格子 (档位 × 主体) */
 const aestheticThumbCells = computed(() => {
-  const out: Array<{ key: string; tier: string; subject: string; label: string; url: string }> = []
+  const out = []
   for (const t of tiers.value) {
     for (const s of thumbnailSubjects.value) {
       out.push({
@@ -397,19 +397,19 @@ const aestheticThumbCells = computed(() => {
 /** ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 8 张实例图排队 (扣费归用户) */
 async function onGenerateAestheticThumbs() {
   try {
-    const data: any = await generateAestheticThumbnails()
+    const data = await generateAestheticThumbnails()
     const failed = data?.failed?.length || 0
     if (failed) toast.error(`有 ${failed} 张没排上（详见 flow-log）`)
     else toast.success('已排 8 张实例图的生成任务（扣费归你）')
-  } catch (e: any) {
+  } catch (e) {
     toast.error(e?.message || '生成失败')
   }
 }
 // ★ 用户显式点了「用我的写法替代该维度」的维度 (可撤销; 存进 drama.metadata ⇒ 留痕)
-function isReplaced(dim: string) {
+function isReplaced(dim) {
   return (editForm.value.character_aesthetic_replaced_dims || []).includes(dim)
 }
-function toggleReplaceDim(dim: string) {
+function toggleReplaceDim(dim) {
   const list = [...(editForm.value.character_aesthetic_replaced_dims || [])]
   const i = list.indexOf(dim)
   if (i >= 0) list.splice(i, 1)
@@ -417,7 +417,7 @@ function toggleReplaceDim(dim: string) {
   editForm.value.character_aesthetic_replaced_dims = list
   void refreshAestheticPreview()
 }
-let aestheticPreviewTimer: any = null
+let aestheticPreviewTimer = null
 function onNoteInput() {
   if (aestheticPreviewTimer) clearTimeout(aestheticPreviewTimer)
   aestheticPreviewTimer = setTimeout(() => { void refreshAestheticPreview() }, 400)
@@ -429,19 +429,19 @@ async function refreshAestheticPreview() {
       tier: editForm.value.character_aesthetic_v2,
       note: editForm.value.character_aesthetic_note,
       replaced: (editForm.value.character_aesthetic_replaced_dims || []).join(','),
-    } as any)
+    })
   } catch { /* 预览失败不挡保存 */ }
 }
 async function retranslateAestheticNote() {
   if (retranslating.value) return
   retranslating.value = true
   try {
-    const res: any = await characterAestheticsAPI.translateNote(dramaId, editForm.value.character_aesthetic_note)
+    const res = await characterAestheticsAPI.translateNote(dramaId, editForm.value.character_aesthetic_note)
     const data = res?.data ?? res
     if (data?.status === 'ok') toast.success('译文已更新')
     else toast.error(data?.error || '翻译失败 —— 微调暂未生效 (档位 token 不受影响)')
     await refreshAestheticPreview()
-  } catch (e: any) {
+  } catch (e) {
     toast.error(e?.message || '翻译失败')
   } finally {
     retranslating.value = false
