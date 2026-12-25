@@ -275,6 +275,7 @@
               :disabled="generatingStyleThumb"
               @click="onGenerateStyleThumb"
             >{{ generatingStyleThumb ? '生成中…' : '生成该风格样例图（会扣费）' }}</button>
+            <p v-if="styleThumbNotice" class="dim" style="font-size:11px; margin:4px 0 0">{{ styleThumbNotice }}</p>
             <p v-if="styleThumbError" class="dim" style="font-size:11px; color:#e0a458; margin:4px 0 0">{{ styleThumbError }}</p>
           </label>
           <div class="dialog-actions">
@@ -410,7 +411,7 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 //   (零 schema 变更: 这两列本来就存在, 全库原本为空)。样例图缺失时不报错, 只是不显示。
 // ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
-const { loadStyleThumbs, thumbFor, markThumbFailed, generateStyleThumb, generatingStyleThumb, styleThumbError } = useStyleThumbs()
+const { loadStyleThumbs, thumbFor, markThumbFailed, generateStyleThumb, generatingStyleThumb, styleThumbError, styleThumbNotice } = useStyleThumbs()
 onMounted(() => {
   loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs()
   // ★ msg-20261225-013 追加 (AC9): 放大层的 Esc 关闭

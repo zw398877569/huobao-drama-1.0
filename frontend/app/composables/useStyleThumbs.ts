@@ -16,14 +16,25 @@ import { styleThumbUrl } from '~/utils/style-thumb-url'
  */
 const STYLE_THUMB_SUBJECT = '黄昏的江南水乡小镇河畔，一位少女撑着油纸伞走过石拱桥，岸边酒旗随风轻摆，远处薄雾中亮起第一盏灯'
 
+/**
+ * ★ msg-20261225-017 (AC4): 同一样例图任务【15 分钟内复用】的窗口。
+ *   · 后端那个 15 分钟幂等兜底只覆盖镜头帧（storyboard_id + frame_type），
+ *     样例图（style_thumbnail）没有 storyboard_id ⇒ 这里在前端自己做同 slug 的复用窗口。
+ *   · 用途: 同 slug 在跑（processing）或 15 分钟内刚出过一张 ⇒ 不再 POST ⇒ 不重复扣费。
+ */
+const STYLE_THUMB_REUSE_WINDOW = 15 * 60 * 1000
+
 export function useStyleThumbs() {
   const styleThumbs = ref<Record<string, string>>({})
   const thumbFailed = ref<Record<string, boolean>>({})
   const thumbsLoaded = ref(false)
   // ★ 该 slug 是否有在跑的样例图任务（processing）⇒ 生成前先看这个, 避免重复扣费
   const styleThumbsProcessing = ref<Record<string, boolean>>({})
+  // ★ 该 slug 最近一次样例图任务的更新时间（ms）⇒ 15 分钟内复用窗口用
+  const styleThumbUpdatedAt = ref<Record<string, number>>({})
   const generatingStyleThumb = ref(false)
   const styleThumbError = ref('')
+  const styleThumbNotice = ref('')
 
   async function loadStyleThumbs() {
     try {
@@ -33,6 +44,7 @@ export function useStyleThumbs() {
         : (res?.data?.items ?? res?.data ?? res?.items ?? [])
       const map: Record<string, string> = {}
       const processing: Record<string, boolean> = {}
+      const updatedAt: Record<string, number> = {}
       for (const r of list || []) {
         const slug = r?.style || r?.styleSlug
         // ★ qa-20261207-003: 本地副本优先 (localPath 永不过期); imageUrl 是 provider 外链 (2 小时就 404)
@@ -40,9 +52,15 @@ export function useStyleThumbs() {
         if (slug && url && !map[slug]) map[slug] = url
         // ★ 20261225-017 (AC4): 在跑的任务记下来（生成前先看它 ⇒ 同 slug 不重复扣费）
         if (slug && r?.status === 'processing') processing[slug] = true
+        // ★ 20261225-017 (AC4): 最近一次任务的时间戳（15 分钟内复用窗口用）
+        if (slug) {
+          const ts = Date.parse(String(r?.updatedAt || r?.createdAt || ''))
+          if (!Number.isNaN(ts) && (!updatedAt[slug] || ts > updatedAt[slug])) updatedAt[slug] = ts
+        }
       }
       styleThumbs.value = map
       styleThumbsProcessing.value = processing
+      styleThumbUpdatedAt.value = updatedAt
     } catch {
       /* 样例图可有可无 —— 拿不到就不显示, 不影响选画风 */
     } finally {
@@ -72,10 +90,18 @@ export function useStyleThumbs() {
   async function generateStyleThumb(slug: string) {
     if (!slug || generatingStyleThumb.value) return null
     styleThumbError.value = ''
+    styleThumbNotice.value = ''
     if (styleThumbsProcessing.value[slug]) {
       // 已经在跑了 ⇒ 只等它, 不再发一次（不重复扣费）
+      styleThumbNotice.value = '这个风格已有一张在生成 ⇒ 等它出图（没有重复扣费）'
       await waitStyleThumb(slug)
       return null
+    }
+    // ★ 15 分钟内同 slug 已经出过一张 ⇒ 复用它, 不再提交（不重复扣费）
+    const last = styleThumbUpdatedAt.value[slug] || 0
+    if (last && (Date.now() - last) < STYLE_THUMB_REUSE_WINDOW) {
+      styleThumbNotice.value = '这个风格 15 分钟内刚生成过 ⇒ 复用它（没有重复扣费）'
+      return true
     }
     generatingStyleThumb.value = true
     try {
@@ -105,7 +131,8 @@ export function useStyleThumbs() {
   }
 
   return {
-    styleThumbs, thumbFailed, thumbsLoaded, loadStyleThumbs, thumbFor, markThumbFailed,
+    styleThumbs,
+    styleThumbNotice, thumbFailed, thumbsLoaded, loadStyleThumbs, thumbFor, markThumbFailed,
     // ★ 20261225-017 (AC4)
     styleThumbsProcessing, generatingStyleThumb, styleThumbError, generateStyleThumb,
   }

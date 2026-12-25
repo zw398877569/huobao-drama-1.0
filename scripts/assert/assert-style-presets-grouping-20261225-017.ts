@@ -154,6 +154,15 @@ async function main() {
     thumbsSrc.includes('styleThumbsProcessing') && thumbsSrc.includes('if (styleThumbsProcessing.value[slug])'))
   check('⑤ API 把 group 透传给前端（stylePresets 里带 group）',
     readSrc('backend/src/services/negative-prompt-presets.ts').includes('group: s.group'))
+  check('⑤ 15 分钟复用窗口常量在（AC4: 同 slug 15 分钟内不重复扣费）',
+    thumbsSrc.includes('STYLE_THUMB_REUSE_WINDOW = 15 * 60 * 1000'), thumbsSrc.slice(0, 60))
+  check('⑤ 复用分支在 POST 之前（recent ⇒ 复用不出钱）',
+    thumbsSrc.indexOf('STYLE_THUMB_REUSE_WINDOW) {') > 0
+    && thumbsSrc.indexOf('STYLE_THUMB_REUSE_WINDOW) {') < thumbsSrc.indexOf("method: 'POST'"))
+  check('⑤ 复用时给用户一句明示（没重复扣费）',
+    thumbsSrc.includes('15 分钟内刚生成过') && pageSrc.includes('styleThumbNotice'))
+  check('⑤ 复用窗口的判据是最近一次任务时间戳（updatedAt/createdAt）',
+    thumbsSrc.includes('styleThumbUpdatedAt') && /updatedAt\s*\|\|\s*r\?\.createdAt/.test(thumbsSrc))
 
   console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)
   if (fail > 0) process.exit(1)
