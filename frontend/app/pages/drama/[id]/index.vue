@@ -28,11 +28,19 @@
           </div>
         </div>
       </div>
-      <button class="btn" @click="openEditStyle" title="编辑剧集整体风格 + 角色美学" style="margin-right:8px">
+      <!-- ★ msg-20261224-011 (AC1): 拆成【剧集风格】/【角色风格】两个入口, 各管各的信息
+           （原来一个『编辑风格』把视觉风格 + 角色美学塞一起 ⇒ 下面的角色美学够不着） -->
+      <button class="btn" @click="openEditStyle" title="编辑剧集视觉风格（画风）" style="margin-right:8px">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
         </svg>
-        编辑风格
+        剧集风格
+      </button>
+      <button class="btn" @click="openEditAesthetic" title="编辑角色美学（档位 / 中文微调 / 实例图）" style="margin-right:8px">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>
+        </svg>
+        角色风格
       </button>
       <button class="btn btn-primary" @click="openAddEpisode">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -217,7 +225,9 @@
     </div>
   </div>
 
-    <!-- Edit Style Dialog (2026-09-23 PM msg-20260923-002 fix #2) -->
+    <!-- ★ msg-20261224-011: 剧集风格 / 角色风格 两个独立弹窗（各管各的信息） -->
+
+    <!-- 剧集风格弹窗：只装视觉风格（画风下拉 + 当前画风预览 + 画风样例网格），不含角色美学 -->
     <div v-if="editStyle" class="dialog-mask" @click.self="editStyle = false">
       <div class="dialog card">
         <div class="dialog-header">
@@ -226,8 +236,8 @@
               <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
             </svg>
           </div>
-          <h2 class="dialog-title">编辑剧集风格</h2>
-          <p class="dialog-desc">视觉风格 + 角色美学两个维度独立控制</p>
+          <h2 class="dialog-title">剧集风格</h2>
+          <p class="dialog-desc">视觉风格（画风）一个维度</p>
         </div>
         <form @submit.prevent="saveStyle" class="dialog-form">
           <label class="field">
@@ -242,7 +252,8 @@
               @error="markThumbFailed(editForm.style)"
             />
             <p v-else-if="editForm.style" class="dim" style="font-size:11px; margin:4px 0 0">该画风暂无样例图</p>
-            <!-- ★ msg-20261207-026 C2: 全部画风样例图并排对照 (外链失效 → 该张降级占位) -->
+            <!-- ★ msg-20261207-026 C2: 全部画风样例图并排对照 (外链失效 → 该张降级占位)
+                 ★ msg-20261224-011 (AC6): 用法不变（选中即预览 + 网格自身可滚） -->
             <div class="style-gallery">
               <div
                 v-for="p in stylePresets"
@@ -262,12 +273,37 @@
               </div>
             </div>
           </label>
+          <div class="dialog-actions">
+            <button type="button" class="btn" @click="editStyle = false">取消</button>
+            <button type="submit" class="btn btn-primary" :disabled="savingStyle">
+              {{ savingStyle ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 角色风格弹窗：只装角色美学（档位 + 8 格实例图 + 中文微调 + 冲突警告 + 降权提示 + 最终拼接预览 + 重新翻译），
+         ★ 不含画风样例网格；副标题保留『角色美学』字样 -->
+    <div v-if="editAesthetic" class="dialog-mask" @click.self="editAesthetic = false">
+      <div class="dialog card">
+        <div class="dialog-header">
+          <div class="dialog-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>
+            </svg>
+          </div>
+          <h2 class="dialog-title">角色风格</h2>
+          <p class="dialog-desc">角色美学：档位 / 中文微调 / 实例图</p>
+        </div>
+        <form @submit.prevent="saveAesthetic" class="dialog-form">
           <label class="field">
             <span class="field-label">角色美学</span>
             <BaseSelect v-model="editForm.character_aesthetic_v2" :options="aestheticOptions" placeholder="选择角色美学" searchable />
             <!-- ★ msg-20261224-009 (AC7): 角色美学实例图位 —— 4 档 × 男女 = 8 张
-                 (007 留的占位接上了; 图由用户点下面的按钮生成 ⇒ 扣费归用户) -->
-            <div class="style-gallery">
+                 (007 留的占位接上了; 图由用户点下面的按钮生成 ⇒ 扣费归用户)
+                 ★ msg-20261224-011 (AC5): 改成 4 列 × 2 行（每格更大、档位名可读、一屏可见 8 张, 不再挤成 6+2 藏进 300px 容器） -->
+            <div class="aesthetic-thumb-grid">
               <div v-for="cell in aestheticThumbCells" :key="cell.key" class="style-gallery-item">
                 <img
                   v-if="cell.url"
@@ -317,7 +353,7 @@
             <p class="dim" style="font-size:11px; margin:4px 0 0">最终拼接：{{ preview?.finalComposition || '（无）' }}</p>
           </label>
           <div class="dialog-actions">
-            <button type="button" class="btn" @click="editStyle = false">取消</button>
+            <button type="button" class="btn" @click="editAesthetic = false">取消</button>
             <button type="submit" class="btn btn-primary" :disabled="savingStyle">
               {{ savingStyle ? '保存中…' : '保存' }}
             </button>
@@ -352,6 +388,8 @@ const addDialog = ref(false)
 const creatingEpisode = ref(false)
 // 2026-09-23 PM msg-20260923-002 fix #2: 编辑剧集风格 (visual + character_aesthetic) 状态
 const editStyle = ref(false)
+// ★ msg-20261224-011: 角色风格是【另一个弹窗】(与剧集风格各管各的信息)
+const editAesthetic = ref(false)
 const savingStyle = ref(false)
 const editForm = ref({
   style: '',
@@ -535,10 +573,8 @@ async function loadConfigs() {
 }
 
 // 2026-09-23 PM msg-20260923-002 fix #2: 打开编辑风格弹窗
-async function openEditStyle() {
-  editStyle.value = true
-  // ★ msg-20261224-007: 先取后端的选项 + 该剧当前状态 (档位 / note / 已生效译文 / 已替代维度)
-  try { await loadAesthetics({ dramaId }) } catch { /* 取不到就用空列表 */ }
+/** ★ msg-20261224-011: 两个弹窗共用一份表单状态 */
+function fillEditForm() {
   editForm.value = {
     style: drama.value?.style || '',
     // 生效档位: v2 有值 ⇒ v2; 否则后端算出的生效档位 (旧列 → neutral)
@@ -546,27 +582,60 @@ async function openEditStyle() {
     character_aesthetic_note: drama.value?.character_aesthetic_note || drama.value?.characterAestheticNote || dramaState.value?.noteRaw || '',
     character_aesthetic_replaced_dims: [...(dramaState.value?.replacedDims || [])],
   }
+}
+
+async function openEditStyle() {
+  editStyle.value = true
+  // ★ msg-20261224-007: 先取后端的选项 + 该剧当前状态 (档位 / note / 已生效译文 / 已替代维度)
+  try { await loadAesthetics({ dramaId }) } catch { /* 取不到就用空列表 */ }
+  fillEditForm()
+}
+
+/** ★ msg-20261224-011: 角色风格弹窗 —— 只管角色美学那半 */
+async function openEditAesthetic() {
+  editAesthetic.value = true
+  try { await loadAesthetics({ dramaId }) } catch { /* 取不到就用空列表 */ }
+  fillEditForm()
   await refreshAestheticPreview()
+  await loadAestheticThumbs()
 }
 
 async function saveStyle() {
   if (savingStyle.value) return
   savingStyle.value = true
   try {
+    // ★ msg-20261224-011: 剧集风格弹窗【只存画风】; 角色美学那半由角色风格弹窗存
     await dramaAPI.update(dramaId, {
       style: editForm.value.style || null,
+    })
+    // 更新本地 drama (snake_case from server)
+    drama.value.style = editForm.value.style || ''
+    toast.success('剧集风格已保存')
+    editStyle.value = false
+    await load()  // 重新拉取 drama 数据以保证 character_aesthetic 等字段刷新
+  } catch (e) {
+    toast.error(e?.message || '保存失败')
+  } finally {
+    savingStyle.value = false
+  }
+}
+
+/** ★ msg-20261224-011: 角色风格弹窗的保存 —— 只存角色美学那半（007-009 的字段与请求体一字未改） */
+async function saveAesthetic() {
+  if (savingStyle.value) return
+  savingStyle.value = true
+  try {
+    await dramaAPI.update(dramaId, {
       // ★ msg-20261224-007: 档位写 v2 列 (旧列保留 ⇒ 用户改主意还能回退)
       character_aesthetic_v2: editForm.value.character_aesthetic_v2 || null,
       character_aesthetic_note: editForm.value.character_aesthetic_note || null,
       character_aesthetic_replaced_dims: editForm.value.character_aesthetic_replaced_dims || [],
     })
-    // 更新本地 drama (snake_case from server)
-    drama.value.style = editForm.value.style || ''
     drama.value.character_aesthetic_v2 = editForm.value.character_aesthetic_v2 || null
     drama.value.character_aesthetic_note = editForm.value.character_aesthetic_note || null
-    toast.success('剧集风格已保存（微调译文后台翻好后才生效）')
-    editStyle.value = false
-    await load()  // 重新拉取 drama 数据以保证 character_aesthetic 等字段刷新
+    toast.success('角色风格已保存（微调译文后台翻好后才生效）')
+    editAesthetic.value = false
+    await load()
   } catch (e) {
     toast.error(e?.message || '保存失败')
   } finally {
@@ -832,10 +901,33 @@ onMounted(() => { load(); loadConfigs() })
     radial-gradient(circle at top left, rgba(122,167,255,0.14), transparent 34%),
     radial-gradient(circle at top right, rgba(76,125,255,0.08), transparent 26%),
     linear-gradient(180deg, rgba(255,255,255,0.98), rgba(242,247,255,0.92));
-  overflow: hidden;
+  /* ★ msg-20261224-011 (AC4): 原来这里会【把超出部分直接裁掉】485px 且整条祖先链无任何可滚层
+     ⇒ 角色美学整块既看不见也够不着。现在卡片自己可滚（兜底），表单体也自带可滚层（头/尾固定）。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid rgba(27, 41, 64, 0.08);
   box-shadow: 0 22px 52px rgba(32, 48, 77, 0.14), 0 8px 18px rgba(32, 48, 77, 0.08);
 }
+
+/* ★ msg-20261224-011 (AC4): 表单体 = 可滚层（内容超高时滚到底, 头尾按钮仍可见） */
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* ★ msg-20261224-011 (AC5): 角色美学实例图 4 列 × 2 行（每格更大、档位名可读、一屏可见 8 张） */
+.aesthetic-thumb-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+}
+.aesthetic-thumb-grid .style-gallery-name { font-size: 12px; opacity: 0.92; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .dialog-head-copy { display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
 .dialog-kicker {
