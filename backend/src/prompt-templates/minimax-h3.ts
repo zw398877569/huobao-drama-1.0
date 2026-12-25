@@ -634,7 +634,7 @@ function validateH3Assembled(input: AssembleInput, output: AssembleOutput): stri
  *
  * 【为什么机械校验】(PM 单 msg-20261213-008)
  *   运镜与字段的绑定、时间轴分段、标记齐全, 都能【机械判定】⇒ 不依赖人眼, 也不指望 LLM 每次写对。
- *   实测 ep41 镜18: movement=推 却写 'The camera looks upward' ⇒ 字段与文本打架, 用户实机才发现。
+ *   实测某一镜: movement=推 却写 'The camera looks upward' ⇒ 字段与文本打架, 用户实机才发现。
  *
  * 【口径】
  *   AC2 运镜一致性: prompt 里出现的运镜词必须与本镜 movement 字段同族;

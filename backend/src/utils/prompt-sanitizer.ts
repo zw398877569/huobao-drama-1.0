@@ -326,7 +326,7 @@ const KIND_INSTRUCTIONS: Record<ImagePromptKind, string[]> = {
     '   长度不够时先砍版式说明, 背景约束和角色外貌不能砍.',
   ],
   // ★ msg-20261208-036 (AC2): 道具参考图 —— 【干净的单个道具】, 不带人 / 不带手。
-  //   现象 (drama 33 ep40, props 111/112/113): 折扇/更灯/梆子三张道具参考图带出了完整人物
+  //   现象 (drama 33, props 111/112/113): 折扇/更灯/梆子三张道具参考图带出了完整人物
   //   (prompt 原文: 'gripped tightly in a slender hand' / 'held and struck' / 'swinging on a shoulder pole')
   //   ⇒ 道具图是【镜级道具关联 → 镜头参考图注入】的上游 ⇒ 带人 = 把一个人带进镜头画面。
   prop: [

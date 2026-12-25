@@ -118,7 +118,7 @@ function resolveEpisodeLockedImageConfigId(storyboardId?: number): number | null
  * ★ msg-20261211-008: prompt 语言出口统一英文 —— 【落库前】翻译。
  *
  * 【为什么】改前库里存的是【中文 rewrite 原文】（英文只活在 worker 的内存里）：
- *   生产 ep40 实测 75 条生图记录里有 5 条落库 prompt 正文是中文
+ *   生产实测 75 条生图记录里有 5 条落库 prompt 正文是中文
  *   （image_generations 912/914/921/964/970）⇒ 同一集里有的帧正文是中文、有的帧是英文，
  *   038 的 prompt 查看/编辑框显示的就是落库这一份。
  * ★ 口径: 中文只在【内部/诊断】用途（flow-log 里留原文），落库的与送模型的都必须是英文。
@@ -351,7 +351,7 @@ async function processImageGeneration(id: number, config: AIConfig) {
     //     会把『画皮女』洗成普通人, 语义就错了)。
     let archiveSection = ''
     // ★ msg-20261210-047 (AC5): 扩展到【任何带 characterId 的生图】——
-    //   镜头图也会复述角色档案的措辞 (实测 ep40 镜27 尾帧 id=969 moderation_blocked),
+    //   镜头图也会复述角色档案的措辞 (实测某次生图的尾帧 moderation_blocked),
     //   被拒时同样要告诉用户【是档案的哪一段】。
     if (isModeration && record?.characterId) {
       try {

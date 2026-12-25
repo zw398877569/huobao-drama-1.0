@@ -7,13 +7,13 @@
  *   ② 而整集拆解产出的绝大多数分镜, 运镜只是一句从句修饰
  *      (如『the camera slowly pushes toward a worn hide…』) ⇒ 没有时间轴分段、没有运镜终点
  *      ⇒ 运镜效果丢失、被模型自行发挥。
- *   ③ 现状整集产物里 `<n>` 时间戳分段与 `<location>` 标记【普遍缺失】(ep41 32 镜全缺)。
+ *   ③ 现状整集产物里 `<n>` 时间戳分段与 `<location>` 标记【普遍缺失】(某次整集拆解的 32 镜全缺)。
  *
  * 【根因 (DEV 复核后定 —— PM 单未写根因与修法)]
  *   两条路径产出 prompt 的机制不同:
  *     · agent 路径 = 代码层拼装 (duration → 每 3 秒一段 `<n>0-3s</n>`, 五维全从字段映射) ⇒ 天然一致;
  *     · planner/H3 路径 = LLM 自由文本 (detailed_description) ⇒ 运镜只是从句、无分段、字段与文本可能打架
- *       (实测 ep41 镜18: movement=推 却写 'The camera looks upward')。
+ *       (实测某一镜: movement=推 却写 'The camera looks upward')。
  *   ⇒ 治本 = 把【分段 + 五维 + 标记】做成【代码层可机械校验的产物】, 而不是指望 LLM 每次写对。
  *
  * 【口径 (DEV 复核后定, 与现行 skill 对齐 —— backend/src/agents/index.ts「七、image_prompt / video_prompt 写作规范」)]

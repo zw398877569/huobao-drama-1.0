@@ -238,7 +238,7 @@ export function scaleShotDurations(
  *     · agent 路径 (单镜重新生成 storyboard-tools.ts) = 五因子估算 → clamp[4,15];
  *     · planner 路径 (整集拆解) = 五因子估算 (applyDurationPolicy 阶段1) 【之后又被 spec §5 覆盖】
  *       ⇒ spec §5 的单镜时长是【纯台词驱动】clamp(台词floor, 4, 12), 完全不看景别/密度/运镜
- *       ⇒ 同一镜两条路径算出不同秒数 (ep41 镜13: 全景+固定+low, 五因子应 ~8s, 实际落成 2s)。
+ *       ⇒ 同一镜两条路径算出不同秒数 (某一镜: 全景+固定+low, 五因子应 ~8s, 实际落成 2s)。
  *   ★ 另外取值域有两处缺口 (已修, 见 constants/shot-type-baseline.ts):
  *     景别查表键是 'WS_全景' 而生产值是 '全景' ⇒ 长期走 MS fallback;
  *     运镜速度键是 '缓慢' 而生产值是 '缓慢推镜' ⇒ 长期走 fallback 1.0。

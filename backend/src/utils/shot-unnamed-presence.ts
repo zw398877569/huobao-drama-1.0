@@ -2,7 +2,7 @@
  * ★ msg-20261213-007 —— 分镜里【不写角色名的可见身影指代】的机械判定 (纯函数 · 零 import · 零 DB · 零网络 · 零 LLM)
  *
  * 【为什么需要】(PM 单 msg-20261213-007; 生产库只读证据)
- *   ep41 镜5: description『王生从灰砖墙根探出半个身子…盯住【前方背影】…』,
+ *   某镜: description『王生从灰砖墙根探出半个身子…盯住【前方背影】…』,
  *            image_prompt_plot_state『王生握着折扇离开墙根，压低脚步跟在【女子】身后』
  *            ⇒ 全篇没有『画皮女』三个字 ⇒ storyboard_characters 只有 {95 王生}
  *            ⇒ 她的形象图没挂 (首帧 refs 里没有她)、视频 subject_definitions 里也没有她。

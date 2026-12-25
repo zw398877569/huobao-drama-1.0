@@ -4,9 +4,9 @@
  * 【为什么单独抽一份】(msg-20261213-008)
  *   现状: 五维映射表 (H3_SHOT_TYPE_MAP / H3_MOVEMENT_MAP / H3_ANGLE_MAP / H3_FOCAL_BY_SHOT /
  *   H3_DEPTH_BY_SHOT) 写死在 backend/src/agents/tools/storyboard-tools.ts 里, 只有 agent 路径用得到;
- *   planner/H3 路径 (整集拆解, 实际产出 ep41 32 镜的那条) 拿不到 ⇒ 无法【机械校验】运镜与字段是否一致。
+ *   planner/H3 路径 (整集拆解, 实际产出 32 镜的那条) 拿不到 ⇒ 无法【机械校验】运镜与字段是否一致。
  *   ★ 另有一处取值域缺口: 既有映射表覆盖不到生产库里的真实值 ——
- *     ep41 实测 movement 有『推』『跟』『缓慢推镜』:
+ *     实测 movement 有『推』『跟』『缓慢推镜』:
  *       · 『跟』    → 既有表【没有】⇒ 静默退化成 static (运镜直接丢了)
  *       · 『缓慢推镜』→ 既有表【没有】(只有『推镜』) ⇒ 同样退化成 static
  *     ⇒ AC2 的机械校验若照抄既有表, 会把『退化成 static』当成合法值, 校验形同虚设。

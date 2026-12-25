@@ -138,7 +138,7 @@ export interface SpecShot {
    *   ★ 由调用方 (planner) 用统一入口 resolveShotDurationSec() 预先算好传进来 ——
    *     本模块保持纯函数 (不查 DB / 不依赖 intent_template), 两路径共用同一把尺子。
    *   ★ 作用: 单镜时长下限从【纯台词 floor】抬到【台词 floor 与五因子估算的较大者】——
-   *     修 ep41 镜13 (全景+固定+low, 五因子 ~8s 却落成 2s) 这类【整集镜长集体偏短】。
+   *     修某一镜 (全景+固定+low, 五因子 ~8s 却落成 2s) 这类【整集镜长集体偏短】。
    */
   durationFloor?: number
   /** 是不是过渡镜 (过渡镜不进 Σ) */

@@ -2,7 +2,7 @@
  * ★ msg-20261211-003 —— 视频 prompt 的【主体声明段 (subject_definitions)】按本镜实际出镜生成
  *
  * 【现象】(PM 单 msg-20261211-003; 证据 handoff/提示词拆解优化清单-20261211.md §②-1 / §③-3)
- *   ep40 有 9 镜【画面无人】却声明了人物主体（含绿脸女鬼）：
+ *   某次生图里有 9 镜【画面无人】却声明了人物主体（含绿脸女鬼）：
  *   镜1、2、15、18、19、20、21、24、25。
  *   实测镜1 的视频 prompt 开头:
  *     subject_definitions: <Subject 1> is the young female figure whose true appearance is a

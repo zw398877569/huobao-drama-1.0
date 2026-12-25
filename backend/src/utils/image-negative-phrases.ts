@@ -8,10 +8,10 @@
  *   ① 反向清单型措辞 (no people / no characters / no human figures / no silhouettes /
  *      no human body parts / no text / no watermark …) 被写进了【正向 prompt】——
  *      在正向通道里反复向模型提及【被排除的对象】。
- *      实测: drama 33 ep40 镜 #01 的 prompt 明写 'no people', 画面却出了一张完整鬼脸。
+ *      实测: drama 33 某镜的 prompt 明写 'no people', 画面却出了一张完整鬼脸。
  *   ② 道具档案里的【用途 / 剧情经过】描述被当成画面内容进了道具图 prompt
  *      ⇒ 道具『羊毫彩笔』(props id=108) 的参考图里画出了一张人脸
- *      ⇒ 引用该道具图的镜头再把脸带进画面 (ep40 镜 #01 / #02)。
+ *      ⇒ 引用该道具图的镜头再把脸带进画面 (某两镜)。
  *
  * 【两条独立的出口】
  *   - stripNegativeListPhrases()   —— 通用: 剥正向 prompt 里的反向清单型措辞 (阴性清单)

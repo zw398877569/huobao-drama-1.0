@@ -320,7 +320,7 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
   },
   // ★ msg-20261210-047 (AC5): 【档案恐怖面貌】类别 ——
   //   角色档案里写死的『翠色鬼脸 / 满口锯齿状尖牙 / 獠牙 / 血口』这类措辞,
-  //   被镜头图的 prompt 复述后会触发内容策略 (实测 ep40 镜27 尾帧 id=969 moderation_blocked)。
+  //   被镜头图的 prompt 复述后会触发内容策略 (实测某次生图的尾帧 moderation_blocked)。
   //   ★ 命中时按既有规矩自动软化重试【最多 1 次】(MAX_MODERATION_RETRIES 不变)。
   //   ★ 替换文本保留画面信息 (仍是『有尖牙/有暗色面部』), 只去掉触发审核的直白措辞。
   //   ★ 用 patterns 通道 (中文措辞不能用 terms 的 \b 词边界匹配)。
@@ -330,7 +330,7 @@ export const HORROR_CONCEPT_SOFTEN_RULES: SoftenRule[] = [
     label: '档案恐怖面貌',
     patterns: [
       // ★ 英文形态 —— ★ 软化作用在【送模型的最终 prompt】上(那是英文), 档案里的中文措辞
-      //   已被翻译成英文 ⇒ 词表必须命中英文形态才有用 (实测 ep40 镜27 尾帧 id=969:
+      //   已被翻译成英文 ⇒ 词表必须命中英文形态才有用 (实测某次生图的尾帧:
       //   触发审核的是 'true face greenish' / 'skin resembling wet blue cloth')。
       //   ★ 【不碰 'jagged pointed teeth'】—— msg-20261208-037 的 AC1 明确要求软化后仍保留
       //     『尖牙』这个画面信息 (尖牙 + 暗色痕迹) ⇒ 这里换了会把它洗成普通牙, 语义就错了。

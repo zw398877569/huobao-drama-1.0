@@ -21,9 +21,9 @@
  *   ③ 无出镜角色 或 本镜运镜属于『固定』类
  *   ★ 不许只看『有无角色』: 镜5 (跟镜 + 有角色 + 有对白) 必须判成【非静镜】。
  *   ★ 口径落点 (PM 现象① 的原文『无人物无动作』): ① 的『可见运动』= 【画面里没有东西在动】,
- *     镜头自己的推/拉/摇不算『画面里的动作』⇒ ep41 镜2 (缓慢推镜/无人物/无动作) 判【静镜】
+ *     镜头自己的推/拉/摇不算『画面里的动作』⇒ 某一镜 (缓慢推镜/无人物/无动作) 判【静镜】
  *     ⇒ 它的首尾帧必然几乎一样 ⇒ 改成只给首帧 (AC1 的机制: 别给模型两张一样的图让它编动作)。
- *     而 ep41 镜21 (固定机位但笔尖在动) / 镜9 (门在开合) 靠【文本动作线索】判成非静镜 ⇒ 仍走首尾帧。
+ *     而另两镜 (固定机位但笔尖在动 / 门在开合) 靠【文本动作线索】判成非静镜 ⇒ 仍走首尾帧。
  *   ★ 字段缺了 ⇒ 判不了 ⇒ 一律按【非静镜】处理 (保守: 判不出来就不改现有行为)。
  *   ★ PM 2026-12-14 追加口径 (qa-20261214-002): movement 为 undefined / null / 空串 /
  *     【无法识别的运镜】(如 '摇') ⇒ 一律按【判不了 ⇒ 非静镜】处理, 并在 missing[] 里记 movement;
@@ -74,7 +74,7 @@ const MOVEMENT_SPEED_PREFIXES = ['缓慢地', '缓慢', '快速', '轻微地', '
  *   ⇒ 认不出来的一律按【判不了 ⇒ 非静镜】处理 (保守方向, 与『字段没给 ⇒ 判不了』一致)。
  *
  * ★ MOVEMENT_FAMILY_MAP 的词表内容不在本单范围 (扩表 = 口径变更, 交 PM 拍板):
- *   ep41 现存 '摇' 这种值查不到 ⇒ 按判不了处理 (那两镜本来就因有角色/有对白判非静镜, 结论不变)。
+ *   现存 '摇' 这种值查不到 ⇒ 按判不了处理 (那两镜本来就因有角色/有对白判非静镜, 结论不变)。
  */
 export function resolveMovementKnown(movement: string | null | undefined): { known: boolean; family: CameraFamily } {
   const raw = String(movement ?? '').trim()
@@ -132,7 +132,7 @@ export const FRAME_DIFFERENCE_SENTENCE =
  * ★ 保守口径: 命中任意一个 ⇒ 判成【有可见运动】⇒ 不是静镜 (宁可保留首尾帧, 也不要把会动的镜砍成单图)。
  * ★ 刻意【不含】的词: remain/still/wait/hang/approach/enter/arrive/appear/complete/lit/brush/画/写/闪
  *   —— 它们描述的是【静止状态】、名词(画笔/画皮女/画面)、或【别的镜/下一镜】的事
- *   (ep41 镜7『remains still as the next character approaches』、镜22『The broken brushes …』),
+ *   (某镜『remains still as the next character approaches』、另一镜『The broken brushes …』),
  *   命中它们会把真空镜误判成会动的镜。
  */
 const MOTION_SIGNAL_EN_RE = new RegExp(
