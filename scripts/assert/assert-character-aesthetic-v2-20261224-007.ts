@@ -99,8 +99,18 @@ check('AC2 ① 不写发色 / 瞳色',
   !/\b(hair|colou?r|blonde|brunette|brown hair|black hair|eyes? colour?|iris|pupil)\b/i.test(ANGULAR), ANGULAR)
 check('AC2 ② 不写年龄数字',
   !/\b(age|aged|years? old|young|elderly|teen|child)\b/i.test(ANGULAR) && !/\d/.test(ANGULAR), ANGULAR)
-check('AC2 ③ 不与 face 维同义 (不定义骨相形状)',
-  !/\b(bone structure|cheekbone|cheek bones|face shape|facial features|jawline|square jaw|high cheekbones|facial bone)\b/i.test(ANGULAR), ANGULAR)
+// ★ msg-20261224-008 (AC4): 形状·结构词黑名单【加固】—— 007 的版本只拦了 bone structure /
+//   cheekbone / face shape / jawline 一类, 把 contours / outline / silhouette / relief / structure
+//   漏过去了 ⇒ 第 1 句的 contours / sculptural relief 混过机械校验。
+//   ⇒ 这里把【定义形状·骨相·结构】的同类词全列上, 并加一条【hint 不许承诺骨相/气质】的断言。
+const SHAPE_WORDS = [
+  'contour', 'outline', 'silhouette', 'relief', 'structure', 'sculptural', 'shape', 'shaped',
+  'bone', 'jawline', 'jaw line', 'cheekbone', 'cheek bone', 'angular jaw', 'square jaw',
+  'facial features', 'facial bone', 'profile',
+]
+const shapeHits = SHAPE_WORDS.filter(w => ANGULAR.toLowerCase().includes(w))
+check('AC2 ③ 不与 face 维同义 (一个形状/骨相/结构词都不出现)',
+  shapeHits.length === 0, { shapeHits, ANGULAR })
 check('AC2 ④ ≤3 句', sentences.length <= 3, sentences.length)
 check('AC2 ④ 一句一维 (每句都对应一个维度, 且维度不重复)',
   sentences.length === getCharacterAestheticOption('angular-sharp')!.dimensions.length
@@ -113,6 +123,20 @@ check('AC2 ⑤ 不含否定句',
   !/\b(no|not|without|avoid|never)\b/i.test(ANGULAR), ANGULAR)
 check('AC2 新档每个维度句都能在 token 里逐字找到 (降权才删得动)',
   getCharacterAestheticOption('angular-sharp')!.dimensions.every(d => ANGULAR.includes(d.sentence)))
+
+// ★ msg-20261224-008 (AC2/AC3): hint 口径 —— 不承诺骨相 / 不含气质情绪词 / 写明两个维度
+const ANGULAR_HINT = getCharacterAestheticOption('angular-sharp')!.hint || ''
+check('AC2 hint 不承诺骨相、也不含气质/情绪词 (C6⑤ + 008 裁决)',
+  !/(骨相|气质|冷硬|情绪|氛围|性感|冷艳|英气|狠戾)/.test(ANGULAR_HINT), ANGULAR_HINT)
+check('AC3 hint 写明该档同时含【棱角】与【粗粝质感】两个维度',
+  ANGULAR_HINT.includes('棱角') && ANGULAR_HINT.includes('粗粝'), ANGULAR_HINT)
+check('AC2 hint 只讲渲染/质感层面 (有渲染或质感类措辞)',
+  /(渲染|光影|质感|材质|影调)/.test(ANGULAR_HINT), ANGULAR_HINT)
+check('AC3 label 保持『棱角硬朗』+ 维度映射仍是 棱角→句1 / 粗粝→句2',
+  getCharacterAestheticOption('angular-sharp')!.label === '棱角硬朗'
+  && getCharacterAestheticOption('angular-sharp')!.dimensions.map(d => d.dim).join(',') === 'angular,rugged')
+check('AC3 第 1 句只讲渲染与光影 (不定义形状) —— 后端不再出现 contours / relief 这类词',
+  !/(contour|outline|silhouette|relief|structure|sculptural)/i.test(ANGULAR))
 
 // ══════════════════════════════════════════════════════════════════════════
 // [C] AC5 · 解析顺序: v2 → 旧列 → neutral (存量零回归)

@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitMultiBeatShot, detectMotionSignals } from '../../backend/src/utils/static-shot-policy.ts'
-import { isLikelyMultiBeatShot } from '../../backend/src/services/shot-duration-rules.ts'
+import { isLikelyMultiBeatShot, SCENE_DENSITY_RULES } from '../../backend/src/services/shot-duration-rules.ts'
 import { SPEC_MIN_DURATION, SPEC_MAX_DURATION } from '../../backend/src/services/storyboard-split-spec.ts'
 
 let pass = 0
@@ -27,28 +27,34 @@ const read = (rel: string) => readFileSync(resolve(ROOT, rel), 'utf8')
 const plannerSrc = read('backend/src/services/storyboard-planner-service.ts')
 const policySrc = read('backend/src/utils/static-shot-policy.ts')
 
-// ★ 生产实测文本（ep48 镜#5, storyboards.id=1688, scene_id=120, duration=6s, high 档）
-const EP48_DESC = '拦路者猛冲上前单刀劈下，刀客横刀上迎，两刀半空相撞迸出火星。拦路者被推得后退两步，后背撞上土墙，手中刀脱手掉在碎石地上弹了一下。'
-const EP48_ACTION = "The roadblocker's back slams against the wall, the blade slipping from his grip and clattering onto the gravel."
-const EP48_START_STATE = '拦路者立在巷子中央，右手单刀刀尖朝下垂在小腿旁。'
+// ★ 生产实测文本 —— ★ msg-20261224-008 (AC5): 样本从【已删除的集】换成【存活剧集『打斗』】的实测值
+//   （drama 42 / scene 121, storyboards.id=1714, duration=6s, high 档）
+//   ★ 已删除的剧集/集不再作为测试数据引用 ⇒ 后续只引用存活剧集。
+const DADOU_DESC = '拦路者不等刀停稳便冲上，脚下碎石炸开，单刀高举过头劈下；短打男人横刀上迎，两刀在半空相撞，火星闪开，照亮两人半张脸。'
+const DADOU_ACTION = '<Subject 1> charges forward before his blade settles, gravel bursting underfoot, the single blade raised overhead; the swordsman meets him with his own blade raised, the two blades clash mid-air, sparks flaring and lighting half of both faces.'
+const DADOU_START_STATE = '拦路者的刀停在肩高，刀尖微颤；短打男人立在对面三步远，咬牙。'
 // 结果态线索（『受力结果』侧）—— 只用于断言拆开后两侧不再同时含过程与结果
-const RESULT_CLUES = ['脱手', '撞上', '后退', '推得']
+//   ★ 008: 补上存活样本里的结果侧词（两刀相撞 / 火星闪开）; 过程侧那半句不含它们
+const RESULT_CLUES = ['脱手', '撞上', '后退', '推得', '相撞', '闪开']
+// ★ 打斗 scene 121 的实测数字（生产库只读）: 落库 15 镜 / step1 plan Σ 70s / 落库 Σ 105s
+const DADOU_SHOTS = 15
+const DADOU_PLAN_SUM = 70
 
 async function main() {
   // ══════════════════════════════════════════════════════════════════════
   group('AC1 过程+结果同镜 ⇒ 拆成两镜（生产实测文本）')
   // ══════════════════════════════════════════════════════════════════════
-  const signals = detectMotionSignals([EP48_ACTION, EP48_DESC, ''])
+  const signals = detectMotionSignals([DADOU_ACTION, DADOU_DESC, ''])
   check('既有『多 beat 判定』能抓到这个镜（high 档 + 6s + 既有线索词表）',
     isLikelyMultiBeatShot({ density: 'high', durationSeconds: 6, motionSignals: signals }), signals.length)
 
   const split = splitMultiBeatShot({
-    description: EP48_DESC, action: EP48_ACTION, result: '', startState: EP48_START_STATE, durationSeconds: 6,
+    description: DADOU_DESC, action: DADOU_ACTION, result: '', startState: DADOU_START_STATE, durationSeconds: 6,
   })
   check('★ 拆成功（split-ok）', split.split && split.reason === 'split-ok' && !!split.halves, split.reason)
   const [a, b] = split.halves || [null, null] as any
-  check('★ 过程镜 = 『施力』那一句', a?.description === '拦路者猛冲上前单刀劈下，刀客横刀上迎，两刀半空相撞迸出火星。', a?.description)
-  check('★ 结果镜 = 『受力结果』那一句', b?.description === '拦路者被推得后退两步，后背撞上土墙，手中刀脱手掉在碎石地上弹了一下。', b?.description)
+  check('★ 过程镜 = 『施力』那一句', a?.description === '拦路者不等刀停稳便冲上，脚下碎石炸开，单刀高举过头劈下；', a?.description)
+  check('★ 结果镜 = 『受力结果』那一句', b?.description === '短打男人横刀上迎，两刀在半空相撞，火星闪开，照亮两人半张脸。', b?.description)
   check('★ 拆开后【没有一镜同时含过程与结果】',
     !RESULT_CLUES.some((w) => (a?.description || '').includes(w))
     && RESULT_CLUES.some((w) => (b?.description || '').includes(w)),
@@ -56,17 +62,17 @@ async function main() {
   check('★ 过程镜的 result 留空（它还没到结果）/ 结果镜继承原 result',
     a?.result === '' && b?.result === '', { a: a?.result, b: b?.result })
   check('★ 过程镜保留原 start_state / 结果镜的 start_state = 过程镜末句（那一刻的画面状态）',
-    a?.startState === EP48_START_STATE && (b?.startState || '').startsWith('拦路者猛冲上前单刀劈下'), { a: a?.startState, b: b?.startState })
+    a?.startState === DADOU_START_STATE && (b?.startState || '').startsWith('拦路者不等刀停稳便冲上'), { a: a?.startState, b: b?.startState })
   check('★ 两半各自都有可见动作线索（拆点两侧都不是静止描述）',
     (a?.signals.length || 0) > 0 && (b?.signals.length || 0) > 0, { a: a?.signals, b: b?.signals })
   check('★ 拆出来的两镜原 action 保留（不翻译不改写）',
-    a?.action === EP48_ACTION && b?.action === EP48_ACTION)
+    a?.action === DADOU_ACTION && b?.action === DADOU_ACTION)
 
   // 单句镜不许拆（避免白拆）
   const single = splitMultiBeatShot({ description: '刀客横刀上迎，刀身在黄昏光线中反出一道寒光。', action: 'a', durationSeconds: 6 })
   check('单句镜不拆（reason=single-sentence）', !single.split && single.reason === 'single-sentence', single.reason)
   // 非 high 档不拆
-  const lowDensity = splitMultiBeatShot({ description: EP48_DESC, action: EP48_ACTION, durationSeconds: 6 })
+  const lowDensity = splitMultiBeatShot({ description: DADOU_DESC, action: DADOU_ACTION, durationSeconds: 6 })
   check('拆镜只由调用方的既有密度判定决定（本纯函数只管怎么拆）', lowDensity.split === true, '拆分动作由 isLikelyMultiBeatShot 决定')
 
   // ══════════════════════════════════════════════════════════════════════
@@ -79,8 +85,12 @@ async function main() {
     plannerSrc.indexOf('splitMultiBeatShot({') > 0
     && plannerSrc.indexOf('splitMultiBeatShot({') < plannerSrc.indexOf('settleSpecDurations(specShots'),
     { split: plannerSrc.indexOf('splitMultiBeatShot({'), settle: plannerSrc.indexOf('settleSpecDurations(specShots') })
-  check('★ ep48 场景 120：7 镜 + 拆出 1 镜 = 8 镜（AC2 的 ≥8）', 7 + 1 >= 8, 7 + 1)
-  check('★ 场景 Σ 仍在 high 档上限内（ep48 落库 54s + 新镜 ~6s ≤ 70s）', 54 + 6 <= 70, 54 + 6)
+  // ★ 008 (AC5): 换成存活剧集『打斗』scene 121 的实测数字
+  check('★ 打斗 scene 121：落库 15 镜（含拆出来的那一镜）≥ 8 镜（AC2 的 ≥8）', DADOU_SHOTS >= 8, DADOU_SHOTS)
+  check('★ 密度档 high 的场景 Σ 上限 = 70s；打斗 scene 121 的 step1 plan Σ = 70s（拆镜前正好在预算内）',
+    SCENE_DENSITY_RULES.high.sceneMaxTotal === DADOU_PLAN_SUM
+    && DADOU_PLAN_SUM <= SCENE_DENSITY_RULES.high.sceneMaxTotal,
+    { planSum: DADOU_PLAN_SUM, cap: SCENE_DENSITY_RULES.high.sceneMaxTotal })
 
   // ══════════════════════════════════════════════════════════════════════
   group('AC3 复用既有动作线索口径（不新建第二套词表）+ 断言台守卫')

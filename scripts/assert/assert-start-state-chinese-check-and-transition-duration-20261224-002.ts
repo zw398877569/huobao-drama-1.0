@@ -32,13 +32,15 @@ function judgeStartState(text: string) {
   return { value: v, hasChinese, length, ok: hasChinese && length <= MAX_START_STATE_LEN }
 }
 
-// ★ 生产实测 (ep48 镜#1 id=1684): start_state 全英文 + 语义漂移
-const EP48_EN = 'A man in dark rough-cloth short garments stands alone in the center of a narrow earthen-walled alley at dusk, his right hand gripping a single-edged blade whose tip points downward beside his calf.'
+// ★ 历史构造样本（来源集已删除）—— start_state 全英文 + 语义漂移
+//   ★ msg-20261224-008 (AC5): 现存剧集的 start_state 全是中文 ⇒ 这条违规样本换不了
+//     ⇒ 保留样本本身, 但去掉集名字样 (已删除的剧集/集不再作为测试数据引用)。
+const LEGACY_EN = 'A man in dark rough-cloth short garments stands alone in the center of a narrow earthen-walled alley at dusk, his right hand gripping a single-edged blade whose tip points downward beside his calf.'
 
 async function main() {
   group('AC1/AC2 start_state 落库前硬校验 (中文 + ≤60 字) + 不静默通过')
   check('校验口径：至少 1 个汉字', judgeStartState('正面一个男人，右手单刀').ok === true)
-  check('校验口径：全英文判不合规', judgeStartState(EP48_EN).ok === false && judgeStartState(EP48_EN).hasChinese === false)
+  check('校验口径：全英文判不合规', judgeStartState(LEGACY_EN).ok === false && judgeStartState(LEGACY_EN).hasChinese === false)
   check('校验口径：中文但超 60 字判不合规', judgeStartState('正'.repeat(61)).ok === false && judgeStartState('正'.repeat(60)).ok === true)
   check('落库前存在该校验（planner 服务里有 start-state-invalid 告警事件）', plannerSrc.includes("'start-state-invalid'"))
   check('告警 meta 含测要的四项：镜号 + 实际值 + 长度 + 语种判定',

@@ -129,17 +129,23 @@ export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
     dimensions: [],
   },
   {
-    // ★ msg-20261224-007 新增第 4 档「棱角硬朗」。
+    // ★ msg-20261224-007 新增第 4 档「棱角硬朗」; ★ msg-20261224-008 改写第 1 句。
     //   C6 五条硬约束: ① 不写发色/瞳色 ② 不写年龄数字 ③ 不与 face 维同义 (只写渲染/材质,
     //   不定义骨相形状 —— 骨相归角色自己的 face 维) ④ ≤3 句且一句一维 ⑤ 不含画风词/情绪气质词/否定句。
+    // ★ 008 修订原因: 第 1 句原来的 contours / sculptural relief 是在【定义形状·骨相】,
+    //   而角色自己的 face 维本来就是骨相 (生产值例: 瘦长脸·颧骨高耸 / 棱角分明的方脸·眉骨突出)
+    //   ⇒ 同一镜里出现两套形状指令 ⇒ 模型行为不可预测。
+    //   ⇒ 按 C6③ + 需求文档 P3 勘误「剧集级 token 只调渲染强度/材质, 不定义形状」改写:
+    //   第 1 句现在只讲【渲染锐度 + 明暗交界 + 影调过渡】, 一个形状/结构词都不出现。
+    //   ★ 维度映射不动: 棱角 → 第 1 句 / 粗粝 → 第 2 句。
     slug: 'angular-sharp',
     label: '棱角硬朗',
-    hint: '硬朗骨相 / 都市悬疑 / 冷硬气质',
-    tokens: 'Hard-edged, crisply rendered contours with strong sculptural relief and sharply defined shadow terminators. A dense, matte surface rendering with pronounced rugged texture and heavy tonal weight.',
+    hint: '棱角光影 + 粗粝质感（含棱角与粗粝质感两个维度，剧级微调可单独降权粗粝那维）',
+    tokens: 'Hard-edged, crisp rendering with sharply defined shadow terminators and clean tonal falloff. A dense, matte surface rendering with pronounced rugged texture and heavy tonal weight.',
     keywords: ['棱角硬朗', '硬朗', '棱角', '硬派', '刚毅', '冷硬', 'angular', 'sharp'],
     conflictWords: ['水彩', 'watercolor', '二次元', 'anime', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
     dimensions: [
-      { dim: 'angular', sentence: 'Hard-edged, crisply rendered contours with strong sculptural relief and sharply defined shadow terminators' },
+      { dim: 'angular', sentence: 'Hard-edged, crisp rendering with sharply defined shadow terminators and clean tonal falloff' },
       { dim: 'rugged', sentence: 'A dense, matte surface rendering with pronounced rugged texture and heavy tonal weight' },
     ],
   },

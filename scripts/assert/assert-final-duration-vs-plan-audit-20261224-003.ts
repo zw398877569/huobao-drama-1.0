@@ -62,11 +62,16 @@ async function main() {
     })())
 
   group('AC4 比值超阈值 ⇒ 产生告警事件（生产实测数字离线算）')
-  check('✓ ep48: plan 37s → 落库 54s = 1.459（>1.3 → 告警）', auditRatio(37, 54).fired === true, auditRatio(37, 54))
-  check('✓ ep47: plan 38s → 落库 60s = 1.579（>1.3 → 告警）', auditRatio(38, 60).fired === true, auditRatio(38, 60))
-  check('✓ ep49: plan 77s → 落库 102s = 1.325（>1.3 → 告警）', auditRatio(77, 102).fired === true, auditRatio(77, 102))
-  check('✓ 正常集: 40s → 44s = 1.1（≤1.3 → 不告警）', auditRatio(40, 44).fired === false, auditRatio(40, 44))
-  check('✓ 阈值可调: 调大到 1.6 后 ep48 不再告警', auditRatio(37, 54, 1.6).fired === false, auditRatio(37, 54, 1.6))
+  // ★ msg-20261224-008 (AC5): 样本换【存活剧集】的实测值（生产库只读, 2026-12-25 取数）
+  //   · 打斗 scene 121: plan Σ 70s → 落库 Σ 105s = 1.5
+  //   · 画皮 scene 102: plan Σ 71s → 落库 Σ 107s = 1.507;  scene 103: plan Σ 40s → 落库 Σ 57s = 1.425
+  //   · 梁祝-聘书上门 scene 62: plan Σ 55s → 落库 Σ 58.5s = 1.064（正常集, 不告警）
+  //   ★ 已删除的剧集/集不再作为测试数据引用 ⇒ 一律写剧集名。
+  check('✓ 打斗: plan 70s → 落库 105s = 1.5（>1.3 → 告警）', auditRatio(70, 105).fired === true, auditRatio(70, 105))
+  check('✓ 画皮: plan 71s → 落库 107s = 1.507（>1.3 → 告警）', auditRatio(71, 107).fired === true, auditRatio(71, 107))
+  check('✓ 画皮: plan 40s → 落库 57s = 1.425（>1.3 → 告警）', auditRatio(40, 57).fired === true, auditRatio(40, 57))
+  check('✓ 正常集（梁祝-聘书上门）: 55s → 58.5s = 1.064（≤1.3 → 不告警）', auditRatio(55, 58.5).fired === false, auditRatio(55, 58.5))
+  check('✓ 阈值可调: 调大到 1.6 后 打斗 不再告警', auditRatio(70, 105, 1.6).fired === false, auditRatio(70, 105, 1.6))
   check('✓ plan Σ = 0 时不告警（防除除零并除以外）', auditRatio(0, 50).fired === false, auditRatio(0, 50))
 
   group('AC3/AC5 边界')
