@@ -90,6 +90,13 @@ interface GenerateImageParams {
   imageType?: string | null
   /** ★ msg-20261207-024 组 E: 画风 slug (组 E 用来按风格查样例图) —— 现有列, 全库原本为空 */
   style?: string | null
+  /**
+   * ★ msg-20261224-009 (AC1/AC5): 固定 seed —— 落进 image_generations.seed (既有列, 之前没人写)。
+   *   ★ 用途: 事后核对当时用的是哪组参数 (同参数可重跑一组对照)。
+   *   ★ provider 无确定性承诺 (ali-image 自掷随机 seed / ComfyUI huno 一律不传 seed /
+   *     只有 agnes / grsai 尊重 record.seed) ⇒ 本单只负责【落库可查】, 不承诺结果逐字一致。
+   */
+  seed?: number | null
   configId?: number
 }
 
@@ -248,6 +255,8 @@ export async function generateImage(params: GenerateImageParams): Promise<number
     frameType: params.frameType,
     imageType: params.imageType ?? null,
     style: params.style ?? null,
+    // ★ msg-20261224-009 (AC5): seed 落库 (既有列) ⇒ 事后可查这组参数
+    seed: params.seed != null && Number.isFinite(Number(params.seed)) ? Number(params.seed) : null,
     referenceImages: params.referenceImages ? JSON.stringify(params.referenceImages) : null,
     status: 'processing',
     createdAt: ts,
@@ -976,7 +985,7 @@ async function pollImageTask(
   const startedAt = Date.now()
   const maxDurationMs = 600_000
   // ★ [piweb] msg-20261221-010: 把【下载图片】耗掉的时长从轮询预算里扣掉。
-  //   实测 (drama39 ep46 #1, 2026-12-21): 容器出网下载 2MB 要 118s (宿主机只要 1.8s) →
+  //   实测 (『综合测试』第 1 镜, 2026-12-21): 容器出网下载 2MB 要 118s (宿主机只要 1.8s) →
   //   上游早就出图了 (poll-complete 已打出 imageUrl), 却被 60s×3 的下载超时拖过 10 分钟轮询上限
   //   → 整轮判 poll-timeout → 图白生成 (钱白花)。生成和下载是两件事, 预算必须分开算。
   let downloadPausedMs = 0
@@ -1106,7 +1115,7 @@ async function pollImageTask(
 /**
  * ★ [piweb] msg-20261221-015: 生图成功后必须把 storyboard.status 里【上一次失败】的残留清掉。
  *
- * 【事故】(2026-12-22 ep47 第 12 镜)
+ * 【事故】(2026-12-22『打斗』同款镜)
  *   昨天首帧下载失败 → 后端把 storyboards.status 写成 'failed'（failed-backfill-storyboard）。
  *   今天重生成: 图【生成成功、帧字段也回填了】，但 status 还是 'failed' →
  *   前端轮询条件 `isImageGenerationFailedStatus(target.status)` 一上来就是 true

@@ -1,4 +1,5 @@
-import { characterAestheticsAPI } from '~/composables/useApi'
+import { characterAestheticsAPI, imageAPI } from '~/composables/useApi'
+import { styleThumbUrl } from '~/utils/style-thumb-url'
 
 /**
  * 角色美学选项 —— ★ 单一事实源 = 后端 `GET /api/v1/character-aesthetics` (msg-20261224-007 AC3)
@@ -70,6 +71,64 @@ const preview = ref<AestheticPreview | null>(null)
 const dramaState = ref<AestheticDramaState | null>(null)
 const loaded = ref(false)
 
+// ── ★ msg-20261224-009: 角色美学【实例图】(4 档 × 男女 = 8 张) ─────────────────
+//   数据来源: GET /api/v1/images?image_type=aesthetic_thumbnail (★ 零新增端点; 显式带类型才取得到)
+//   URL 取值优先级复用画风样例图那套 (localPath → minioUrl → imageUrl) ⇒ 本地副本永不过期。
+const thumbnailSubjects = ref<Array<{ key: string; label: string }>>([])
+const aestheticThumbs = ref<Record<string, string>>({})
+const aestheticThumbFailed = ref<Record<string, boolean>>({})
+const generatingAestheticThumbs = ref(false)
+
+function aestheticThumbKey(tier?: string | null, subject?: string | null): string {
+  return tier && subject ? `${tier}:${subject}` : ''
+}
+
+/** 取实例图 URL (没有 / 已失效 ⇒ 空串 ⇒ 调用方渲染占位) */
+function aestheticThumbUrl(tier?: string | null, subject?: string | null): string {
+  const key = aestheticThumbKey(tier, subject)
+  if (!key || aestheticThumbFailed.value[key]) return ''
+  return aestheticThumbs.value[key] || ''
+}
+
+/** 图片 onerror ⇒ 标记这张失效, 之后一律走占位 */
+function markAestheticThumbFailed(tier?: string | null, subject?: string | null) {
+  const key = aestheticThumbKey(tier, subject)
+  if (key) aestheticThumbFailed.value = { ...aestheticThumbFailed.value, [key]: true }
+}
+
+async function loadAestheticThumbs() {
+  try {
+    const res: any = await imageAPI.list({ image_type: 'aesthetic_thumbnail' })
+    const list: any[] = Array.isArray(res) ? res : (res?.data?.items ?? res?.data ?? res?.items ?? [])
+    const map: Record<string, string> = {}
+    for (const r of list || []) {
+      const key = aestheticThumbKey(r?.style, r?.frame_type ?? r?.frameType)
+      const url = styleThumbUrl(r)
+      if (key && url && !map[key]) map[key] = url
+    }
+    aestheticThumbs.value = map
+  } catch {
+    /* 实例图可有可无 —— 拿不到就显示占位, 不影响选档 */
+  }
+}
+
+/**
+ * ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 产出 8 张实例图 (4 档 × 男女)。
+ *   ★ 扣费动作归用户 —— 本函数只在用户点按钮时被调用。
+ */
+async function generateAestheticThumbnails() {
+  if (generatingAestheticThumbs.value) return null
+  generatingAestheticThumbs.value = true
+  try {
+    const res: any = await characterAestheticsAPI.generateThumbnails()
+    const data = res?.data ?? res
+    await loadAestheticThumbs()
+    return data
+  } finally {
+    generatingAestheticThumbs.value = false
+  }
+}
+
 /** 下拉选项 (label 带 hint) */
 const aestheticOptions = computed(() => tiers.value.map(t => ({
   label: t.hint ? `${t.label} — ${t.hint}` : t.label,
@@ -114,6 +173,9 @@ export function useCharacterAesthetics() {
     conflictWords.value = data?.conflictWords ?? []
     preview.value = data?.preview ?? null
     dramaState.value = data?.drama ?? null
+    if (Array.isArray(data?.thumbnailSubjects) && data.thumbnailSubjects.length) {
+      thumbnailSubjects.value = data.thumbnailSubjects
+    }
     loaded.value = true
     return data
   }
@@ -135,6 +197,9 @@ export function useCharacterAesthetics() {
     tiers, dimensions, conflictWords, preview, dramaState, loaded,
     aestheticOptions, characterAestheticLabel, aestheticDimensionLabel,
     conflictHits, hitDimensionLabels, noteStatusText,
+    // ★ msg-20261224-009: 实例图
+    thumbnailSubjects, aestheticThumbs, aestheticThumbFailed, generatingAestheticThumbs,
+    aestheticThumbUrl, markAestheticThumbFailed, loadAestheticThumbs, generateAestheticThumbnails,
     load,
   }
 }

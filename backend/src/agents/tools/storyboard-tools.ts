@@ -31,7 +31,7 @@ import { INTENTION_TEMPLATES, type DramaticFunctionKey } from '../director-inten
 
 /**
  * ★ [piweb] msg-20261222-007（单2）: image_prompt 组装去重 —— description 与 plot_state 常常是同一件事
- *   （实测 ep47 sb1665：description="拦路者被推得连退两步，后背重重撞上土墙，手中单刀脱手掉在碎石地上弹了一下。"
+ *   （实测『打斗』同款镜（旧集已删除，保留当时原文）：description="拦路者被推得连退两步，后背重重撞上土墙，手中单刀脱手掉在碎石地上弹了一下。"
  *     plot_state="拦路者被推退两步，后背撞上土墙，单刀脱手落地弹跳" ⇒ 拼出 "…弹了一下。。拦路者被推退两步…"）
  *   重复强调"结果"会让首帧更倾向画结果态。这里做保守去重：一方是另一方的子串（去标点后）就不再追加。
  */

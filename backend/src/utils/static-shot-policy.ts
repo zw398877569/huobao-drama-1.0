@@ -179,7 +179,7 @@ const MOTION_SIGNAL_EN_RE = new RegExp(
     'fade', 'fades', 'faded',
     'grow', 'grows', 'grew',
     'shrink', 'shrinks', 'shrank',
- // ★ [piweb] msg-20261222-008（单3）: 打斗词 —— 实测 ep47 #6 result "slumps … stumbling backward" 一个都命不中 ⇒ 被误判静镜
+ // ★ [piweb] msg-20261222-008（单3）: 打斗词 —— 实测『打斗』同款镜的 result "slumps … stumbling backward" 一个都命不中 ⇒ 被误判静镜
  'strike', 'strikes', 'struck', 'striking', 'slam', 'slams', 'slammed', 'slamming', 'slump', 'slumps', 'slumped', 'slumping', 'stumble', 'stumbles', 'stumbled', 'stumbling', 'clash', 'clashes', 'clashed', 'clashing', 'lunge', 'lunges', 'lunged', 'lunging', 'crash', 'crashes', 'crashed', 'crashing', 'collide', 'collides', 'collided', 'colliding', 'punch', 'punches', 'punched', 'punching', 'kick', 'kicks', 'kicked', 'kicking', 'thrust', 'thrusts', 'thrusting', 'parry', 'parries', 'parried', 'dodge', 'dodges', 'dodged', 'swipe', 'swipes', 'swiped',
   ].join('|') + ')\\b',
   'gi',
@@ -191,14 +191,14 @@ const MOTION_SIGNAL_ZH = [
   '关上', '打开', '合拢', '张开', '迈步', '走近', '远离', '擦', '涂', '倒下', '落下', '落在',
   '坠', '升起', '塌', '裂开', '伸长', '缩回', '熄灭', '点燃', '抓住', '递出', '接住', '抛',
   '掷', '扑', '跪', '蹲', '弯腰', '点头', '摇头', '挪动', '按住', '提起', '抖展', '拉出',
-  // ★ [piweb] msg-20261222-002: 打斗/武侠 动作词 —— 实测 drama40/ep47 镜#9「两刀猛烈撞击、火星迸闪」
+  // ★ [piweb] msg-20261222-002: 打斗/武侠 动作词 —— 实测『打斗』镜「两刀猛烈撞击、火星迸闪」
   //   被判成静镜(线索为空) ⇒ 只给首帧单图参考 ⇒ 打斗动作做不出来、镜头之间接不上。
   '劈', '砍', '斩', '刺', '戳', '抡', '挥刀', '出刀', '收刀', '拔刀', '横刀', '架刀', '挡', '格挡',
   '冲上', '猛冲', '冲刺', '扑上', '撞', '撞击', '撞上', '踢', '踹', '跃', '跳', '翻', '滚',
   // ★ 不加『晃/摇晃/抖/震』这类【环境氛围】词 —— 实测会把「灯光轻微摇晃」的空镜判成动作镜
   '脱手', '弹跳', '迸', '交错', '交锋', '交手', '相撞',
   '逼近', '后退', '连退', '袭', '攻', '守', '逼近',
-  // ★ [piweb] msg-20261222-012: 施力/位移类（实测 ep48 #6「顺着刀背往外推 + 连退 + 撞上土墙」只命中 1 个线索 ⇒ 多 beat 兜底漏报）
+  // ★ [piweb] msg-20261222-012: 施力/位移类（实测『打斗』同款镜「顺着刀背往外推 + 连退 + 撞上土墙」只命中 1 个线索 ⇒ 多 beat 兜底漏报）
  '推开', '推出', '推得', '推着', '逼退', '后退', '连退', '踉跄', '甩开', '劈开', '抡起', '撞开', '撞退',
 ]
 
@@ -413,7 +413,7 @@ export function buildTailFrameComposition(input: TailFrameCompositionInput): Tai
  * 【为什么要有】
  *   high 档场次（高潮/反转/情感爆发）按口径一镜只演一个 beat：『过程』与『结果』分镜承载。
  *   该口径原先只写在 step2 提示词里 ⇒ 模型不遵守时没有任何机制兜底
- *   （实测 ep48 第 5 镜的 description 同时写了『两刀相撞迸出火星』与『被推得后退两步…刀脱手』）。
+ *   （实测『打斗』同款镜的 description 同时写了『两刀相撞迸出火星』与『被推得后退两步…刀脱手』）。
  *   ⇒ 这里给一个【代码层可判定】的拆法：命中既有『多 beat 判定』的镜，
  *     按【句边界】把 description 拆成『过程镜 + 结果镜』两镜（不新增 LLM 调用）。
  *

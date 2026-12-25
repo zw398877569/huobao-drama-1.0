@@ -27,6 +27,8 @@ import { getCharacterAestheticTokens } from '../constants/character-aesthetics.j
 import { resolveCharactersByName, resolveDramaAestheticBundle, resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
 // ★ msg-20261224-006: 从提示词里的『X外貌:』块反查角色 (关联表缺行时的兜底)
 import { ensureAestheticNoteInPrompt, extractAppearanceBlockOwners } from '../utils/character-aesthetic-prompt-injection.js'
+// ★ msg-20261224-009 (C 单): 角色美学实例图的 image_type + fixture 常量
+import { AESTHETIC_THUMBNAIL_IMAGE_TYPE, excludeAestheticThumbnailRows } from '../constants/character-aesthetic-thumbnails.js'
 // ★ msg-20261207-024 组 E: 画风样例图 —— 直接本地组提示词 (画风 token + 同风格尾), 不走 LLM 改写
 import { composeFinalImagePrompt } from '../utils/visual-style-prompt.js'
 
@@ -300,12 +302,19 @@ app.post('/', async (c) => {
     //   并且【不走 LLM 改写】(样例图不烧 LLM token; 提示词本地按画风层组好: token 前置 + 同风格尾)。
     //   ★ 只对样例图生效 —— 普通资产(角色/场景/道具/镜头)的画风来源一个字不变。
     const isStyleThumbnail = String(body?.image_type || '') === 'style_thumbnail'
+    // ★ msg-20261224-009: 角色美学实例图 —— 提示词【原样】使用 (fixture 已组好: 主体 + 档位 token + 光位)
+    //   ⇒ 不走 LLM 改写、不叠画风、不做风格位剥离 ⇒ 8 张之间唯一的变量就是档位 token。
+    const isAestheticThumbnail = String(body?.image_type || '') === AESTHETIC_THUMBNAIL_IMAGE_TYPE
+    const aestheticTierSlug = isAestheticThumbnail ? String(body?.aesthetic_tier || body?.style || '') : ''
     const styleOverride = isStyleThumbnail && body?.style ? String(body.style) : null
     const dramaStyle = styleOverride ?? resolveDramaStyle(body)
     const styleSlot = body.storyboard_id ? resolveStoryboardStyleSlot(Number(body.storyboard_id)) : null
 
     let safePrompt: string
-    if (isStyleThumbnail) {
+    if (isAestheticThumbnail) {
+      // ★ msg-20261224-009: 实例图提示词原样透传 (零 LLM 调用 ⇒ 零 LLM 成本)
+      safePrompt = promptInput
+    } else if (isStyleThumbnail) {
       // ★ 组 E 样例图: 本地组提示词, 零 LLM 调用 (画风 token 前置 + 该风格自己声明的尾)
       safePrompt = composeFinalImagePrompt({
         style: dramaStyle,
@@ -372,7 +381,7 @@ app.post('/', async (c) => {
       }
     }
     // ★ [piweb] msg-20261222-018: 【幂等】同一镜同一帧正在生成中 ⇒ 直接复用那条记录, 不再提交 provider。
-    //   实测 2026-12-23 ep48: 前端等 4 分钟判"超时"→ 用户点重试 → 同一帧被生成两次(1174 processing / 1175 completed)
+    //   实测 2026-12-23『打斗』: 前端等 4 分钟判"超时"→ 用户点重试 → 同一帧被生成两次(1174 processing / 1175 completed)
     //   ⇒ 重复扣费。这里在服务端兜住（别的标签页/旧页面点重试也一样挡得住）。
     if (body.storyboard_id && body.frame_type) {
       const inflight = db.select().from(schema.imageGenerations)
@@ -410,8 +419,11 @@ app.post('/', async (c) => {
       referenceImages: body.reference_images,
       frameType: body.frame_type,
       // ★ msg-20261207-024 组 E: 样例图的 image_type / style 落进【现有两列】(全库原本为空 ⇒ 零 schema 变更)
-      imageType: isStyleThumbnail ? 'style_thumbnail' : null,
-      style: styleOverride,
+      // ★ msg-20261224-009: 实例图同理 —— image_type='aesthetic_thumbnail' + style=档位 slug + frame_type=主体标识 + seed
+      imageType: isStyleThumbnail ? 'style_thumbnail' : (isAestheticThumbnail ? AESTHETIC_THUMBNAIL_IMAGE_TYPE : null),
+      style: styleOverride ?? (isAestheticThumbnail ? (aestheticTierSlug || null) : null),
+      // ★ msg-20261224-009 (AC5): 固定 seed 落库 (既有列)
+      seed: body?.seed != null ? Number(body.seed) : null,
       configId,
     })
 
@@ -473,6 +485,9 @@ app.get('/', async (c) => {
   if (dramaId) rows = rows.filter(r => r.dramaId === Number(dramaId))
   if (styleSlug) rows = rows.filter(r => r.style === styleSlug)
   if (imageType) rows = rows.filter(r => r.imageType === imageType)
+  // ★ msg-20261224-009 (AC3): 默认视图排除角色美学实例图 (否则混进素材库 / 剧集素材列表)
+  //   ★ 显式带 image_type=aesthetic_thumbnail 时仍取得到 (纯函数: 显式请求 ⇒ 放行)
+  rows = excludeAestheticThumbnailRows(rows, imageType)
   // episode_id: 通过 storyboards 表关联过滤，避免跨集宫格历史混在一起
   if (episodeId) {
     const episodeStoryboardIds = db.select({ id: schema.storyboards.id })

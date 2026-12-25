@@ -58,6 +58,8 @@ export const characterAestheticsAPI = {
   get: (params?: Record<string, any>) => api.get('/character-aesthetics', params),
   // ★ 重新翻译 note (V4: 翻译失败 ⇒ note 整条不生效, 档位 token 不受影响)
   translateNote: (dramaId: number, note: string) => api.post(`/dramas/${dramaId}/character-aesthetic-note/translate`, { note }),
+  // ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 产出 8 张实例图 (4 档 × 男女) —— 扣费动作归用户
+  generateThumbnails: () => api.post('/character-aesthetics/thumbnails'),
 }
 
 export const api = {
@@ -172,10 +174,12 @@ export const promptOverrideAPI = {
 export const imageAPI = {
   get: (id: number) => api.get(`/images/${id}`),
   generate: (d: any) => api.post('/images', d),
-  list: (params?: { drama_id?: number; storyboard_id?: number; episode_id?: number }) => {
+  // ★ msg-20261224-009: 支持 image_type（角色美学实例图 = 'aesthetic_thumbnail'，画风样例图 = 'style_thumbnail'）
+  list: (params?: { drama_id?: number; storyboard_id?: number; episode_id?: number; image_type?: string }) => {
     const query = new URLSearchParams()
     if (params?.drama_id) query.set('drama_id', String(params.drama_id))
     if (params?.storyboard_id) query.set('storyboard_id', String(params.storyboard_id))
+    if (params?.image_type) query.set('image_type', String(params.image_type))
     if (params?.episode_id) query.set('episode_id', String(params.episode_id))
     return api.get(`/images${query.size ? `?${query.toString()}` : ''}`)
   },

@@ -15,9 +15,16 @@
  * ★ 零扣费: 本接口不调任何模型 (译文只来自存时翻好的 note_en)。
  */
 import { Hono } from 'hono'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
-import { success } from '../utils/response.js'
+import { success, badRequest } from '../utils/response.js'
+import { generateImage } from '../services/image-generation.js'
+import { getActiveConfig } from '../services/ai.js'
+import {
+  AESTHETIC_THUMBNAIL_IMAGE_TYPE,
+  AESTHETIC_THUMBNAIL_SUBJECTS,
+  buildAestheticThumbnailFixtures,
+} from '../constants/character-aesthetic-thumbnails.js'
 import {
   AESTHETIC_DIMENSIONS,
   CHARACTER_AESTHETICS,
@@ -106,12 +113,80 @@ app.get('/', async (c) => {
       dimensions: t.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
     })),
     dimensions: AESTHETIC_DIMENSIONS.map(d => ({ dim: d.dim, label: d.label, keywords: d.keywords })),
+    // ★ msg-20261224-009: 实例图的主体清单 (前端不硬编码) + 实例图的 image_type
+    thumbnailSubjects: AESTHETIC_THUMBNAIL_SUBJECTS.map(x => ({ key: x.key, label: x.label })),
+    thumbnailImageType: AESTHETIC_THUMBNAIL_IMAGE_TYPE,
     conflictWords: styleConflictWordList(),
     preview: {
       ...preview,
       droppedSentences: comp.droppedSentences,
     },
     drama: dramaState,
+  })
+})
+
+
+/**
+ * ★ msg-20261224-009 (AC6): 【用户在 app 里点一次 ⇒ 产出 8 张实例图】(4 档 × 男女)
+ *
+ *   ★ 本单【不生成任何图】—— 只有用户点那个按钮才会走到这里 (扣费动作归用户)。
+ *   ★ 每张提示词 = 主体常量 + 该档 token（逐字取自档位表）+ 光位 ⇒ 8 张之间唯一的变量是档位。
+ *   ★ 幂等: 同一 (档位, 主体) 15 分钟内已有在跑的 ⇒ 复用那条 (不重复调 provider / 不重复扣费),
+ *     与生图路由的 in-flight 复用同一口径。
+ */
+app.post('/thumbnails', async (c) => {
+  const config = getActiveConfig('image', { silent: true })
+  if (!config) return badRequest(c, '没有可用的生图配置（image）⇒ 先在设置里配一个')
+
+  const fixtures = buildAestheticThumbnailFixtures()
+  const ids: number[] = []
+  const reused: number[] = []
+  const failed: Array<{ tier: string; subject: string; error: string }> = []
+
+  for (const fx of fixtures) {
+    // ★ in-flight 复用 (同档位 + 同主体 + processing + ≤15min)
+    const inflight = db.select()
+      .from(schema.imageGenerations)
+      .where(and(
+        eq(schema.imageGenerations.imageType, AESTHETIC_THUMBNAIL_IMAGE_TYPE),
+        eq(schema.imageGenerations.style, fx.tierSlug),
+        eq(schema.imageGenerations.frameType, fx.subjectKey),
+        eq(schema.imageGenerations.status, 'processing'),
+      ))
+      .all()[0]
+    const fresh = inflight?.updatedAt ? (Date.now() - Date.parse(String(inflight.updatedAt))) < 15 * 60 * 1000 : false
+    if (inflight && fresh) {
+      ids.push(inflight.id)
+      reused.push(inflight.id)
+      continue
+    }
+    try {
+      const id = await generateImage({
+        prompt: fx.prompt,
+        negativePrompt: fx.negativePrompt,
+        // ★ 落库可查: image_type=业务类型 / style=档位 slug / frame_type=主体标识 / seed=固定 seed
+        imageType: AESTHETIC_THUMBNAIL_IMAGE_TYPE,
+        style: fx.tierSlug,
+        frameType: fx.subjectKey,
+        seed: fx.seed,
+        configId: config.configId,
+      })
+      ids.push(id)
+    } catch (err: any) {
+      failed.push({ tier: fx.tierSlug, subject: fx.subjectKey, error: err?.message || String(err) })
+    }
+  }
+
+  return success(c, {
+    ids,
+    reused,
+    failed,
+    // ★ fixture 明细回给前端 (用户要过目主体常量; 与 token 定稿同口径)
+    fixtures: fixtures.map(f => ({
+      tier: f.tierSlug, tierLabel: f.tierLabel,
+      subject: f.subjectKey, subjectLabel: f.subjectLabel,
+      prompt: f.prompt, lighting: f.lighting, seed: f.seed,
+    })),
   })
 })
 

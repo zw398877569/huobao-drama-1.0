@@ -265,13 +265,28 @@
           <label class="field">
             <span class="field-label">角色美学</span>
             <BaseSelect v-model="editForm.character_aesthetic_v2" :options="aestheticOptions" placeholder="选择角色美学" searchable />
-            <!-- ★ msg-20261224-007 (AC10): 实例图展示位 —— C 单出图后才有图 (本单只留位, 不出图) -->
+            <!-- ★ msg-20261224-009 (AC7): 角色美学实例图位 —— 4 档 × 男女 = 8 张
+                 (007 留的占位接上了; 图由用户点下面的按钮生成 ⇒ 扣费归用户) -->
             <div class="style-gallery">
-              <div class="style-gallery-item">
-                <div class="style-gallery-ph">实例图待生成</div>
-                <div class="style-gallery-name">{{ aestheticTierLabel }}</div>
+              <div v-for="cell in aestheticThumbCells" :key="cell.key" class="style-gallery-item">
+                <img
+                  v-if="cell.url"
+                  :src="cell.url"
+                  class="style-gallery-img"
+                  :alt="cell.label + ' 实例图'"
+                  @error="markAestheticThumbFailed(cell.tier, cell.subject)"
+                />
+                <div v-else class="style-gallery-ph">待生成</div>
+                <div class="style-gallery-name">{{ cell.label }}</div>
               </div>
             </div>
+            <button
+              type="button"
+              class="btn"
+              style="margin-top:6px; font-size:11px"
+              :disabled="generatingAestheticThumbs"
+              @click="onGenerateAestheticThumbs"
+            >{{ generatingAestheticThumbs ? '生成中…' : '生成 8 张实例图（4 档 × 男女 · 会扣费）' }}</button>
           </label>
           <label class="field">
             <span class="field-label">自由微调（中文，可选）</span>
@@ -330,7 +345,7 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 // ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
 const { loadStyleThumbs, thumbFor, markThumbFailed } = useStyleThumbs()
-onMounted(() => { loadStylePresets(); loadStyleThumbs() })
+onMounted(() => { loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs() })
 
 const dramaId = Number(route.params.id)
 const addDialog = ref(false)
@@ -356,9 +371,40 @@ const styleSelectOptions = computed(() =>
 const {
   aestheticOptions, load: loadAesthetics, preview, conflictHits, hitDimensionLabels,
   noteStatusText, aestheticDimensionLabel, dramaState, characterAestheticLabel,
+  // ★ msg-20261224-009: 实例图 (4 档 × 男女)
+  tiers, thumbnailSubjects, aestheticThumbUrl, markAestheticThumbFailed,
+  generatingAestheticThumbs, loadAestheticThumbs, generateAestheticThumbnails,
 } = useCharacterAesthetics()
 const retranslating = ref(false)
-const aestheticTierLabel = computed(() => preview.value?.tierLabel || '')
+
+/** ★ msg-20261224-009: 实例图格子 (档位 × 主体) */
+const aestheticThumbCells = computed(() => {
+  const out: Array<{ key: string; tier: string; subject: string; label: string; url: string }> = []
+  for (const t of tiers.value) {
+    for (const s of thumbnailSubjects.value) {
+      out.push({
+        key: `${t.slug}:${s.key}`,
+        tier: t.slug,
+        subject: s.key,
+        label: `${t.label} · ${s.label}`,
+        url: aestheticThumbUrl(t.slug, s.key),
+      })
+    }
+  }
+  return out
+})
+
+/** ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 8 张实例图排队 (扣费归用户) */
+async function onGenerateAestheticThumbs() {
+  try {
+    const data: any = await generateAestheticThumbnails()
+    const failed = data?.failed?.length || 0
+    if (failed) toast.error(`有 ${failed} 张没排上（详见 flow-log）`)
+    else toast.success('已排 8 张实例图的生成任务（扣费归你）')
+  } catch (e: any) {
+    toast.error(e?.message || '生成失败')
+  }
+}
 // ★ 用户显式点了「用我的写法替代该维度」的维度 (可撤销; 存进 drama.metadata ⇒ 留痕)
 function isReplaced(dim: string) {
   return (editForm.value.character_aesthetic_replaced_dims || []).includes(dim)

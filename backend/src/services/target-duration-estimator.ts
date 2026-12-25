@@ -3,7 +3,7 @@ import { parseRealScriptDialogue } from './dialogue-provenance.js'
 /**
  * ★ [piweb] msg-20261221-011: 按【剧本长度】估算整集目标时长 (targetDuration 的默认值)。
  *
- * 【为什么需要】(实测 drama40 / ep47, 2026-12-21)
+ * 【为什么需要】(实测『打斗』, 2026-12-21)
  *   剧本只有 1 场、17 行动作、台词 1 句(3 字) —— 但 runStep1 里 targetDuration 硬编码兜底 100s,
  *   step1 prompt 又要求"主体镜 Σ duration 对齐 targetDuration ±10% 且允许加无台词镜补节奏"
  *   ⇒ 模型为了凑 100s 把每个动作拆成一镜 ⇒ 拆出 31 镜 / Σ141s。
@@ -25,7 +25,7 @@ export const SCENE_FLOOR_SECONDS = 6
 /**
  * ★ [piweb] msg-20261222-010: 目标时长下限 = 25s（物理下界 5×4=20s 之上留 25% 余量，避免与"对齐"要求死锁）。
  *
- * 【为什么】(2026-12-22 新建剧集 ep48 step1 直接失败)
+ * 【为什么】(2026-12-22 新建剧集『打斗』step1 直接失败)
  *   step1 的 shot_plan 有【硬下限 5 个主体镜】（`prompt-templates/schemas.ts:54`），
  *   而单镜最小 4s（`SPEC_MIN_DURATION`）⇒ 任何成片【最少 20s】。
  *   原来的推导下限是 12s（空剧本/超短剧本会落到 12~18s）⇒ 目标 18s 时：
@@ -46,7 +46,7 @@ export const MAX_SHOT_SECONDS = 15
 export const MAX_TARGET_SECONDS = 100
 /**
  * ★ [piweb] msg-20261221-012: 台词装不下时的硬上限。
- *   实测 (ep47): 台词 233 字 ≈ 52s 的口播, 但目标被压到 33s ⇒ step2 反复判
+ *   实测 (『打斗』): 台词 233 字 ≈ 52s 的口播, 但目标被压到 33s ⇒ step2 反复判
  *   「台词装不进单镜上限」→ 局部重试两轮 (每轮一整包 LLM, 3 分钟级) ⇒ 用户体感"step2 很久"。
  *   ⇒ 目标时长【必须装得下台词】: 上限 = max(100, 台词秒数 × 1.15), 再夹到 180 封顶。
  */
@@ -97,7 +97,7 @@ export function deriveTargetDurationFromScript(
   const raw = String(script || '')
   const scriptChars = raw.replace(/\s/g, '').length
   // ★ [piweb] msg-20261221-012: 这里以前用 require() 懒加载 —— ESM 构建里 require 不存在,
-  //   异常被 catch 吞掉 ⇒ dialogueChars 恒为 0 ⇒ 目标时长按"没有台词"算 (ep47 实测 33s, 应为 71s)。
+  //   异常被 catch 吞掉 ⇒ dialogueChars 恒为 0 ⇒ 目标时长按"没有台词"算 (『打斗』实测 33s, 应为 71s)。
   //   改成顶部静态 import (dialogue-provenance 不依赖本模块, 无循环依赖)。
   let dialogueChars = 0
   try {
@@ -118,10 +118,10 @@ export function deriveTargetDurationFromScript(
  *   · 体检只判【结构】: 主体镜数 / 单镜时长区间 / 台词装不装得下；
  *   · 只有当 target 来自**用户手填**（episode-setting）时，才额外用 ±20% 做一次"明显偏离"检查；
  *   · ★ 删掉了旧 hint 里的 "Σ 应落在 target×0.9~1.1"（那句话会把模型继续往 target 上逼，
- *     与 prompt 里"targetDuration 只是上限参考"自相矛盾 —— 实测 ep48 因此压到 3~4 镜撞 zod 下限 400）。
+ *     与 prompt 里"targetDuration 只是上限参考"自相矛盾 —— 实测『打斗』因此压到 3~4 镜撞 zod 下限 400）。
  *
  * 【为什么不再按比例判】(实测 2026-12-22)
- *   ep47 target=38(手填) → 模型 38（ratio 1.00）；ep48 target=18(公式) → 模型 29（ratio 1.61）。
+ *   『打斗』target=38(手填) → 模型 38（ratio 1.00）；另一集 target=18(公式) → 模型 29（ratio 1.61）。
  *   模型一直在朝 target 对齐，问题在 target 本身离自然长度太远 ⇒ 拿它当硬指标只会逼出碎镜/截台词。
  */
 export function auditShotPlanDuration(

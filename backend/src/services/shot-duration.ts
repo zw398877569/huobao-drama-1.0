@@ -313,7 +313,7 @@ export function applyDurationPolicy(
 
   for (const [sceneId, indices] of sceneGroups) {
     // ★ [piweb] msg-20261222-006（单1）: 密度档 = 本场【所有镜头里最紧的一档】。
-    //   老口径取"第一镜的 intent_function" —— 实测 ep47 场景118 第一镜是「铺垫」⇒ 整场按 low(单镜≥8s) 执行,
+    //   老口径取"第一镜的 intent_function" —— 实测『打斗』第一镜是「铺垫」⇒ 整场按 low(单镜≥8s) 执行,
     //   而这场里有 2 个「高潮」+1 个「揭露」⇒ 一场打斗只能 6 镜 / 每镜 8 秒级 ⇒ 一镜塞两个 beat。
     //   ★ 密度档不进 step2 提示词 ⇒ 本改动只影响【事后 duration scale】与告警, 不改 beat 切分（拆 beat 另立单）。
     const legacyFirstFn = shots[indices[0]]?.intent_function

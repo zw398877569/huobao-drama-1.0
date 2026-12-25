@@ -644,7 +644,7 @@ export async function runStep1(opts: {
   )
   // ★ [piweb] msg-20261222-010: 目标时长兜到【5 镜 × 4s = 20s】——
   //   step1 有"主体镜 ≥5"的硬下限、单镜最小 4s ⇒ 目标 <20s 会让"体检压力"和"镜数下限"互相死锁
-  //   （实测 ep48：目标 18s → 模型 5 镜 29s 被判超 → 压成 3 镜 → zod 撞下限 → 整轮 400）。
+  //   （实测『打斗』：目标 18s → 模型 5 镜 29s 被判超 → 压成 3 镜 → zod 撞下限 → 整轮 400）。
   const rawTarget = ctx.targetDuration ?? derivedTarget.seconds
   const effectiveTargetDuration = Math.max(MIN_TARGET_SECONDS, rawTarget)
   if (rawTarget !== effectiveTargetDuration) {
@@ -703,7 +703,7 @@ export async function runStep1(opts: {
   let result = await callStep1Once()
 
   // ★ [piweb] msg-20261221-011: 时长/镜数体检 —— 超出 targetDuration 太多就【带反馈重出一次】
-  //   (实测 drama40/ep47: 剧本 585 字 / 台词 233 字 ⇒ 应为 ~71s, 模型却拆出 31 镜 Σ141s)
+  //   (实测『打斗』: 剧本 585 字 / 台词 233 字 ⇒ 应为 ~71s, 模型却拆出 31 镜 Σ141s)
   //   ★ 只重试 1 次; 仍不合规 → 照常落库 + 告警 (绝不因为时长判 step1 失败)
   for (let attempt = 0; attempt < 1; attempt++) {
     const audit = auditShotPlanDuration(result.shot_plan, effectiveTargetDuration, {
@@ -750,7 +750,7 @@ export async function runStep1(opts: {
     step1_plan: normalized.shot_plan,
     // ★ [piweb] msg-20261222-012: 把 step1 实际用的 target 存下来 ——
     //   step3 原来走 getEpisodeTargetSeconds()（episode.target_duration ?? 默认 90/100）,
-    //   与 step1 的 25 不同源 ⇒ 实测 ep48 日志出现 "step1 target=25 / step3 target=90" 两个值。
+    //   与 step1 的 25 不同源 ⇒ 实测『打斗』日志出现 "step1 target=25 / step3 target=90" 两个值。
     step1_target: effectiveTargetDuration,
   })
   logTaskSuccess('StoryboardPlanner', 'step1-done', {
@@ -1486,7 +1486,7 @@ export async function runStep2(opts: {
       })
     }
     // ★ [piweb] msg-20261222-016: 构图约束按【文本定位】落到分镜（不再要求剧本有「第N镜」）。
-    //   背景: 12-22 ep48 实跑 —— 散文剧本（只有 ## S1 场景头）+「画面里只有他一个人」⇒
+    //   背景: 12-22『打斗』实跑 —— 散文剧本（只有 ## S1 场景头）+「画面里只有他一个人」⇒
     //   原实现靠 source_shot(=剧本镜号) 映射, 散文剧本该值只能 null ⇒ 硬档必然 400。
     //   ★ 镜数是 step1 定的, 不该让用户回剧本补镜号 ⇒ 改成"约束所在段落 ↔ 分镜描述"的文本重合定位。
     //   仍认不出 ⇒ 交给下面的分级: 散文剧本降级软档（只告警）。
@@ -1811,7 +1811,7 @@ export async function runStep3(opts: {
   const transitionDurationFixed = applyTransitionDurationOverride(validatedDetails as any, transitionMap as any)
   // ★ msg-20261224-002: 过渡镜标记【一次性解析后随镜带下去】——
   //   改动前这标记在两处按【镜号】回查 transitionMap (specShots 组装时 + 结算后)，而结算会重排镜号
-  //   ⇒ 回查会打到别的镜 / 查不到 ⇒ 过渡镜标记丢失或错位 (实测 ep47 #7 过渡镜落库 8s: 标记丢了 ⇒ 时长被当普通镜重算)。
+  //   ⇒ 回查会打到别的镜 / 查不到 ⇒ 过渡镜标记丢失或错位 (实测『打斗』过渡镜落库 8s: 标记丢了 ⇒ 时长被当普通镜重算)。
   //   ⇒ 这里解析一次写进 det.__specIsTransition / __specTransitionKind, 后面一律【带下去】, 不再按镜号回查。
   for (const det of validatedDetails as any[]) {
     const tInfo = transitionMap.get(det?.shot_number)
@@ -1855,7 +1855,7 @@ export async function runStep3(opts: {
   //   high 档场次里 description 同时写了『施力动作』与『受力结果』的镜 ⇒ 按【句边界】拆成
   //   『过程镜 + 结果镜』两镜 (零新增 LLM 调用)。
   //   ★ 判定复用既有 isLikelyMultiBeatShot() + 既有动作线索词表 (detectMotionSignals) ⇒ 不新建第二套词表。
-  //   ★ 实测 ep48 镜#5: 『…两刀半空相撞迸出火星。拦路者被推得后退两步，后背撞上土墙，手中刀脱手…』
+  //   ★ 实测『打斗』同款镜: 『…两刀半空相撞迸出火星。拦路者被推得后退两步，后背撞上土墙，手中刀脱手…』
   //     ⇒ 拆成 A『猛冲上前/单刀劈下/横刀上迎/相撞迸出火星』 + B『被推得后退两步/撞上土墙/刀脱手』。
   //   ★ 拆出来的两镜都进下面的结算 (时长按 §5 重算) ⇒ 场景 Σ 由结算重新收敛到密度档区间内。
   const densityOfFn3 = (fn: string | null | undefined): 'low' | 'medium' | 'high' | null => {
@@ -2069,12 +2069,12 @@ export async function runStep3(opts: {
   }
   // ★ msg-20261224-002 AC3: 过渡镜落库 duration 恒 2s（spec §9.2 硬规则）——
   //   结算层已按 isTransition 强制过 2s, 这里再兜一道 ⇒ 任何后续覆盖路径都不会把它放大成 8s
-  //   (实测 ep47 #7 过渡镜曾落库 8s: 标记按镜号回查失效 ⇒ 被当普通镜重算)。
+  //   (实测『打斗』过渡镜曾落库 8s: 标记按镜号回查失效 ⇒ 被当普通镜重算)。
   for (const det of specFinalDetails as any[]) {
     if (det.__specIsTransition === true) det.duration = SPEC_TRANSITION_DURATION
   }
   // ★ [piweb] msg-20261222-003 (P3): 剔除【夹在两个动作实镜之间】的环境空镜 ——
-  //   实测 ep47: 抡刀(#6) → 空镜(#7,#8) → 两刀相撞(#9) → 空镜(#10,#11) → 撞墙(#12)
+  //   实测『打斗』: 抡刀 → 空镜 → 两刀相撞 → 空镜 → 撞墙
   //   ⇒ 动作被劈成三截。LLM 自己写的空镜也要挡（代码兜底, 提示词只是第一层）。
   const trimGuard = removeEmptyShotsBetweenActionShots(specFinalDetails as any[])
   if (trimGuard.removed.length) {
@@ -2093,7 +2093,7 @@ export async function runStep3(opts: {
   validatedDetails.push(...(specFinalDetails as any[]))
 
   // ★ [piweb] msg-20261222-011（组B）: 成片口径体检 —— 落库 Σ vs step1 plan Σ。
-  //   为什么: step1 的体检只看 plan（ep47 plan 38s 判 ratio 1.00 通过），
+  //   为什么: step1 的体检只看 plan（『打斗』plan 38s 判 ratio 1.00 通过），
   //   而落库后 Σ 被五因子/密度 scale/过渡镜覆盖抬到 68s（1.79×）却【没有任何告警】。
   //   这里把"plan → 落库"的漂移记下来（只告警，不阻断）。
   {
@@ -2121,7 +2121,7 @@ export async function runStep3(opts: {
   for (const det of validatedDetails as any[]) {
     // ★ [piweb] msg-20261222-011（组B）: 过渡镜跳过偏差覆盖 ——
     //   spec §9.2 规定过渡镜 duration 恒 2s，而这里是"以五因子代码值为准"的覆盖块,
-    //   过渡镜 2s 会被五因子（全景/跟镜≈8s）覆盖掉 ⇒ 实测 ep47 #7 过渡镜落库 8s（口径与成本双污染）。
+    //   过渡镜 2s 会被五因子（全景/跟镜≈8s）覆盖掉 ⇒ 实测『打斗』过渡镜落库 8s（口径与成本双污染）。
     if ((det as any).__specIsTransition === true) continue
     const modelSeconds = Number(det.__specModelDuration || 0)
     if (!modelSeconds) continue
@@ -2200,7 +2200,7 @@ export async function runStep3(opts: {
   // 准备 INSERT values (含 V3 salvage 清洗 + imagePrompt 拼接), 放进 DB 事务里
   // ── ★ msg-20261224-003: 【成片口径体检】落库主体镜 Σ vs step1 plan 主体镜 Σ ────────────
   //   体检原先只看 step1 的 plan (中间态) ⇒ plan 与成片的差没人管
-  //   (实测 ep48 plan 主体镜 Σ 37s → 落库 54s = 1.46×; ep49 77s → 102s, 而该场 high 档 Σ 上限 70)。
+  //   (实测『打斗』plan 主体镜 Σ 37s → 落库 54s = 1.46×; 同集另一场 77s → 102s, 而该场 high 档 Σ 上限 70)。
   //   ★ 只告警, 不自动改任何时长 / 不回滚 / 不阻断 (阈值可配, 默认 1.3×)。
   {
     const threshold = Number(process.env.FINAL_DURATION_VS_PLAN_RATIO || 1.3)
@@ -2866,7 +2866,7 @@ export async function runStep3(opts: {
         videoPromptZh: assembled.videoPromptZh || null,
         imagePromptPlotState: assembled.imagePromptPlotState,
         // ★ [piweb] msg-20261222-012: 三时点起势态落库 —— 之前只给 agent 路径加了, planner 路径漏了
-        //   ⇒ 实测 ep48 落库 start_state 全 NULL ⇒ 首帧只能回退 description（结果态）, 单2 白做一半
+        //   ⇒ 实测『打斗』落库 start_state 全 NULL ⇒ 首帧只能回退 description（结果态）, 单2 白做一半
         startState: (det as any).start_state?.trim() || null,
         videoPromptPlotState: assembled.videoPromptPlotState,
         // Sprint 11 Task A: H3 声音两列落库 (下游消费路径 — Task F 本期不做真实音频生成,

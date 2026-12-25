@@ -202,7 +202,7 @@ export const storyboards = sqliteTable('storyboards', {
   imagePromptPlotState: text('image_prompt_plot_state'),
   // ★ [piweb] msg-20261222-007（单2）: 三时点口径的【起势态】—— 本镜动作【开始前】的画面状态。
   //   为什么单独一列: description / image_prompt_plot_state 写的是"动作过程+结果"（实测 880/899 与 result 语义重叠），
-  //   首帧图直接用它们 ⇒ 首帧画出来就是结果态（ep47 #6"被推两步后背撞墙"）⇒ 视频从结果态插值，观众看不到过程。
+  //   首帧图直接用它们 ⇒ 首帧画出来就是结果态（『打斗』同款镜"被推两步后背撞墙"）⇒ 视频从结果态插值，观众看不到过程。
   //   口径: start_state(动作前) → action(过程, 可空) → result(动作后)；同 scene 内 start_state 必须接上一镜 result。
   startState: text('start_state'),
   videoPrompt: text('video_prompt'),

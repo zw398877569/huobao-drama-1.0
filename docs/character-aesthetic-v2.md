@@ -78,6 +78,52 @@ note 命中某维（维度词表 ≤6 维）⇒ **只删档位 token 里该维�
 `GET /api/v1/character-aesthetics` ⇒ 档位表 / 维度词表 / 冲突词全集 / 最终拼接预览（`?tier=&note=&drama_id=`）。
 前端**不再硬编码档位列表**（`frontend/app/composables/useCharacterAesthetics.ts`）。
 
+## C 单 · 实例图 8 张（msg-20261224-009）
+
+### 用户在 app 里怎么点出这 8 张
+
+1. 打开任意剧集页（`/drama/<id>`）⇒ 右上角「编辑剧集风格 / 角色美学」按钮 ⇒ 弹窗里选「角色美学」档位。
+2. 弹窗里「角色美学」下方就是**实例图位**（4 档 × 男女 = 8 个格子，没图时显示「待生成」）。
+3. 点格子下面的按钮 **「生成 8 张实例图（4 档 × 男女 · 会扣费）」** ⇒ 后端一次排 8 个生图任务
+   （`POST /api/v1/character-aesthetics/thumbnails`）⇒ 格子刷新后显示图。
+   - ★ 同一（档位, 主体）15 分钟内已有在跑的任务 ⇒ 复用那条，不会重复扣费。
+   - ★ 扣费动作归用户；代码只提供入口，**本单不生成任何图**。
+   - 图生成完在剧集页能一直看到（`GET /api/v1/images?image_type=aesthetic_thumbnail`）；
+     ★ 不带 `image_type` 的默认视图**排除**这个类型（不混进素材库 / 剧集素材列表）。
+
+### fixture 常量（用户要过目 · 与 token 定稿同口径）
+
+主体常量（英文，**女 / 男各一套**；★ 不含人种 / 脸型 / 发色 —— 那些是档位 token 的地盘）：
+
+```
+female : a young adult woman, hair pulled back, plain white crew-neck top, calm neutral expression, front-facing head-and-shoulders portrait
+male   : a young adult man, short cropped hair, plain white crew-neck top, calm neutral expression, front-facing head-and-shoulders portrait
+```
+
+光位常量（8 张共用）：
+
+```
+soft key light from the upper left at 45 degrees, gentle fill light from the right, subtle rim light separating the shoulders from the backdrop, even neutral color balance, crisp focus on the face, plain light grey seamless studio backdrop
+```
+
+负面词常量（8 张共用）：`text, watermark, signature, extra people, props, clutter, harsh shadows, strong color cast, deformed hands, blurry face`
+
+seed（8 张共用，固定）：`20241224`
+
+> ★ **措辞**：同一组参数**可重跑一组对照**。provider 无确定性承诺 —— ali-image 自掷随机 seed、
+> ComfyUI huno 一律不传 seed，只有 agnes / grsai 尊重 `record.seed` ⇒ **不对两次跑出来的画面逐字一致做承诺**。
+> seed 仍会落库（`image_generations.seed`），事后可核对当时用的是哪组参数。
+
+### 落库字段（零新增列）
+
+| 列 | 存什么 |
+|---|---|
+| `image_type` | `aesthetic_thumbnail` |
+| `style` | 档位 slug（`east-asian` / `western` / `neutral` / `angular-sharp`） |
+| `frame_type` | 主体标识（`female` / `male`） |
+| `prompt` | 主体 + 档位 token + 光位（逐字取自档位表） |
+| `seed` | 固定 seed |
+
 ## 还没做的（后续单）
 
 - 实例图 8 张（C 单，图由用户在 app 里点 ⇒ 扣费归用户）；剧集页已留展示位。
