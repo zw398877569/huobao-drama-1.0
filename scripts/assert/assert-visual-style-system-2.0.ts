@@ -427,8 +427,9 @@ check('角色立绘链路没被牵动 (characters.ts 仍按老口径注入角色
   readSrc('backend/src/routes/characters.ts').includes('getCharacterAestheticTokens'))
 // ★ msg-20261224-007: 档位表加了第 4 档「棱角硬朗」(用户 2026-12-24 拍板) ⇒
 //   这条改成【既有 3 档的 token 逐字没动 + 新档存在】(既有档一个字节都不许改 = 本单 AC1)
-check('角色美学维度本身没改 (既有 3 个选项的 token 逐字 + 新增第 4 档)',
-  CHARACTER_AESTHETICS.length === 4
+// ★ msg-20261225-019: 档位表 4 → 6 档 (019 新增 2 个修饰档; 既有 4 档 token 逐字不动)
+check('角色美学维度本身没改 (既有 3 个选项的 token 逐字 + 007/019 的新档)',
+  CHARACTER_AESTHETICS.length === 6
   && getCharacterAestheticTokens('east-asian').startsWith('East Asian facial features, soft jawline')
   && getCharacterAestheticTokens('western').startsWith('Western European facial features')
   && getCharacterAestheticTokens('neutral') === ''

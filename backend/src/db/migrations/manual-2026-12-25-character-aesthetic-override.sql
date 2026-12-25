@@ -1,0 +1,22 @@
+-- ★ msg-20261225-019 (AC3) — characters 加【角色级异化观感】列 (aesthetic_override)
+--
+-- 背景: 非人角色 (鬼/狐/妖/器物/机器人) 需要自己那一套异化形貌。
+--       029 的非人豁免只解决「不给非人注入人骨相」; 异化观感是另一条通道 ——
+--       它走【角色 traits】(角色自己的外貌描述), 不进剧集级的族/修饰。
+--       本列存的是异化档 slug (characters.aesthetic_override), null = 无 override。
+--
+-- ★ 后端启动时会自动补列 (backend/src/db/index.ts):
+--     ensureColumn('characters', 'aesthetic_override', 'TEXT')
+--   幂等, 已有列就跳过 ⇒ 正常部署不需要手工执行本文件。
+--   本文件是给运维/回滚用的显式脚本 (SQLite 的 ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS,
+--   重复执行会报 duplicate column error, 忽略即可 —— 列已经在那里了)。
+--
+-- 执行 (生产库):
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters ADD COLUMN aesthetic_override TEXT'"
+--
+-- 回滚:
+--   docker exec huobao-drama-1.0 sh -c "sqlite3 /app/data/huobao_drama.db 'ALTER TABLE characters DROP COLUMN aesthetic_override'"
+--   ★ 回滚 = 角色级异化观感全部失效 ⇒ 所有角色的 prompt 回到【只有剧集级族/修饰】的单段形态
+--     (非人豁免 029 一字未动 ⇒ 回滚不影响它)。
+--   ★ 存量行一律保持 NULL (本单【不批量回填】任何既有角色行 ⇒ 零回归)。
+ALTER TABLE characters ADD COLUMN aesthetic_override TEXT;

@@ -23,6 +23,9 @@ import { applyPromptOverride } from '../services/prompt-override-service.js'
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261208-029: 非人角色豁免 —— 标记后立绘不注入角色美学正向 token (纯函数闸门)
 import { decidePortraitAesthetic, ensurePortraitAestheticTokens } from '../utils/character-aesthetic-gate.js'
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override (走角色 traits 通道; 不进剧集级族/修饰)
+import { getCharacterAestheticOverrideOption, getCharacterAestheticOverrideTokens } from '../constants/character-aesthetic-overrides.js'
+import { ensureOverrideInPrompt } from '../utils/character-aesthetic-override.js'
 // ★ msg-20261224-007: 生效档位 (v2 → 旧列 → neutral) + 降权后的 token + 生效的 note
 import { resolveDramaAestheticBundle } from '../utils/shot-aesthetic-characters.js'
 import { getAgeAnchorTokens } from '../constants/age-anchor.js'
@@ -141,6 +144,8 @@ app.get('/:id', async (c) => {
     is_non_human: !!char.isNonHuman,
     // ★ msg-20261208-031: 角色别名 (说话人 → 角色 匹配用; 默认 [] = 未填)
     aliases: parseAliases(char.aliases),
+    // ★ msg-20261225-019 (AC3): 角色级异化观感 override (slug; null = 无)
+    aesthetic_override: char.aestheticOverride ?? null,
     personality: char.personality,
     voice_style: char.voiceStyle,
     voice_provider: char.voiceProvider,
@@ -181,6 +186,13 @@ app.put('/:id', async (c) => {
   //   (实测生产库 characters.is_non_human 全表 0/88, 没有一行被标记成功过)。
   //   ★ 只认用户手动勾选 (不做关键词猜测 / 不做 LLM 推断); 显式归一成 0/1 写库 (drizzle boolean mode);
   //   ★ 不传该字段时存量行保持原值 (不误清); 也不碰 voice_sample_url 等既有字段的既有行为。
+  // ★ msg-20261225-019 (AC3): 角色级【异化观感】override —— 只认档位表里的 slug;
+  //   传空串/null ⇒ 清空 (列置 NULL); 不认得的 slug ⇒ 当成清空 (绝不把乱值写进库)。
+  if ('aesthetic_override' in body || 'aestheticOverride' in body) {
+    const raw = 'aesthetic_override' in body ? body.aesthetic_override : body.aestheticOverride
+    const slug = String(raw ?? '').trim()
+    updates.aestheticOverride = slug && getCharacterAestheticOverrideOption(slug) ? slug : null
+  }
   if ('is_non_human' in body || 'isNonHuman' in body) {
     const raw = 'is_non_human' in body ? body.is_non_human : body.isNonHuman
     updates.isNonHuman = (raw === true || raw === 1 || raw === '1' || raw === 'true') ? 1 : 0
@@ -306,6 +318,9 @@ app.post('/:id/generate-image', async (c) => {
   // ★ msg-20261208-029: 非人角色豁免 —— 标记为非人 ⇒ 立绘不注入角色美学正向 token。
   //   ★ 默认关 (未标记 = 老口径, 老数据零变化); 角色原文 / 画风 / 年龄锚点 一律不碰。
   const aestheticTokens = decidePortraitAesthetic(aestheticTokensRaw, char.isNonHuman, char.name).tokens
+  // ★ msg-20261225-019 (AC3): 角色级【异化观感】override —— 走【角色 traits】通道 (角色自己的外貌描述),
+  //   不进剧集级族/修饰, 也不受 029 非人豁免约束 (非人角色正是它的目标用户)。
+  const overrideTokens = getCharacterAestheticOverrideTokens(char.aestheticOverride)
   // ★ 非人角色 ⇒ note 也不拼 (029 豁免一字不动)
   const aestheticNote = char.isNonHuman ? null : aestheticBundle.note
   // Sprint 5 Task D: face-archive code-side 1-2 条精选 (latest archivedAt DESC)
@@ -327,9 +342,11 @@ app.post('/:id/generate-image', async (c) => {
   // Sprint 5 Task G: AGE ANCHOR 独立模块 (跟 face-archive 解耦, 三段并列硬拼)
   // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列)
   const ageAnchorTokens = getAgeAnchorTokens(char.appearancePermanent || char.description)
+  // ★ msg-20261225-019 (AC3): 异化 token 拼在【角色自己的描述】后面 (traits 通道)
+  const charTraits = overrideTokens ? [charDetail, overrideTokens].filter(Boolean).join(', ') : charDetail
   const rawPrompt = [
     char.name,
-    charDetail,
+    charTraits,
     // Sprint 21 fix_2: 背景约束提前 + 写得更硬。
     //   LLM 改写被规则 F 卡在 240 字符 (inLen 2236 → outLen 240, 模板被压缩 89%),
     //   原来的 'clean light gradient background' 排在最后 → 被挤掉 → 背景语义丢失 →
@@ -378,7 +395,17 @@ app.post('/:id/generate-image', async (c) => {
     })
   }
   // ★ msg-20261208-038: 套用 prompt 覆盖层 (覆盖层为空 ⇒ 原样返回, 与改动前逐字一致 · AC2)
-  const effectivePrompt = applyPromptOverride('character', id, drama?.style ?? null, portraitEnsured.injected ? portraitEnsured.text : prompt)
+  // ★ msg-20261225-019 (AC3): 立绘的【尾部兜底】—— LLM 改写可能把异化 token 洗掉 ⇒ 补一句保证查得到
+  const overrideEnsured = ensureOverrideInPrompt(portraitEnsured.injected ? portraitEnsured.text : prompt, overrideTokens, char.name)
+  if (overrideEnsured.injected) {
+    logTaskProgress('CharacterImage', 'character-aesthetic-override-appended', {
+      characterId: id,
+      dramaId: char.dramaId,
+      reason: overrideEnsured.reason,
+      hint: '角色级异化观感 override 已补进立绘 prompt (走角色 traits 通道, 不进剧集级族/修饰)',
+    })
+  }
+  const effectivePrompt = applyPromptOverride('character', id, drama?.style ?? null, overrideEnsured.injected ? overrideEnsured.text : (portraitEnsured.injected ? portraitEnsured.text : prompt))
   try {
     logTaskStart('CharacterImage', 'generate', { characterId: id, episodeId: ep.id, dramaId: char.dramaId })
     // config_id 兼容 "<configId>:<modelName>" 复合格式（多模型选择器）与纯数字 ID；model 用于覆盖 config.model
@@ -555,6 +582,8 @@ app.post('/batch-generate-images', async (c) => {
     const stylePreset = dramaStyleMap.get(char.dramaId) || getStylePreset(undefined)
     // ★ msg-20261208-029: 批量路径同样走非人豁免闸门 (逐角色粒度)
     const aestheticTokens = decidePortraitAesthetic(dramaAestheticMap.get(char.dramaId) || '', char.isNonHuman, char.name).tokens
+    // ★ msg-20261225-019 (AC3): 批量/三视图路径同样带角色级异化 override (traits 通道)
+    const overrideTokens = getCharacterAestheticOverrideTokens(char.aestheticOverride)
     const aestheticNote = char.isNonHuman ? null : (dramaAestheticNoteMap.get(char.dramaId) ?? null)
     // Sprint 5 Task D: face-archive code-side 1-2 条精选 (batch 路径)
     // ★ Sprint 24 fix_1: 同单个路径 —— 档案块只留痕, 不进 prompt (古风污染源)
@@ -563,9 +592,10 @@ app.post('/batch-generate-images', async (c) => {
     // Sprint 5 Task G: AGE ANCHOR 独立模块 (batch 路径)
     // V2 治本 (msg-20261010-001): 只读 appearancePermanent (PERMANENT 列)
     const ageAnchorTokens = getAgeAnchorTokens(char.appearancePermanent || char.description)
+    const charTraits = overrideTokens ? [charDetail, overrideTokens].filter(Boolean).join(', ') : charDetail
     const rawPrompt = [
       char.name,
-      charDetail,
+      charTraits,
       // Sprint 21 fix_2: 同单个路径 (背景约束提前)
       'neutral plain seamless studio backdrop, even soft lighting, no environment, no room, no street, no outdoor scenery',
       personality ? 'personality: ' + personality : '',

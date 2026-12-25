@@ -133,6 +133,11 @@ export const characters = sqliteTable('characters', {
   //   存储: JSON 数组字符串 (如 '["鬼","鬼魂"]'); NULL = 未填 (存量行零变化, 行为与改动前逐字一致)。
   //   ★ 只用于【匹配】: 不改写 storyboard.dialogue 原文, 也绝不进任何生图/视频/配音的 prompt。
   aliases: text('aliases'),
+  // ★ msg-20261225-019: 角色级【异化观感】override (slug; null = 无)
+  //   用途: 非人角色 (鬼/狐/妖/器物/机器人) 自己那一套异化形貌 —— 走【角色 traits】通道,
+  //   不进剧集级的族/修饰, 也不改 029 的非人豁免 (029 管的是"不给非人注入人骨相")。
+  //   ★ 存量行一律 NULL (不回填) ⇒ 没设的行行为与改动前逐字一致。
+  aestheticOverride: text('aesthetic_override'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
   deletedAt: text('deleted_at'),

@@ -32,6 +32,8 @@ import { prependVideoStyleTokens } from '../utils/video-style-token.js'
 // ★ msg-20261224-006: 角色美学 (剧集级档位) 的【生成期注入】—— 视频侧此前完全没有注入点
 import { injectAestheticIntoVideoPrompt, ensureAestheticNoteInPrompt } from '../utils/character-aesthetic-prompt-injection.js'
 import { resolveDramaAestheticBundle, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override (走角色 traits 通道; 不进剧集级族/修饰)
+import { injectOverrideIntoAppearanceBlocks, ensureOverrideInPrompt, resolveShotAestheticOverrides } from '../utils/character-aesthetic-override.js'
 // ★ msg-20261211-006: 文本口径钉死（地名 token / 青色译法 / 连续性单一事实源 / 长度上限）
 import {
   normalizePlaceTokens,
@@ -798,6 +800,48 @@ async function processVideoGeneration(id: number, config: AIConfig, source: 'sto
                 skippedNonHuman: injected.skippedNonHuman,
                 hint: '这条视频提示词里查不到角色美学 token ⇒ 查注入链路',
               })
+            }
+          }
+        }
+
+        // ★ msg-20261225-019 (AC3): 角色级【异化观感】override —— 与生图侧【同一套口径】(对称):
+        //   逐角色定位到该角色自己的外貌块; ★ 不受 029 非人豁免约束; ★ 不进剧集级族/修饰。
+        {
+          const overrideDramaId = vRecord.dramaId ?? lookupDramaIdByStoryboardId(vRecord.storyboardId)
+          const shotOverrides = vRecord.storyboardId
+            ? resolveShotAestheticOverrides(vRecord.storyboardId)
+            : []
+          if (shotOverrides.length) {
+            const injectedOverride = injectOverrideIntoAppearanceBlocks(finalPrompt, shotOverrides)
+            if (injectedOverride.injected) {
+              finalPrompt = injectedOverride.text
+              built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+              logTaskProgress('VideoTask', 'character-aesthetic-override-injected', {
+                id,
+                storyboardId: vRecord.storyboardId,
+                dramaId: overrideDramaId,
+                reason: injectedOverride.reason,
+                injectedCharacters: injectedOverride.injectedCharacters,
+                hint: '角色级异化观感 override 已注进该角色自己的外貌块 (traits 通道; 与生图侧同一口径)',
+              })
+            } else {
+              let text = finalPrompt
+              const injectedNames: string[] = []
+              for (const ov of shotOverrides) {
+                const ens = ensureOverrideInPrompt(text, ov.token, ov.name)
+                if (ens.injected) { text = ens.text; injectedNames.push(ov.name) }
+              }
+              if (injectedNames.length) {
+                finalPrompt = text
+                built = adapter.buildGenerateRequest(config, { ...buildArgs, prompt: finalPrompt })
+                logTaskProgress('VideoTask', 'character-aesthetic-override-appended', {
+                  id,
+                  storyboardId: vRecord.storyboardId,
+                  dramaId: overrideDramaId,
+                  injectedCharacters: injectedNames,
+                  hint: '视频提示词里定位不到该角色的外貌块 ⇒ 尾部补一句带角色名的异化描述',
+                })
+              }
             }
           }
         }

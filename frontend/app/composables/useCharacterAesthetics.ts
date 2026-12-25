@@ -71,13 +71,15 @@ const preview = ref<AestheticPreview | null>(null)
 const dramaState = ref<AestheticDramaState | null>(null)
 const loaded = ref(false)
 
-// ── ★ msg-20261224-009: 角色美学【实例图】(4 档 × 男女 = 8 张) ─────────────────
+// ── ★ msg-20261224-009: 角色美学【实例图】(★ 019: 6 档 × 男女 = 12 张) ─────────────────
 //   数据来源: GET /api/v1/images?image_type=aesthetic_thumbnail (★ 零新增端点; 显式带类型才取得到)
 //   URL 取值优先级复用画风样例图那套 (localPath → minioUrl → imageUrl) ⇒ 本地副本永不过期。
 const thumbnailSubjects = ref<Array<{ key: string; label: string }>>([])
 // ★ msg-20261225-015 (B1): 脸型族（3 个）+ 修饰（可选）两段
 const families = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
 const modifiers = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】候选（角色卡下拉用; 后端给, 前端不硬编码）
+const overrides = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
 const aestheticThumbs = ref<Record<string, string>>({})
 const aestheticThumbFailed = ref<Record<string, boolean>>({})
 const generatingAestheticThumbs = ref(false)
@@ -262,6 +264,8 @@ export function useCharacterAesthetics() {
     // ★ B1: 族 / 修饰 两个集合（接口给; 前端不硬编码）
     if (Array.isArray(data?.families)) families.value = data.families
     if (Array.isArray(data?.modifiers)) modifiers.value = data.modifiers
+    // ★ msg-20261225-019 (AC3): 角色级【异化观感】候选（角色卡下拉用; 前端不硬编码）
+    if (Array.isArray(data?.overrides)) overrides.value = data.overrides
     loaded.value = true
     return data
   }
@@ -281,7 +285,7 @@ export function useCharacterAesthetics() {
 
   return {
     tiers, dimensions, conflictWords, preview, dramaState, loaded,
-    aestheticOptions, modifierOptions, families, modifiers,
+    aestheticOptions, modifierOptions, families, modifiers, overrides,
     characterAestheticLabel, aestheticDimensionLabel,
     conflictHits, hitDimensionLabels, noteStatusText,
     // ★ msg-20261224-009: 实例图

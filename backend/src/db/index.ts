@@ -511,6 +511,9 @@ ensureColumn('storyboards', 'shot_origin', 'TEXT')
 //   · character_aesthetic_note_en 存时翻好的译文 (头部带原文指纹 ⇒ 原文改了旧译文自动失效)
 //   —— 走既有 ensureColumn 幂等机制 (启动期自动补列); 存量行保持 NULL 不回填 (零回归)。
 ensureColumn('dramas', 'character_aesthetic_v2', 'TEXT')
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override 列 (slug; null = 无)
+//   —— 走既有 ensureColumn 幂等机制 (启动期自动补列); 存量行保持 NULL 不回填 (零回归)。
+ensureColumn('characters', 'aesthetic_override', 'TEXT')
 // ★ msg-20261225-015 (B1): 角色美学 v2 的第二段 —— 修饰档 slug（null = 无修饰 ⇒ 存量行零回归）
 ensureColumn('dramas', 'character_aesthetic_modifier', 'TEXT')
 ensureColumn('dramas', 'character_aesthetic_note', 'TEXT')

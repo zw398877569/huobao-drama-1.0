@@ -58,7 +58,7 @@ export const characterAestheticsAPI = {
   get: (params?: Record<string, any>) => api.get('/character-aesthetics', params),
   // ★ 重新翻译 note (V4: 翻译失败 ⇒ note 整条不生效, 档位 token 不受影响)
   translateNote: (dramaId: number, note: string) => api.post(`/dramas/${dramaId}/character-aesthetic-note/translate`, { note }),
-  // ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 产出 8 张实例图 (4 档 × 男女) —— 扣费动作归用户
+  // ★ msg-20261224-009 (AC6): ★ msg-20261225-019: 用户点一次 ⇒ 产出 12 张实例图 (6 档 × 男女) —— 扣费动作归用户
   generateThumbnails: () => api.post('/character-aesthetics/thumbnails'),
 }
 

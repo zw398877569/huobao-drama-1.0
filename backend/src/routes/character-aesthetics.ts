@@ -32,6 +32,8 @@ import {
   CHARACTER_AESTHETIC_MODIFIERS,
   getCharacterAestheticOption,
 } from '../constants/character-aesthetics.js'
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override 的候选 (前端不硬编码)
+import { CHARACTER_AESTHETIC_OVERRIDES } from '../constants/character-aesthetic-overrides.js'
 import {
   buildComposition,
   composeTierTokens,
@@ -125,6 +127,12 @@ app.get('/', async (c) => {
       slug: t.slug, label: t.label, hint: t.hint ?? null, tokens: t.tokens,
       keywords: t.keywords, conflictWords: t.conflictWords,
       dimensions: t.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
+    })),
+    // ★ msg-20261225-019 (AC3): 角色级异化观感候选 (角色卡下拉用; 前端不硬编码)
+    overrides: CHARACTER_AESTHETIC_OVERRIDES.map(o => ({
+      slug: o.slug, label: o.label, hint: o.hint ?? null, tokens: o.tokens,
+      keywords: o.keywords,
+      dimensions: o.dimensions.map(d => ({ dim: d.dim, sentence: d.sentence })),
     })),
     // ★ msg-20261224-009: 实例图的主体清单 (前端不硬编码) + 实例图的 image_type
     thumbnailSubjects: AESTHETIC_THUMBNAIL_SUBJECTS.map(x => ({ key: x.key, label: x.label })),

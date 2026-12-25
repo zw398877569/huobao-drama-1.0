@@ -140,10 +140,11 @@ check('⑦ 族 token 逐字不动（东亚脸 / 欧美脸 / 中性）',
   && getCharacterAestheticTokens('western') === WEST
   && getCharacterAestheticTokens('neutral') === '')
 check('⑦ 修饰 token 逐字不动（棱角硬朗）', getCharacterAestheticTokens('angular-sharp') === ANGULAR)
-check('⑦ 档位表拆成【3 族 + 1 修饰】两个集合',
-  CHARACTER_AESTHETIC_FAMILIES.length === 3 && CHARACTER_AESTHETIC_MODIFIERS.length === 1
+// ★ msg-20261225-019: 修饰扩到 3 个 (棱角硬朗 + 柔和清冷 + 沧桑粗粝) ⇒ 族仍是 3 个
+check('⑦ 档位表拆成【3 族 + 3 修饰】两个集合',
+  CHARACTER_AESTHETIC_FAMILIES.length === 3 && CHARACTER_AESTHETIC_MODIFIERS.length === 3
   && CHARACTER_AESTHETIC_FAMILIES.map(t => t.slug).join(',') === 'east-asian,western,neutral'
-  && CHARACTER_AESTHETIC_MODIFIERS.map(t => t.slug).join(',') === 'angular-sharp')
+  && CHARACTER_AESTHETIC_MODIFIERS.map(t => t.slug).join(',') === 'soft-cool,weathered-rough,angular-sharp')
 
 // ══════════════════════════════════════════════════════════════════════════
 // [F] ⑨ 新列走 ensureColumn + 可回滚脚本 + UI 两个并列下拉
@@ -163,9 +164,10 @@ check('⑨ UI: 脸型族与修饰是两个【并列】下拉（各自独立, 无
   && !pageSrc.includes('v-model="editForm.character_aesthetic_v2" @update'))
 // ★ AC7: 实例图沿用现有 8 张（style 取值域不变 ⇒ 不重出）—— 校验 fixture 仍是 4 档 × 男女 = 8
 const thumbFixtures = buildAestheticThumbnailFixtures()
-check('⑨ 实例图沿用现有 8 张（style 取值域仍是 4 档 × 男女 = 8, 不重出）',
-  thumbFixtures.length === 8
-  && [...new Set(thumbFixtures.map(f => f.tierSlug))].sort().join(',') === 'angular-sharp,east-asian,neutral,western'
+// ★ msg-20261225-019: 档位表扩到 6 档 ⇒ fixture 自动变 6 档 × 男女 = 12 张 (旧图不重出)
+check('⑨ 实例图沿用现有 12 张（style 取值域仍是 6 档 × 男女 = 12, 不重出）',
+  thumbFixtures.length === 12
+  && [...new Set(thumbFixtures.map(f => f.tierSlug))].sort().join(',') === 'angular-sharp,east-asian,neutral,soft-cool,weathered-rough,western'
   && [...new Set(thumbFixtures.map(f => f.subjectKey))].sort().join(',') === 'female,male')
 
 // ── 汇总 ────────────────────────────────────────────────────────────────────

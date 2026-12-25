@@ -148,8 +148,9 @@ check('⑤ 实例图生成入口带固定 seed',
 group('F ⑥ 入口的 8 组参数齐备（4 档 × 男女）+ token 与档位表逐字一致')
 
 const fixtures = buildAestheticThumbnailFixtures()
-check('⑥ 8 组 fixture（4 档 × 男女）', fixtures.length === 8, fixtures.length)
-check('⑥ 4 个档位各 2 张（女 + 男）',
+// ★ msg-20261225-019: 档位表扩到 6 档 (族 3 + 修饰 3) ⇒ fixture 自动变 6 档 × 男女 = 12 组
+check('⑥ 12 组 fixture（6 档 × 男女）', fixtures.length === 12, fixtures.length)
+check('⑥ 每个档位各 2 张（女 + 男）',
   CHARACTER_AESTHETICS.every(t => fixtures.filter(f => f.tierSlug === t.slug).length === 2))
 check('⑥ 每组的 token 与档位表逐字一致（不另写一份）',
   fixtures.every(f => f.tierTokens === getCharacterAestheticTokens(f.tierSlug)))
@@ -173,7 +174,7 @@ check('⑥ 入口带齐落库字段（image_type / 档位 slug / 主体标识 / 
   && routeSrc.includes('prompt: fx.prompt'))
 check('⑥ 前端有可点的入口（按钮 + 调后端端点）',
   readSrc('frontend/app/pages/drama/[id]/index.vue').includes('onGenerateAestheticThumbs')
-  && readSrc('frontend/app/pages/drama/[id]/index.vue').includes('生成 8 张实例图')
+  && readSrc('frontend/app/pages/drama/[id]/index.vue').includes('生成 12 张实例图')
   && readSrc('frontend/app/composables/useApi.ts').includes("generateThumbnails: () => api.post('/character-aesthetics/thumbnails')"))
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -194,7 +195,8 @@ check('⑦ angular-sharp token = 定稿原文',
 check('⑦ angular-sharp 的 hint = 定稿原文',
   (CHARACTER_AESTHETICS.find(t => t.slug === 'angular-sharp')?.hint || '')
   === '棱角光影 + 粗粝质感（含棱角与粗粝质感两个维度，剧级微调可单独降权粗粝那维）')
-check('⑦ 档位表仍是 4 档', CHARACTER_AESTHETICS.length === 4)
+// ★ msg-20261225-019: 档位表 4 → 6 档 (019 新增 2 个修饰档; 既有 4 档 token 逐字不动)
+check('⑦ 档位表仍是 6 档', CHARACTER_AESTHETICS.length === 6)
 
 // ── 汇总 ────────────────────────────────────────────────────────────────────
 console.log(`\n结果: ${pass} 通过 / ${fail} 失败`)

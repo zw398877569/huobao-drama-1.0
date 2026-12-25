@@ -1,12 +1,13 @@
 /**
- * ★ msg-20261224-009 (C 单) —— 角色美学【实例图】的 fixture 常量 (4 档 × 男女 = 8 张)
+ * ★ msg-20261224-009 (C 单) —— 角色美学【实例图】的 fixture 常量
+ *   ★ msg-20261225-019: 档位表扩到 6 档 (族 3 + 修饰 3) ⇒ 本 fixture 自动变成 6 档 × 男女 = 12 张
  *
  * 【目标】
- *   给 4 个档位（东亚脸 / 欧美脸 / 中性 / 棱角硬朗）各出 2 张实例图（女 + 男）= 8 张，
+ *   给每个档位（族 3 + 修饰 3）各出 2 张实例图（女 + 男）= 12 张，
  *   作为用户选型对照的基线，也是 D 单扩到 7 档时的基线。
  *
  * 【三条设计口径】
- *   1. ★ **8 张之间唯一的变量是档位 token**：女 / 男各一套【主体常量】，4 档共用同一套主体
+ *   1. ★ **12 张之间唯一的变量是档位 token**：女 / 男各一套【主体常量】，所有档位共用同一套主体
  *      （主体里不写人种 / 脸型 / 发色 —— 那些是档位 token 的地盘，写进主体就等于把变量污染了）。
  *   2. ★ **光位与 seed 固定**：同一组参数可以【重跑一组对照】。
  *      ★ 措辞说明：provider 无确定性承诺 —— ali-image 自掷随机 seed、ComfyUI huno 一律不传 seed，
@@ -46,15 +47,15 @@ export const AESTHETIC_THUMBNAIL_SUBJECTS: AestheticThumbnailSubject[] = [
   },
 ]
 
-/** ★ 光位常量（英文）—— 8 张完全一致 */
+/** ★ 光位常量（英文）—— 12 张完全一致 */
 export const AESTHETIC_THUMBNAIL_LIGHTING =
   'soft key light from the upper left at 45 degrees, gentle fill light from the right, subtle rim light separating the shoulders from the backdrop, even neutral color balance, crisp focus on the face, plain light grey seamless studio backdrop'
 
-/** ★ 负面词常量（英文）—— 8 张完全一致 */
+/** ★ 负面词常量（英文）—— 12 张完全一致 */
 export const AESTHETIC_THUMBNAIL_NEGATIVE =
   'text, watermark, signature, extra people, props, clutter, harsh shadows, strong color cast, deformed hands, blurry face'
 
-/** ★ seed 常量 —— 固定（★ 注意：provider 不保证确定性，见文件头说明） */
+/** ★ seed 常量 —— 固定（12 张共用同一个; ★ 注意：provider 不保证确定性，见文件头说明） */
 export const AESTHETIC_THUMBNAIL_SEED = 20241224
 
 export interface AestheticThumbnailFixture {
@@ -79,7 +80,7 @@ export interface AestheticThumbnailFixture {
 }
 
 /**
- * 组出 8 组 fixture（4 档 × 男女）。
+ * 组出 12 组 fixture（6 档 × 男女）—— ★ 档位表加了新修饰档 ⇒ 这里自动跟着变。
  *   ★ 档位 token 一律从档位表逐字取（getCharacterAestheticOption）⇒ 不会与档位表走偏。
  *   ★ 中性档的 token 为空串 ⇒ 提示词里就不带那段（不是空句）。
  */

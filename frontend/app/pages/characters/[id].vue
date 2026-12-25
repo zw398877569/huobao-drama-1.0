@@ -9,7 +9,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { characterAPI } from '~/composables/useApi'
+import { characterAPI, characterAestheticsAPI } from '~/composables/useApi'
 
 const route = useRoute()
 const characterId = Number(route.params.id)
@@ -22,6 +22,12 @@ const character = ref<any>(null)
 const isNonHuman = ref(false)
 // ★ msg-20261208-031: 角色别名 (说话人 → 角色 的匹配兜底; 多个别名用分号隔开)
 const aliasText = ref('')
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override (slug; 空 = 无)
+//   · 走【角色 traits】通道 (角色自己的外貌描述) ⇒ 不进剧集级的脸型族/修饰
+//   · 候选项来自后端 GET /character-aesthetics 的 overrides (前端不硬编码)
+const aestheticOverride = ref('')
+const overrideOptions = ref<Array<{ slug: string; label: string; hint?: string | null; tokens: string }>>([])
+const savingOverride = ref(false)
 const savingAliases = ref(false)
 // V2 治本 (msg-20261010-001): character 只存 PERMANENT, 不再有 appearancePlotState / appearance 字段
 const appearanceData = ref<{ appearancePermanent: string }>({
@@ -37,6 +43,8 @@ const loadCharacter = async () => {
       appearancePermanent: data.appearance_permanent || '',
     }
     isNonHuman.value = !!(data.is_non_human ?? data.isNonHuman)
+    // ★ msg-20261225-019 (AC3): 角色级异化观感 (null / 空 = 未设)
+    aestheticOverride.value = String(data.aesthetic_override ?? '')
     // ★ msg-20261208-031: 别名回显 (后端返回数组; 空 = 未填)
     aliasText.value = Array.isArray(data.aliases)
       ? data.aliases.join('；')
@@ -127,8 +135,40 @@ const goBack = () => {
     : (window.location.href = '/')
 }
 
+// ★ msg-20261225-019 (AC3): 异化观感候选项 (后端单一事实源; 拿不到就不显示下拉, 不影响角色卡其它功能)
+const loadOverrideOptions = async () => {
+  try {
+    const res: any = await characterAestheticsAPI.get()
+    const data = res?.data ?? res
+    if (Array.isArray(data?.overrides)) overrideOptions.value = data.overrides
+  } catch {
+    /* 候选项拿不到 ⇒ 不显示异化观感下拉 (不影响其它功能) */
+  }
+}
+
+// ★ msg-20261225-019 (AC3): 保存/清除异化观感 (只改这一列; 不碰外貌原文 / 非人标记 / 别名)
+const saveOverride = async (ev: Event) => {
+  const el = ev.target as HTMLSelectElement
+  const next = String(el?.value || '')
+  const prev = aestheticOverride.value
+  aestheticOverride.value = next
+  savingOverride.value = true
+  try {
+    await characterAPI.update(characterId, { aesthetic_override: next })
+    if (character.value) character.value.aesthetic_override = next
+    toast.success(next ? '异化观感已保存' : '已清除异化观感')
+  } catch (err: any) {
+    aestheticOverride.value = prev
+    if (el) el.value = prev
+    toast.error(err?.message || '保存失败')
+  } finally {
+    savingOverride.value = false
+  }
+}
+
 onMounted(() => {
   loadCharacter()
+  loadOverrideOptions()
 })
 </script>
 
@@ -159,6 +199,23 @@ onMounted(() => {
             <input type="checkbox" :checked="isNonHuman" @change="toggleNonHuman" />
             <span>非人角色（鬼 / 狐 / 妖 / 器物 / 机器人等）</span>
           </label>
+          <!-- ★ msg-20261225-019 (AC3): 角色级【异化观感】选择器 (候选 = 后端给的异化档; 前端不硬编码) -->
+          <div style="margin-top:12px">
+            <label class="field-label" style="display:block; margin-bottom:4px; font-size:12px">异化观感（非人角色专用 · 可留空）</label>
+            <select
+              class="alias-input"
+              :value="aestheticOverride"
+              :disabled="savingOverride || !overrideOptions.length"
+              @change="saveOverride"
+            >
+              <option value="">无（保持角色原有外貌）</option>
+              <option v-for="o in overrideOptions" :key="o.slug" :value="o.slug">{{ o.hint ? `${o.label} — ${o.hint}` : o.label }}</option>
+            </select>
+            <p style="font-size:11px; margin:6px 0 0; opacity:0.7">
+              异化观感走【角色 traits】通道（写进这个角色自己的外貌描述），不进剧集级的脸型族 / 修饰；
+              非人角色照样可用（『非人角色』那个勾选管的是不注入人骨相，两条通道互不干扰）。只影响提示词拼装，不会自动重生成已有图片。
+            </p>
+          </div>
         </div>
         <hr class="card-sep" />
         <div class="card-head">

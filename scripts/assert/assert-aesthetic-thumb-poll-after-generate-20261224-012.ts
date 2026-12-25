@@ -86,7 +86,7 @@ check('③ 『生成中…』带已就绪张数', pageSrc.includes('${ready}/${t
 check('③ 未完成 / 失败有独立提示分支（timeout 与 failed）',
   pageSrc.includes("aestheticThumbsPhase === 'timeout'") && pageSrc.includes("aestheticThumbsPhase === 'failed'"))
 check('③ 有显式重试入口（重试按钮 + 文案）',
-  pageSrc.includes('重试生成 8 张实例图（会扣费）'))
+  pageSrc.includes('重试生成 12 张实例图（会扣费）'))
 check('③ 生成按钮在『生成中 / 轮询中』禁用（防连点）',
   pageSrc.includes(':disabled="aestheticThumbsBusy"'))
 
@@ -113,8 +113,9 @@ group('E ⑤ 刷新页面兜底仍可用 + 既有功能没动')
 // ★ 013 追加后 onMounted 变成多行块（多了 Esc 监听）⇒ 改成正则匹配, 不再锁死单行写法
 check('⑤ 页面挂载时仍会拉一次实例图列表（刷新页面 = 兜底路径）',
   /onMounted\(\(\)\s*=>\s*\{[\s\S]{0,260}loadAestheticThumbs\(\)/.test(pageSrc))
-check('⑤ 既有生成按钮文案一字未改',
-  pageSrc.includes('生成 8 张实例图（4 档 × 男女 · 会扣费）'))
+// ★ msg-20261225-019: 档位表扩到 6 档 ⇒ 实例图 8 → 12 张 ⇒ 按钮文案同步 (019 改的, 口径不变)
+check('⑤ 既有生成按钮文案一字未改 (019: 12 张 / 6 档)',
+  pageSrc.includes('生成 12 张实例图（6 档 × 男女 · 会扣费）'))
 check('⑤ 011 的弹窗结构没动（两个入口 + 可滚层 + 4 列 × 2 行）',
   pageSrc.includes('@click="openEditStyle"') && pageSrc.includes('@click="openEditAesthetic"')
   && pageSrc.includes('grid-template-columns: repeat(4, 1fr)') && pageSrc.includes('overflow-y: auto'))

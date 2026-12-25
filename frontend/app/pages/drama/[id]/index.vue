@@ -288,7 +288,7 @@
       </div>
     </div>
 
-    <!-- 角色风格弹窗：只装角色美学（档位 + 8 格实例图 + 中文微调 + 冲突警告 + 降权提示 + 最终拼接预览 + 重新翻译），
+    <!-- 角色风格弹窗：只装角色美学（档位 + 12 格实例图 + 中文微调 + 冲突警告 + 降权提示 + 最终拼接预览 + 重新翻译），
          ★ 不含画风样例网格；副标题保留『角色美学』字样 -->
     <div v-if="editAesthetic" class="dialog-mask" @click.self="editAesthetic = false">
       <div class="dialog card">
@@ -309,9 +309,9 @@
             <span class="field-label" style="margin-top:8px">修饰（可选）</span>
             <BaseSelect v-model="editForm.character_aesthetic_modifier" :options="modifierOptions" placeholder="不加修饰" />
             <p class="dim" style="font-size:11px; margin:4px 0 0">脸型族决定脸型与肤色族；修饰只加渲染强度（棱角硬朗）。两者独立，修饰可留空。</p>
-            <!-- ★ msg-20261224-009 (AC7): 角色美学实例图位 —— 4 档 × 男女 = 8 张
+            <!-- ★ msg-20261224-009 (AC7): 角色美学实例图位 —— ★ msg-20261225-019: 6 档（族 3 + 修饰 3）× 男女 = 12 张
                  (007 留的占位接上了; 图由用户点下面的按钮生成 ⇒ 扣费归用户)
-                 ★ msg-20261224-011 (AC5): 改成 4 列 × 2 行（每格更大、档位名可读、一屏可见 8 张, 不再挤成 6+2 藏进 300px 容器） -->
+                 ★ msg-20261224-011 (AC5): 4 列排布（每格更大、档位名可读、不再挤成 6+2 藏进 300px 容器）; ★ 019: 12 张 ⇒ 4 列 × 3 行 -->
             <div class="aesthetic-thumb-grid">
               <div v-for="cell in aestheticThumbCells" :key="cell.key" class="style-gallery-item">
                 <img
@@ -333,7 +333,7 @@
               style="margin-top:6px; font-size:11px"
               :disabled="aestheticThumbsBusy"
               @click="onGenerateAestheticThumbs"
-            >{{ aestheticThumbsBusy ? '生成中…' : '生成 8 张实例图（4 档 × 男女 · 会扣费）' }}</button>
+            ">{{ aestheticThumbsBusy ? '生成中…' : '生成 12 张实例图（6 档 × 男女 · 会扣费）' }}</button>
             <!-- ★ msg-20261224-012 (AC3): 未完成 / 失败 ⇒ 显式重试入口（重试必须用户手点） -->
             <p v-if="aestheticThumbsPhase === 'timeout' || aestheticThumbsPhase === 'failed'" class="dim" style="font-size:11px; color:#e0a458; margin:6px 0 0">
               {{ aestheticThumbsPhase === 'timeout' ? '已等满 5 分钟仍有没出的' : '这次没排上' }}（已就绪 {{ aestheticThumbsReady }}/{{ expectedThumbCount }}）—— 可点下面重试（会再扣费）
@@ -344,7 +344,7 @@
               class="btn"
               style="margin-top:6px; font-size:11px"
               @click="onGenerateAestheticThumbs"
-            >重试生成 8 张实例图（会扣费）</button>
+            >重试生成 12 张实例图（会扣费）</button>
           </label>
           <label class="field">
             <span class="field-label">自由微调（中文，可选）</span>
@@ -481,7 +481,7 @@ const {
   aestheticOptions, modifierOptions, modifiers,
   load: loadAesthetics, preview, conflictHits, hitDimensionLabels,
   noteStatusText, aestheticDimensionLabel, dramaState, characterAestheticLabel,
-  // ★ msg-20261224-009: 实例图 (4 档 × 男女)
+  // ★ msg-20261224-009: 实例图 (★ msg-20261225-019: 6 档 × 男女 = 12 张)
   tiers, thumbnailSubjects, aestheticThumbUrl, markAestheticThumbFailed,
   generatingAestheticThumbs, loadAestheticThumbs, generateAestheticThumbnails,
   // ★ msg-20261224-012: 生成后自动轮询出图（只 GET, 不碰生成接口 ⇒ 不重复扣费）
@@ -503,7 +503,7 @@ const aestheticThumbCells = computed(() => {
   for (const t of tiers.value) {
     for (const s of thumbnailSubjects.value) {
       const url = aestheticThumbUrl(t.slug, s.key)
-      // ★ B1 (AC7): 8 张里 6 张是【族】的效果, 2 张是【修饰】效果示意 ⇒ 标出来
+      // ★ B1 (AC7): ★ 019: 12 张里 6 张是【族】的效果, 6 张是【修饰】效果示意 ⇒ 标出来
       const isModifier = modifiers.value.some(m => m.slug === t.slug)
       out.push({
         key: `${t.slug}:${s.key}`,
@@ -539,7 +539,7 @@ function onLightboxKey(e) {
   if (e.key === 'Escape') closeLightbox()
 }
 
-/** ★ msg-20261224-009 (AC6): 用户点一次 ⇒ 8 张实例图排队 (扣费归用户) */
+/** ★ msg-20261224-009 (AC6): ★ msg-20261225-019: 用户点一次 ⇒ 12 张实例图排队 (扣费归用户) */
 async function onGenerateAestheticThumbs() {
   // ★ msg-20261224-012: 生成中 / 轮询中一律【不许再调生成接口】⇒ 防重复扣费（重试必须用户手点）
   if (aestheticThumbsBusy.value) return
@@ -548,7 +548,7 @@ async function onGenerateAestheticThumbs() {
     const data = await generateAestheticThumbnails()
     const failed = data?.failed?.length || 0
     if (failed) toast.error(`有 ${failed} 张没排上（详见 flow-log）`)
-    else toast.success('已排 8 张实例图的生成任务（扣费归你）')
+    else toast.success('已排 12 张实例图的生成任务（扣费归你）')
     // ★ msg-20261224-012 (AC1): 排队成功后自动轮询出图（每 3s 一次, 上限 5 分钟）
     //   ★ 轮询只 GET /images?image_type=aesthetic_thumbnail ⇒ 不会重复调生成接口 ⇒ 不会重复扣费
     startAestheticThumbPolling()
@@ -1049,7 +1049,7 @@ onMounted(() => { load(); loadConfigs() })
   padding-right: 4px;
 }
 
-/* ★ msg-20261224-011 (AC5): 角色美学实例图 4 列 × 2 行（每格更大、档位名可读、一屏可见 8 张） */
+/* ★ msg-20261224-011 (AC5): 角色美学实例图 4 列（★ 019: 12 张 ⇒ 4 列 × 3 行; 每格更大、档位名可读） */
 .aesthetic-thumb-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

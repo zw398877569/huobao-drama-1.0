@@ -39,7 +39,7 @@ export interface CharacterAestheticDimension {
   sentence: string
 }
 
-export type CharacterAesthetic = 'east-asian' | 'western' | 'neutral' | 'angular-sharp'
+export type CharacterAesthetic = 'east-asian' | 'western' | 'neutral' | 'angular-sharp' | 'soft-cool' | 'weathered-rough'
 
 export interface CharacterAestheticOption {
   slug: CharacterAesthetic
@@ -129,6 +129,40 @@ export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
     dimensions: [],
   },
   {
+    // ★ msg-20261225-019: 新增修饰档「柔和清冷」—— 族无关, 任一族都能叠。
+    //   008 定稿口径 (C6 五条硬约束) 逐条对照:
+    //     ① 不写发色/瞳色 ② 不写年龄 ③ 不与 face 维同义 (只写渲染/材质, 不定义骨相形状)
+    //     ④ ≤3 句且一句一维 ⑤ 不含画风词/情绪气质词/否定句
+    //   ★ 维度归属 (供用户定稿): 第 1 句 ⇒ 柔和 (soft); 第 2 句 ⇒ 通透 (clear)
+    //     —— 柔和 = 渲染边缘的软硬与过渡; 通透 = 表面质感与明暗层次的可读性 (都不碰骨相)
+    slug: 'soft-cool',
+    label: '柔和清冷',
+    hint: '渲染柔和 + 表面通透（含柔和与通透两个维度，剧级微调可单独降权其中一维）',
+    tokens: 'Soft, gently diffused rendering with feathered tonal transitions and low-contrast shading. Clean, translucent rendering with even luminosity and clearly separated tonal steps.',
+    keywords: ['柔和清冷', '清冷', '柔冷', 'soft cool'],
+    conflictWords: ['水彩', 'watercolor', '二次元', 'anime', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
+    dimensions: [
+      { dim: 'soft', sentence: 'Soft, gently diffused rendering with feathered tonal transitions and low-contrast shading' },
+      { dim: 'clear', sentence: 'Clean, translucent rendering with even luminosity and clearly separated tonal steps' },
+    ],
+  },
+  {
+    // ★ msg-20261225-019: 新增修饰档「沧桑粗粝」—— 族无关, 任一族都能叠。
+    //   008 定稿口径同「柔和清冷」; ★ 维度归属 (供用户定稿):
+    //     第 1 句 ⇒ 沧桑 (weathered); 第 2 句 ⇒ 粗粝 (rugged)
+    //     —— 沧桑 = 表面做旧/磨损的材质感; 粗粝 = 颗粒与坑洼的质感强度 (都不碰骨相)
+    slug: 'weathered-rough',
+    label: '沧桑粗粝',
+    hint: '渲染质感做旧 + 颗粒粗粝（含沧桑与粗粝两个维度，剧级微调可单独降权其中一维）',
+    tokens: 'Weathered, timeworn rendering with patina-like surface wear and faded tonal depth. Coarse, grainy rendering with pronounced roughness and heavy pitted material texture.',
+    keywords: ['沧桑粗粝', '沧桑', '粗粝做旧', 'weathered rough'],
+    conflictWords: ['水彩', 'watercolor', '二次元', 'anime', '卡通', 'cartoon', '赛博朋克', 'cyberpunk'],
+    dimensions: [
+      { dim: 'weathered', sentence: 'Weathered, timeworn rendering with patina-like surface wear and faded tonal depth' },
+      { dim: 'rugged', sentence: 'Coarse, grainy rendering with pronounced roughness and heavy pitted material texture' },
+    ],
+  },
+  {
     // ★ msg-20261224-007 新增第 4 档「棱角硬朗」; ★ msg-20261224-008 改写第 1 句。
     //   C6 五条硬约束: ① 不写发色/瞳色 ② 不写年龄数字 ③ 不与 face 维同义 (只写渲染/材质,
     //   不定义骨相形状 —— 骨相归角色自己的 face 维) ④ ≤3 句且一句一维 ⑤ 不含画风词/情绪气质词/否定句。
@@ -158,7 +192,8 @@ export const CHARACTER_AESTHETICS: CharacterAestheticOption[] = [
  *   ★ 两段的 token 逐字不动; CHARACTER_AESTHETICS 仍是【两段合起来的全集】（前端旧接口不断）。
  */
 export const CHARACTER_AESTHETIC_FAMILY_SLUGS = ['east-asian', 'western', 'neutral'] as const
-export const CHARACTER_AESTHETIC_MODIFIER_SLUGS = ['angular-sharp'] as const
+// ★ msg-20261225-019: 修饰档扩到 3 个 (angular-sharp + soft-cool + weathered-rough)
+export const CHARACTER_AESTHETIC_MODIFIER_SLUGS = ['angular-sharp', 'soft-cool', 'weathered-rough'] as const
 
 export type CharacterAestheticFamily = (typeof CHARACTER_AESTHETIC_FAMILY_SLUGS)[number]
 export type CharacterAestheticModifier = (typeof CHARACTER_AESTHETIC_MODIFIER_SLUGS)[number]

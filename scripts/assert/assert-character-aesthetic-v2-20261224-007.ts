@@ -75,7 +75,8 @@ check('AC1 既有 western 的 slug / label / token 逐字不变',
   CHARACTER_AESTHETIC_MAP['western'].label === '欧美脸' && getCharacterAestheticTokens('western') === WEST)
 check('AC1 既有 neutral 的 token 仍是空串 (不注入)',
   getCharacterAestheticTokens('neutral') === '' && CHARACTER_AESTHETIC_MAP['neutral'].label === '中性')
-check('AC1 档位表扩到 4 档', CHARACTER_AESTHETICS.length === 4)
+// ★ msg-20261225-019: 档位表 4 → 6 档 (019 新增 2 个修饰档; 既有 4 档 token 逐字不动)
+check('AC1 档位表扩到 6 档', CHARACTER_AESTHETICS.length === 6)
 check('AC1 新增第 4 档「棱角硬朗」(新 slug, token 非空)',
   !!getCharacterAestheticOption('angular-sharp')
   && getCharacterAestheticOption('angular-sharp')!.label === '棱角硬朗'

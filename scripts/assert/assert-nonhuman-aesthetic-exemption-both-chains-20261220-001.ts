@@ -134,8 +134,9 @@ async function main() {
     check(`★ 既有三档 (slug/label/hint/tokens) 与基线 commit ${BASE_COMMIT} 逐字相同`,
       JSON.stringify(nowTierTokens) === JSON.stringify(baseTierTokens),
       { now: nowTierTokens, base: baseTierTokens })
-    check('★ 既有 3 档逐字没动, 只多出 1 个新档 (msg-20261224-007 加的「棱角硬朗」)',
-      CHARACTER_AESTHETICS.length === baseline.CHARACTER_AESTHETICS.length + 1
+    // ★ msg-20261225-019: 基线 3 档逐字没动 + 新多出 3 个档 (007 的棱角硬朗 + 019 的柔和清冷 / 沧桑粗粝)
+    check('★ 既有 3 档逐字没动, 新多出 3 个档 (007 的棱角硬朗 + 019 的柔和清冷 / 沧桑粗粝)',
+      CHARACTER_AESTHETICS.length === baseline.CHARACTER_AESTHETICS.length + 3
       && baseSlugs.every((s: string) => CHARACTER_AESTHETICS.some((t: any) => t.slug === s)),
       CHARACTER_AESTHETICS.map((t: any) => t.slug))
     check('★ 三档 token 字符串逐字回归（east-asian / western / neutral）',

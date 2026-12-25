@@ -54,13 +54,14 @@ group('AC1 下拉完整显示 3 项 (东亚脸 / 欧美脸 / 中性)')
 
 // ★ msg-20261224-007: 档位表 3 → 4 档 (既有 3 项逐字不变 + 新增「棱角硬朗」);
 //   下拉选项改由后端接口给 (前端不硬编码) ⇒ 这里断言【后端档位表】的形状。
-check('选项清单是 4 项 (既有 3 项 + msg-20261224-007 新增的「棱角硬朗」)',
-  CHARACTER_AESTHETICS.length === 4, CHARACTER_AESTHETICS.map(a => a.slug))
-check('slug 齐全 = east-asian / western / neutral / angular-sharp',
+// ★ msg-20261225-019: 档位表 4 → 6 项 (3 族 + 3 修饰: 007 的棱角硬朗 + 019 的柔和清冷/沧桑粗粝)
+check('选项清单是 6 项 (3 族 + 3 修饰：007 的棱角硬朗 + 019 的柔和清冷 / 沧桑粗粝)',
+  CHARACTER_AESTHETICS.length === 6, CHARACTER_AESTHETICS.map(a => a.slug))
+check('slug 齐全 = east-asian / western / neutral / soft-cool / weathered-rough / angular-sharp',
   JSON.stringify(CHARACTER_AESTHETICS.map(a => a.slug))
-  === JSON.stringify(['east-asian', 'western', 'neutral', 'angular-sharp']))
-check('label 齐全 (既有 3 个 + 棱角硬朗)',
-  ['东亚脸', '欧美脸', '中性', '棱角硬朗'].every(l => CHARACTER_AESTHETICS.some(a => a.label === l)))
+  === JSON.stringify(['east-asian', 'western', 'neutral', 'soft-cool', 'weathered-rough', 'angular-sharp']))
+check('label 齐全 (既有 3 个 + 棱角硬朗 + 019 的柔和清冷 / 沧桑粗粝)',
+  ['东亚脸', '欧美脸', '中性', '棱角硬朗', '柔和清冷', '沧桑粗粝'].every(l => CHARACTER_AESTHETICS.some(a => a.label === l)))
 check('hint 齐全 (非空)',
   CHARACTER_AESTHETICS.every(a => typeof a.hint === 'string' && a.hint.length > 0))
 check('既有 3 档的 token 逐字不变 (下拉值即 slug, 不掺显示文案)',

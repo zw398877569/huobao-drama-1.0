@@ -56,15 +56,16 @@ check('② 剧集风格弹窗里有画风下拉 + 当前选中画风的样例图
 check('② 剧集风格弹窗里【没有】任何角色美学内容',
   !styleDialog.includes('character_aesthetic_v2')
   && !styleDialog.includes('aestheticThumbCells')
-  && !styleDialog.includes('生成 8 张实例图')
+  && !styleDialog.includes('生成 12 张实例图')
   && !styleDialog.includes('自由微调')
   && !styleDialog.includes('aesthetic-thumb-grid'))
 
 // 角色风格弹窗: 只许有角色美学
-check('② 角色风格弹窗里有档位下拉 + 8 格实例图 + 生成按钮 + 中文微调',
+// ★ msg-20261225-019: 实例图 8 → 12 格 (档位表扩到 6 档) ⇒ 文案同步
+check('② 角色风格弹窗里有档位下拉 + 12 格实例图 + 生成按钮 + 中文微调',
   aestheticDialog.includes(':options="aestheticOptions"')
   && aestheticDialog.includes('aesthetic-thumb-grid')
-  && aestheticDialog.includes('生成 8 张实例图')
+  && aestheticDialog.includes('生成 12 张实例图')
   && aestheticDialog.includes('自由微调（中文，可选）')
   && aestheticDialog.includes('character_aesthetic_note'))
 check('② 角色风格弹窗里【没有】画风样例区 / 画风下拉',
@@ -129,7 +130,7 @@ for (const needle of [
   '最终拼接：',
   '命中画风冲突词：',
   '命中维度：',
-  '生成 8 张实例图（4 档 × 男女 · 会扣费）',
+  '生成 12 张实例图（6 档 × 男女 · 会扣费）',
   '冲突词',
 ]) {
   check(`⑤ 既有文案/功能仍在: ${needle}`, src.includes(needle))

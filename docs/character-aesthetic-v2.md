@@ -159,3 +159,17 @@ note 命中某维 ⇒ 只删**该维所在段**的那一句（族段的维在族
 - 实例图 8 张（C 单，图由用户在 app 里点 ⇒ 扣费归用户）；剧集页已留展示位。
 - 扩到 7 档 + 角色级 `characters.aesthetic_override`（D 单）。
 - 换档触发「剔旧 token + 重刷」（E 单，扣费归用户）。
+
+## ⑦ 扩档与角色级 override（2026-12-25 · msg-20261225-019）
+
+| 层 | 存哪 | 管什么 | note 降权 | 落库 prompt |
+|---|---|---|---|---|
+| 族（3） | `dramas.character_aesthetic_v2` | 脸型 / 肤色族 | ✔ | 不掺 token |
+| 修饰（3） | `dramas.character_aesthetic_modifier` | 渲染强度 / 材质修饰 | ✔ | 不掺 token |
+| 角色级 override（3） | `characters.aesthetic_override` | 非人角色自己的异化形貌 | ✘（不参与） | 走角色 traits 通道 |
+
+- 新修饰档：`soft-cool`（柔和清冷：句1⇒柔和／句2⇒通透）、`weathered-rough`（沧桑粗粝：句1⇒沧桑／句2⇒粗粝）；
+  token 全文见知识库 `claude-memory/projects/huobao-drama-prompt-pipeline.md` 与 PM 回执。
+- 异化档（override 候选）：`beastly`（兽化）/ `ghostly`（鬼魅）/ `amorphous`（异形）。
+- 非人豁免（029）一字未动；override 是另一条通道。
+- 实例图 fixture 跟着档位表走 ⇒ 6 档 × 男女 = 12 张。

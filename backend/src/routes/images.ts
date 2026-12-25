@@ -25,6 +25,8 @@ import { injectAestheticIntoShotPrompt, ensureAestheticTokensInShotPrompt } from
 import { getCharacterAestheticTokens } from '../constants/character-aesthetics.js'
 // ★ msg-20261224-006: 角色美学注入的【事实源查询】(本镜角色 / 剧集档位) —— 生图侧与生视频侧共用一处
 import { resolveCharactersByName, resolveDramaAestheticBundle, resolveDramaCharacterAestheticSlug, resolveShotAestheticCharacters } from '../utils/shot-aesthetic-characters.js'
+// ★ msg-20261225-019 (AC3): 角色级【异化观感】override (走角色 traits 通道; 不进剧集级族/修饰)
+import { injectOverrideIntoAppearanceBlocks, ensureOverrideInPrompt, resolveShotAestheticOverrides } from '../utils/character-aesthetic-override.js'
 // ★ msg-20261224-006: 从提示词里的『X外貌:』块反查角色 (关联表缺行时的兜底)
 import { ensureAestheticNoteInPrompt, extractAppearanceBlockOwners } from '../utils/character-aesthetic-prompt-injection.js'
 // ★ msg-20261224-009 (C 单): 角色美学实例图的 image_type + fixture 常量
@@ -378,6 +380,44 @@ app.post('/', async (c) => {
           reason: noted.reason,
           hint: '剧级 note (译好的) 已补进最终镜头图 prompt (档位为中性 ⇒ 没有档位 token)',
         })
+      }
+    }
+    // ★ msg-20261225-019 (AC3): 角色级【异化观感】override —— 走【角色 traits】通道,
+    //   逐角色定位到该角色自己的外貌块; ★ 不受 029 非人豁免约束 (非人角色正是它的目标用户),
+    //   ★ 也不进剧集级的族/修饰 (两套通道互不干扰)。
+    if (isShotFrame && body.storyboard_id) {
+      const shotOverrides = resolveShotAestheticOverrides(Number(body.storyboard_id))
+      if (shotOverrides.length) {
+        const injectedOverride = injectOverrideIntoAppearanceBlocks(safePrompt, shotOverrides)
+        if (injectedOverride.injected) {
+          safePrompt = injectedOverride.text
+          logTaskProgress('ImageAPI', 'character-aesthetic-override-injected', {
+            dramaId: shotDramaId,
+            storyboardId: body.storyboard_id,
+            frameType: body.frame_type,
+            reason: injectedOverride.reason,
+            injectedCharacters: injectedOverride.injectedCharacters,
+            hint: '角色级异化观感 override 已注进该角色自己的外貌块 (traits 通道; 不进剧集级族/修饰)',
+          })
+        } else {
+          // ★ 没定位到外貌块 (H3 新格式 / 无外貌块) ⇒ 尾部兜底补一句 (带角色名)
+          let text = safePrompt
+          const injectedNames: string[] = []
+          for (const ov of shotOverrides) {
+            const ens = ensureOverrideInPrompt(text, ov.token, ov.name)
+            if (ens.injected) { text = ens.text; injectedNames.push(ov.name) }
+          }
+          if (injectedNames.length) {
+            safePrompt = text
+            logTaskProgress('ImageAPI', 'character-aesthetic-override-appended', {
+              dramaId: shotDramaId,
+              storyboardId: body.storyboard_id,
+              frameType: body.frame_type,
+              injectedCharacters: injectedNames,
+              hint: '提示词里定位不到该角色的外貌块 ⇒ 尾部补一句带角色名的异化描述',
+            })
+          }
+        }
       }
     }
     // ★ [piweb] msg-20261222-018: 【幂等】同一镜同一帧正在生成中 ⇒ 直接复用那条记录, 不再提交 provider。
