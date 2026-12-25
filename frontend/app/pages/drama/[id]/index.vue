@@ -243,34 +243,20 @@
           <label class="field">
             <span class="field-label">视觉风格</span>
             <BaseSelect v-model="editForm.style" :options="styleSelectOptions" placeholder="选择风格" searchable />
-            <!-- ★ msg-20261207-024 组 E + msg-20261207-026 C2: 当前选中画风的样例图 -->
-            <img
-              v-if="styleThumbUrl"
-              :src="styleThumbUrl"
-              class="style-thumb"
-              alt="画风样例"
-              @error="markThumbFailed(editForm.style)"
-            />
-            <p v-else-if="editForm.style" class="dim" style="font-size:11px; margin:4px 0 0">该画风暂无样例图</p>
-            <!-- ★ msg-20261207-026 C2: 全部画风样例图并排对照 (外链失效 → 该张降级占位)
-                 ★ msg-20261224-011 (AC6): 用法不变（选中即预览 + 网格自身可滚） -->
-            <div class="style-gallery">
-              <div
-                v-for="p in stylePresets"
-                :key="p.slug"
-                class="style-gallery-item"
-                :class="{ 'is-current': p.slug === editForm.style }"
-              >
-                <img
-                  v-if="thumbFor(p.slug)"
-                  :src="thumbFor(p.slug)"
-                  class="style-gallery-img"
-                  :alt="(p.label || p.slug) + ' 画风样例图'"
-                  @error="markThumbFailed(p.slug)"
-                />
-                <div v-else class="style-gallery-ph">暂无样例图</div>
-                <div class="style-gallery-name">{{ p.label }}</div>
-              </div>
+            <!-- ★ msg-20261225-013 (AC1/AC2/AC3): 只展示【当前选中画风】的样例图 ——
+                 原来把全部预设铺成网格（21+ 张混在同一屏, 选中的那张找不到）⇒ 全量网格已移除。
+                 ★ 切换下拉即换图（从已加载的 map 按 slug 取, 不新增请求）;
+                 ★ 选中风格没有样例图 ⇒ 占位 + 可读提示, 绝不显示别的风格充数。 -->
+            <div class="style-sample">
+              <img
+                v-if="selectedStyleSample.url"
+                :src="selectedStyleSample.url"
+                class="style-thumb"
+                :alt="selectedStyleSample.label + ' 画风样例图'"
+                @error="markThumbFailed(editForm.style)"
+              />
+              <div v-else class="style-sample-ph">{{ selectedStyleSample.hint }}</div>
+              <div v-if="selectedStyleSample.label" class="style-sample-name">{{ selectedStyleSample.label }}</div>
             </div>
           </label>
           <div class="dialog-actions">
@@ -413,6 +399,22 @@ const editForm = ref({
 })
 // ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
 const styleThumbUrl = computed(() => thumbFor(editForm.value.style))
+
+/**
+ * ★ msg-20261225-013 (AC1/AC2/AC3): 当前选中画风的样例图 —— 只一张。
+ *   · 按 slug 从【已加载的样例图 map】取 ⇒ 切换下拉立即换图, 不新增请求;
+ *   · 没选中 ⇒ 占位提示; 选中的风格没有样例图 ⇒ 占位 +『该风格暂无样例图』,
+ *     ★ 绝不显示别的风格的图来充数。
+ */
+const selectedStyleSample = computed(() => {
+  const slug = editForm.value.style || ''
+  if (!slug) return { url: '', label: '', hint: '请先选择一个画风风格' }
+  const preset = stylePresets.value.find(p => p.slug === slug)
+  const label = preset?.label || slug
+  const url = styleThumbUrl.value
+  if (!url) return { url: '', label, hint: '该风格暂无样例图' }
+  return { url, label, hint: '' }
+})
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
 const styleSelectOptions = computed(() =>
   stylePresets.value.map(s => ({ label: s.hint ? `${s.label} — ${s.hint}` : s.label, value: s.slug })),
@@ -1094,6 +1096,16 @@ onMounted(() => { load(); loadConfigs() })
   border: 1px solid var(--border, #2a2f3a);
   border-radius: 8px;
 }
+
+/* ★ msg-20261225-013: 当前选中画风的样例图区（一张大图 + label; 不再铺全量网格） */
+.style-sample { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.style-sample .style-thumb { max-width: 100%; max-height: 360px; object-fit: contain; background: rgba(148, 163, 184, 0.06); }
+.style-sample-ph {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 140px; font-size: 12px; color: rgba(148, 163, 184, 0.85);
+  background: rgba(148, 163, 184, 0.08); border-radius: 8px;
+}
+.style-sample-name { font-size: 12px; font-weight: 600; color: var(--text-1); }
 
 /* ★ msg-20261207-026 C2: 全部画风样例图对照网格 */
 .style-gallery {

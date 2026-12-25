@@ -49,8 +49,10 @@ const styleDialog = src.slice(iStyle, iAesthetic)
 const aestheticDialog = src.slice(iAesthetic, iTpl)
 
 // 剧集风格弹窗: 只许有视觉风格
-check('② 剧集风格弹窗里有画风下拉 + 画风样例网格',
-  styleDialog.includes(':options="styleSelectOptions"') && styleDialog.includes('class="style-gallery"'))
+// ★ msg-20261225-013: 剧集风格弹窗的样例图区改成了【只显示当前选中画风的一张】
+//   ⇒ 标记从 .style-gallery（全量网格）改成 .style-sample（单张样例图区）—— 011 的保证（两个弹窗各管各的）没变。
+check('② 剧集风格弹窗里有画风下拉 + 当前选中画风的样例图区',
+  styleDialog.includes(':options="styleSelectOptions"') && styleDialog.includes('class="style-sample"'))
 check('② 剧集风格弹窗里【没有】任何角色美学内容',
   !styleDialog.includes('character_aesthetic_v2')
   && !styleDialog.includes('aestheticThumbCells')
@@ -65,8 +67,9 @@ check('② 角色风格弹窗里有档位下拉 + 8 格实例图 + 生成按钮 
   && aestheticDialog.includes('生成 8 张实例图')
   && aestheticDialog.includes('自由微调（中文，可选）')
   && aestheticDialog.includes('character_aesthetic_note'))
-check('② 角色风格弹窗里【没有】画风样例网格 / 画风下拉',
+check('② 角色风格弹窗里【没有】画风样例区 / 画风下拉',
   !aestheticDialog.includes('class="style-gallery"')
+  && !aestheticDialog.includes('class="style-sample"')
   && !aestheticDialog.includes('styleSelectOptions')
   && !aestheticDialog.includes('stylePresets'))
 check('② 角色风格弹窗副标题保留『角色美学』字样（术语一致）',
@@ -108,8 +111,10 @@ const gridCss = (() => {
 check('④ 实例图网格是 4 列（repeat(4, 1fr)）', gridCss.includes('grid-template-columns: repeat(4, 1fr)'), gridCss.slice(0, 100))
 check('④ 实例图网格【没有】高度上限 / 内部滚动（一屏可见 8 张）',
   !gridCss.includes('max-height') && !gridCss.includes('overflow'), gridCss.slice(0, 120))
-check('④ 实例图用独立的 class（不再复用 .style-gallery 的 6 列 + 300px 容器）',
-  aestheticDialog.includes('class="aesthetic-thumb-grid"') && !aestheticDialog.includes('class="style-gallery"'))
+check('④ 实例图用独立的 class（不再复用 .style-gallery / .style-sample）',
+  aestheticDialog.includes('class="aesthetic-thumb-grid"')
+  && !aestheticDialog.includes('class="style-gallery"')
+  && !aestheticDialog.includes('class="style-sample"'))
 check('④ 档位名可读（实例图下的名字放大到 12px）', src.includes('.aesthetic-thumb-grid .style-gallery-name { font-size: 12px;'))
 
 // ══════════════════════════════════════════════════════════════════════════

@@ -208,12 +208,17 @@ check('AC2 顶栏画风状态pill 跟着走', episodePage.includes('currentStyle
 group('F 样例图')
 check('AC8 C1 候选旁有样例图 (按 slug 取)', episodePage.includes('thumbFor(c.slug)') && episodePage.includes(':src="thumbFor(c.slug)"'))
 check('AC8 C1 缺图 → 占位文案, 不报错', episodePage.includes('style-rec-thumb-ph') && episodePage.includes('暂无样例图'))
-check('AC10 单张取图失败 → 标记失效降级 (候选面板 + 剧集页网格两处都接了 @error)',
+// ★ msg-20261225-013: 用户拍板『下拉选了什么风格才展示对应的风格』⇒ 剧集页的全量样例图对照网格
+//   已移除, 改成【只显示当前选中画风的一张】⇒ 这三条随之改口径 (功能意图不变: 样例图取不到要降级占位)。
+check('AC10 单张取图失败 → 标记失效降级 (候选面板 + 剧集页那张都接了 @error)',
   episodePage.includes('@error="markThumbFailed(c.slug)"')
-  && dramaPage.includes('@error="markThumbFailed(p.slug)"'))
-check('AC9 C2 剧集页 19 张画风样例图对照网格', dramaPage.includes('style-gallery')
-  && dramaPage.includes('v-for="p in stylePresets"') && dramaPage.includes('style-gallery-name'))
-check('AC9 C2 当前画风高亮', dramaPage.includes('is-current'))
+  && dramaPage.includes('@error="markThumbFailed(editForm.style)"'))
+check('AC9 C2 剧集页只展示当前选中画风的样例图 (013 起不再是全量对照网格)',
+  dramaPage.includes('style-sample')
+  && dramaPage.includes('selectedStyleSample.url')
+  && !dramaPage.includes('v-for="p in stylePresets"'))
+check('AC9 C2 当前画风就是展示的那张', dramaPage.includes('selectedStyleSample')
+  && dramaPage.includes('editForm.value.style'))
 check('AC10 失效降级: thumbFor 命中失败标记返回空串 ⇒ 走占位',
   thumbsComp.includes('thumbFailed.value[slug]') && thumbsComp.includes('return styleThumbs.value[slug] || \'\''))
 check('AC10 取图失败不抛异常 (整页不崩)', thumbsComp.includes('catch') && thumbsComp.includes('thumbsLoaded.value = true'))
