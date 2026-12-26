@@ -1,12 +1,12 @@
 {
   "workflow": "Assert Suite",
   "conclusion": "failure",
-  "run_number": 148,
-  "head_sha": "8d372da4212a5b517962c42e58b699d1153d291a",
-  "head_branch": "qa/ci-red-verify",
-  "started_at": "2026-12-26T04:59:00Z",
-  "completed_at": "2026-12-26T05:00:44Z",
-  "run_url": "https://github.com/zw398877569/huobao-drama-1.0/actions/runs/51899915754",
+  "run_number": 149,
+  "head_sha": "796e12027a02ee2eb57f562575e7c74afe3b492e",
+  "head_branch": "master",
+  "started_at": "2026-12-26T10:59:57Z",
+  "completed_at": "2026-12-26T11:02:03Z",
+  "run_url": "https://github.com/zw398877569/huobao-drama-1.0/actions/runs/51938065079",
   "in_progress": false,
-  "published_at": "2026-12-26T05:00:54Z"
+  "published_at": "2026-12-26T11:02:12Z"
 }
