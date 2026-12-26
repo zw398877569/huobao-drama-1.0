@@ -101,6 +101,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { createStaticThumbnailMiddleware } from './utils/static-thumbnail.js'
 
 import dramas from './routes/dramas.js'
 import episodes from './routes/episodes.js'
@@ -213,6 +214,11 @@ app.route('/api/v1', api)
 app.route('/webhooks', webhooks)
 
 // Serve static files (storage)
+// ★ msg-20260726-001: /static 缩略图（?w=<px>）—— 必须排在 serveStatic 前面
+//   背景: 角色风格弹窗一次拉 8 张 1.65MB 的实例图 (13.2MB), 画风样例图单张 2.5MB
+//         ⇒ 把浏览器 HTTP/1.1 连接池占满 ⇒ 后续路由请求排队 ⇒ 「点别的页面半天不跳转」。
+//   做法: 现场缩略 + 落盘缓存 (data/static/.thumbs) ⇒ 单张 ~30KB; 原图 URL 一字不动。
+app.use('/static/*', createStaticThumbnailMiddleware())
 app.use('/static/*', serveStatic({ root: path.join(projectRoot, 'data') }))
 
 // Serve frontend (production build)

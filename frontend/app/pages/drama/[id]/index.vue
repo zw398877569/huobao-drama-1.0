@@ -259,8 +259,10 @@
                 :src="selectedStyleSample.url"
                 class="style-thumb clickable-img"
                 :alt="selectedStyleSample.label + ' 画风样例图'"
+                loading="lazy"
+                decoding="async"
                 @error="markThumbFailed(editForm.style)"
-                @click="openLightbox(selectedStyleSample.url, selectedStyleSample.label + ' 画风样例图')"
+                @click="openLightbox(selectedStyleSample.fullUrl || selectedStyleSample.url, selectedStyleSample.label + ' 画风样例图')"
               />
               <div v-else class="style-sample-ph">{{ selectedStyleSample.hint }}</div>
               <div v-if="selectedStyleSample.label" class="style-sample-name">{{ selectedStyleSample.label }}</div>
@@ -319,8 +321,10 @@
                   :src="cell.url"
                   class="style-gallery-img clickable-img"
                   :alt="cell.label + ' 实例图'"
+                  loading="lazy"
+                  decoding="async"
                   @error="markAestheticThumbFailed(cell.tier, cell.subject)"
-                  @click="openLightbox(cell.url, cell.label + ' 实例图')"
+                  @click="openLightbox(cell.fullUrl || cell.url, cell.label + ' 实例图')"
                 />
                 <div v-else class="style-gallery-ph">{{ cell.placeholder }}</div>
                 <div class="style-gallery-name">{{ cell.label }}</div>
@@ -411,7 +415,7 @@ const { styleLabel, stylePresets, load: loadStylePresets } = useStylePresets()
 //   (零 schema 变更: 这两列本来就存在, 全库原本为空)。样例图缺失时不报错, 只是不显示。
 // ★ msg-20261207-026: 改用共享 composable —— 旧写法直接遍历裸 $fetch 的响应对象,
 //   而 GET /images 返回 { code, data: [...] } ⇒ 取不到任何图 (前端样例图一直显示不出来)。
-const { loadStyleThumbs, thumbFor, markThumbFailed, generateStyleThumb, generatingStyleThumb, styleThumbError, styleThumbNotice } = useStyleThumbs()
+const { loadStyleThumbs, thumbFor, thumbFullFor, markThumbFailed, generateStyleThumb, generatingStyleThumb, styleThumbError, styleThumbNotice } = useStyleThumbs()
 onMounted(() => {
   loadStylePresets(); loadStyleThumbs(); loadAestheticThumbs()
   // ★ msg-20261225-013 追加 (AC9): 放大层的 Esc 关闭
@@ -442,6 +446,8 @@ const editForm = ref({
 })
 // ★ 组 E: 当前选中的画风的样例图 (没有就空 ⇒ 前端不显示图片)
 const styleThumbUrl = computed(() => thumbFor(editForm.value.style))
+// ★ msg-20260726-001: 原图 URL（放大用）
+const styleThumbFullUrl = computed(() => thumbFullFor(editForm.value.style))
 
 /**
  * ★ msg-20261225-013 (AC1/AC2/AC3): 当前选中画风的样例图 —— 只一张。
@@ -455,8 +461,8 @@ const selectedStyleSample = computed(() => {
   const preset = stylePresets.value.find(p => p.slug === slug)
   const label = preset?.label || slug
   const url = styleThumbUrl.value
-  if (!url) return { url: '', label, hint: '该风格暂无样例图' }
-  return { url, label, hint: '' }
+  if (!url) return { url: '', fullUrl: '', label, hint: '该风格暂无样例图' }
+  return { url, fullUrl: styleThumbFullUrl.value, label, hint: '' }
 })
 // 2026-09-23: styleSelectOptions 复用 useStylePresets 的 stylePresets
 // ★ msg-20261225-017 (AC3): 画风下拉按【三类】分段（组标题 + 组内项）
@@ -483,6 +489,8 @@ const {
   noteStatusText, aestheticDimensionLabel, dramaState, characterAestheticLabel,
   // ★ msg-20261224-009: 实例图 (★ msg-20261225-019: 6 档 × 男女 = 12 张)
   tiers, thumbnailSubjects, aestheticThumbUrl, markAestheticThumbFailed,
+  // ★ msg-20260726-001: 原图 URL (点开放大用)
+  aestheticThumbFullUrl,
   generatingAestheticThumbs, loadAestheticThumbs, generateAestheticThumbnails,
   // ★ msg-20261224-012: 生成后自动轮询出图（只 GET, 不碰生成接口 ⇒ 不重复扣费）
   aestheticThumbsPhase, aestheticThumbsBusy, aestheticThumbsReady,
@@ -503,6 +511,8 @@ const aestheticThumbCells = computed(() => {
   for (const t of tiers.value) {
     for (const s of thumbnailSubjects.value) {
       const url = aestheticThumbUrl(t.slug, s.key)
+      // ★ msg-20260726-001: 网格用缩略图, 放大用原图
+      const fullUrl = aestheticThumbFullUrl(t.slug, s.key)
       // ★ B1 (AC7): ★ 019: 12 张里 6 张是【族】的效果, 6 张是【修饰】效果示意 ⇒ 标出来
       const isModifier = modifiers.value.some(m => m.slug === t.slug)
       out.push({
@@ -512,6 +522,7 @@ const aestheticThumbCells = computed(() => {
         label: `${t.label} · ${s.label}`,
         badge: isModifier ? '修饰示意' : '',
         url,
+        fullUrl,
         placeholder: url ? '' : (busy ? `生成中…（${ready}/${total}）` : (failed ? '未完成' : '待生成')),
       })
     }

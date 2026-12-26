@@ -1,5 +1,7 @@
 import { characterAestheticsAPI, imageAPI } from '~/composables/useApi'
 import { styleThumbUrl } from '~/utils/style-thumb-url'
+// ★ msg-20260726-001: 展示用缩略图（?w=360）—— 原图 1.65MB ⇒ 缩略 ~30KB
+import { thumbUrl } from '~/utils/style-thumb-url'
 
 /**
  * 角色美学选项 —— ★ 单一事实源 = 后端 `GET /api/v1/character-aesthetics` (msg-20261224-007 AC3)
@@ -88,8 +90,18 @@ function aestheticThumbKey(tier?: string | null, subject?: string | null): strin
   return tier && subject ? `${tier}:${subject}` : ''
 }
 
-/** 取实例图 URL (没有 / 已失效 ⇒ 空串 ⇒ 调用方渲染占位) */
+/** 取实例图 URL (没有 / 已失效 ⇒ 空串 ⇒ 调用方渲染占位) —— ★ msg-20260726-001: 缩略图 */
 function aestheticThumbUrl(tier?: string | null, subject?: string | null): string {
+  const key = aestheticThumbKey(tier, subject)
+  if (!key || aestheticThumbFailed.value[key]) return ''
+  return thumbUrl(aestheticThumbs.value[key] || '')
+}
+
+/**
+ * ★ msg-20260726-001: 原图 URL —— 点开放大用（放大的是【原图 URL】, 不额外请求）
+ *   ★ 网格里的 <img> 用缩略图 (thumbUrl), 这里给原图 ⇒ 两边不冲突。
+ */
+function aestheticThumbFullUrl(tier?: string | null, subject?: string | null): string {
   const key = aestheticThumbKey(tier, subject)
   if (!key || aestheticThumbFailed.value[key]) return ''
   return aestheticThumbs.value[key] || ''
@@ -291,6 +303,8 @@ export function useCharacterAesthetics() {
     // ★ msg-20261224-009: 实例图
     thumbnailSubjects, aestheticThumbs, aestheticThumbFailed, generatingAestheticThumbs,
     aestheticThumbUrl, markAestheticThumbFailed, loadAestheticThumbs, generateAestheticThumbnails,
+    // ★ msg-20260726-001: 原图 URL (点开放大用)
+    aestheticThumbFullUrl,
     // ★ msg-20261224-012: 生成后轮询
     aestheticThumbsPhase, aestheticThumbsBusy, aestheticThumbsReady,
     setAestheticThumbsPhase, startAestheticThumbPolling, stopAestheticThumbPolling,

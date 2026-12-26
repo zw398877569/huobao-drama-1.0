@@ -9,6 +9,8 @@
  *   纯函数见 utils/style-thumb-url.ts (可离线断言)
  */
 import { styleThumbUrl } from '~/utils/style-thumb-url'
+// ★ msg-20260726-001: 展示用缩略图（?w=360）—— 原图 ~2.5MB ⇒ 缩略 ~30KB
+import { thumbUrl } from '~/utils/style-thumb-url'
 
 /**
  * ★ msg-20261225-017 (AC4): 生成样例图用的【主体场景】—— 与生产里现有那 22 张样例图同一条
@@ -69,7 +71,18 @@ export function useStyleThumbs() {
   }
 
   /** 该画风的样例图 URL (没有 / 已失效 ⇒ 空串 ⇒ 调用方渲染占位) */
+  /** 展示用缩略图 URL（★ msg-20260726-001: 原图 ~2.5MB ⇒ 缩略 ~30KB） */
   function thumbFor(slug?: string | null): string {
+    if (!slug) return ''
+    if (thumbFailed.value[slug]) return ''
+    return thumbUrl(styleThumbs.value[slug] || '')
+  }
+
+  /**
+   * ★ msg-20260726-001: 原图 URL —— 点开放大用（放大的是【原图 URL】, 不额外请求）
+   *   ★ thumbFor 给缩略图（?w=360）; 这里给原图 ⇒ 两边不冲突。
+   */
+  function thumbFullFor(slug?: string | null): string {
     if (!slug) return ''
     if (thumbFailed.value[slug]) return ''
     return styleThumbs.value[slug] || ''
@@ -133,6 +146,8 @@ export function useStyleThumbs() {
   return {
     styleThumbs,
     styleThumbNotice, thumbFailed, thumbsLoaded, loadStyleThumbs, thumbFor, markThumbFailed,
+    // ★ msg-20260726-001: 原图 URL (点开放大用)
+    thumbFullFor,
     // ★ 20261225-017 (AC4)
     styleThumbsProcessing, generatingStyleThumb, styleThumbError, generateStyleThumb,
   }

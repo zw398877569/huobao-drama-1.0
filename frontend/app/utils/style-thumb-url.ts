@@ -35,6 +35,27 @@ export function toBrowserUrl(url: string): string {
   return '/' + rel
 }
 
+/**
+ * ★ msg-20260726-001: 缩略图 URL（网格 / 样例图展示用）
+ *
+ * 【为什么】原图 ~1.65MB（角色美学实例图）/ ~2.5MB（画风样例图）, 而网格里的显示尺寸只有 ~168×95
+ *   ⇒ 一次点开【角色风格】弹窗要拉 13.2MB ⇒ 浏览器连接池被占满 ⇒ 点别的页面半天不跳转。
+ * 【怎么修】后端 /static 支持 ?w=<px> 现场缩略（落盘缓存）⇒ 这里给【本地副本】加上 ?w=。
+ *   · 只改本地副本（/static/...）: provider 外链 / minio 不动（本来就快过期, 且没法缩放）。
+ *   · 原图 URL 一字不动 ⇒ 点开放大仍然是原图（不额外请求）。
+ *
+ * 【纯函数】零 import、无副作用 ⇒ 可离线断言。
+ */
+export const THUMB_WIDTH = 360
+
+export function thumbUrl(url: string, width: number = THUMB_WIDTH): string {
+  const u = String(url ?? '').trim()
+  if (!u) return ''
+  if (!u.startsWith('/static/')) return u
+  if (u.includes('?w=')) return u
+  return `${u}?w=${width}`
+}
+
 function firstNonEmpty(...vals: any[]): string {
   for (const v of vals) {
     const s = typeof v === 'string' ? v.trim() : ''
