@@ -14,6 +14,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// ★ qa-20261226-001: 【点开放大】语义判定助手（取表达式 → 假输入求值 → 看放大层真正拿到的 URL）
+import { extractLightboxCalls, passesOriginalUrl, providerReturnsOriginal } from './helpers/lightbox-zoom.ts'
 
 let pass = 0
 let fail = 0
@@ -27,6 +29,9 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const readSrc = (p: string) => readFileSync(resolve(ROOT, p), 'utf8')
 const PAGE = 'frontend/app/pages/drama/[id]/index.vue'
 const src = readSrc(PAGE)
+// ★ qa-20261226-001: 原图通道提供者（放大用的那张 URL）也要一起核对
+const useStyleThumbsSrc = readSrc('frontend/app/composables/useStyleThumbs.ts')
+const useCharacterAestheticsSrc = readSrc('frontend/app/composables/useCharacterAesthetics.ts')
 
 const iStyle = src.indexOf('v-if=' + '"' + 'editStyle' + '"')
 const iAesthetic = src.indexOf('v-if=' + '"' + 'editAesthetic' + '"')
@@ -40,9 +45,18 @@ const aestheticDialog = src.slice(iAesthetic, iTpl)
 group('A ① 图片点击放大：点击打开 / Esc 关闭 / 点遮罩关闭')
 
 const openCalls = (src.match(/openLightbox\(/g) || []).length
+// ★ qa-20261226-001: 原来写死字面量 `openLightbox(selectedStyleSample.url` / `openLightbox(cell.url`
+//   ⇒ msg-20260726-001 改成【缩略图 ?w=360】展示 + 放大拿 fullUrl 后字面量对不上 ⇒ CI 误判红。
+//   现在改成【语义判定】: 两个弹窗各有一个 openLightbox 调用, 且求值出来是【原图 URL】。
+const styleZoomCalls = extractLightboxCalls(styleDialog)
+const aestheticZoomCalls = extractLightboxCalls(aestheticDialog)
 check('① 点击打开分支在位（两个弹窗的图各接一次 + 定义一次）',
-  openCalls >= 3 && styleDialog.includes('openLightbox(selectedStyleSample.url')
-  && aestheticDialog.includes('openLightbox(cell.url'), openCalls)
+  openCalls >= 3 && styleZoomCalls.length >= 1 && aestheticZoomCalls.length >= 1
+  && styleZoomCalls.some(passesOriginalUrl) && aestheticZoomCalls.some(passesOriginalUrl), openCalls)
+// ★ qa-20261226-001 追加: 原图通道本身不许被缩略（否则放大层会拿到 ?w= 缩略图）
+check('① 原图通道没被缩略（thumbFullFor / aestheticThumbFullUrl 返回原图, 不带 ?w=）',
+  providerReturnsOriginal(useStyleThumbsSrc, 'thumbFullFor', 'styleThumbs.value[')
+  && providerReturnsOriginal(useCharacterAestheticsSrc, 'aestheticThumbFullUrl', 'aestheticThumbs.value['))
 check('① Esc 关闭分支在位',
   src.includes("e.key === 'Escape'") && src.includes('addEventListener') && src.includes('onLightboxKey'))
 check('① 点遮罩关闭分支在位',

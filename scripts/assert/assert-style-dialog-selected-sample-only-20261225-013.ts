@@ -11,6 +11,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// ★ qa-20261226-001: 【点开放大】语义判定助手（取表达式 → 假输入求值 → 看放大层真正拿到的 URL）
+import { extractLightboxCalls, passesOriginalUrl, providerReturnsOriginal } from './helpers/lightbox-zoom.ts'
 
 let pass = 0
 let fail = 0
@@ -24,6 +26,9 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const readSrc = (p: string) => readFileSync(resolve(ROOT, p), 'utf8')
 const PAGE = 'frontend/app/pages/drama/[id]/index.vue'
 const src = readSrc(PAGE)
+// ★ qa-20261226-001: 原图通道提供者（放大用的那张 URL）也要一起核对
+const useStyleThumbsSrc = readSrc('frontend/app/composables/useStyleThumbs.ts')
+const useCharacterAestheticsSrc = readSrc('frontend/app/composables/useCharacterAesthetics.ts')
 
 const iStyle = src.indexOf('v-if="editStyle"')
 const iAesthetic = src.indexOf('v-if="editAesthetic"')
@@ -106,8 +111,21 @@ check('⑤ 角色美学那半不含画风样例区', !aestheticDialog.includes('
 // ══════════════════════════════════════════════════════════════════════════
 group('F 追加① 图片点击放大（画风样例图 + 角色美学实例图）')
 
-check('① 剧集风格弹窗的画风样例图可点击放大', styleDialog.includes("@click=\"openLightbox(selectedStyleSample.url"))
-check('① 角色风格弹窗的实例图可点击放大', aestheticDialog.includes("@click=\"openLightbox(cell.url"))
+// ★ qa-20261226-001: 原来写死字面量 `openLightbox(selectedStyleSample.url` / `openLightbox(cell.url`
+//   ⇒ msg-20260726-001 把网格改成【缩略图 ?w=360】后, 放大改成 `openLightbox(cell.fullUrl || cell.url)`
+//      ⇒ 字面量对不上 ⇒ CI 误判红（3 条）。现在改成【语义判定】:
+//      取表达式 → 用假输入(url=缩略图 / fullUrl=原图)求值 → 看放大层真正拿到的是不是【原图 URL】。
+//   ★ 判定强度不降级: 实现若改成传缩略图(?w=360) ⇒ 这里必判红（见 AC2 反向验证）。
+const styleZoomCalls = extractLightboxCalls(styleDialog)
+const aestheticZoomCalls = extractLightboxCalls(aestheticDialog)
+check('① 剧集风格弹窗的画风样例图可点击放大',
+  styleZoomCalls.length >= 1 && styleZoomCalls.some(passesOriginalUrl), styleZoomCalls)
+check('① 角色风格弹窗的实例图可点击放大',
+  aestheticZoomCalls.length >= 1 && aestheticZoomCalls.some(passesOriginalUrl), aestheticZoomCalls)
+// ★ qa-20261226-001 追加: 原图通道本身不许被缩略（否则放大层会拿到 ?w= 缩略图）
+check('① 原图通道没被缩略（thumbFullFor / aestheticThumbFullUrl 返回原图, 不带 ?w=）',
+  providerReturnsOriginal(useStyleThumbsSrc, 'thumbFullFor', 'styleThumbs.value[')
+  && providerReturnsOriginal(useCharacterAestheticsSrc, 'aestheticThumbFullUrl', 'aestheticThumbs.value['))
 check('① 放大层有【点遮罩关闭】分支', src.includes('class="lightbox-mask"') && src.includes('@click.self="closeLightbox"'))
 check('① 放大层有【Esc 关闭】分支', src.includes("e.key === 'Escape'") && src.includes("window.addEventListener('keydown', onLightboxKey)"))
 check('① 放大的是原图 URL（不额外请求）: 放大层的 src 就是打开时传进来的那份',
