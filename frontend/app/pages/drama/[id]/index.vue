@@ -337,7 +337,7 @@
               style="margin-top:6px; font-size:11px"
               :disabled="aestheticThumbsBusy"
               @click="onGenerateAestheticThumbs"
-            ">{{ aestheticThumbsBusy ? '生成中…' : '生成 12 张实例图（6 档 × 男女 · 会扣费）' }}</button>
+            >{{ aestheticThumbsBusy ? '生成中…' : '生成 12 张实例图（6 档 × 男女 · 会扣费）' }}</button>
             <!-- ★ msg-20261224-012 (AC3): 未完成 / 失败 ⇒ 显式重试入口（重试必须用户手点） -->
             <p v-if="aestheticThumbsPhase === 'timeout' || aestheticThumbsPhase === 'failed'" class="dim" style="font-size:11px; color:#e0a458; margin:6px 0 0">
               {{ aestheticThumbsPhase === 'timeout' ? '已等满 5 分钟仍有没出的' : '这次没排上' }}（已就绪 {{ aestheticThumbsReady }}/{{ expectedThumbCount }}）—— 可点下面重试（会再扣费）
