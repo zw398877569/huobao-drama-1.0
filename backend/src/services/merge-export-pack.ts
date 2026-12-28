@@ -17,10 +17,15 @@ import { fileURLToPath } from 'url'
 import { eq, inArray } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { now } from '../utils/response.js'
-import { probeMedia } from '../utils/ffprobe-helpers.js'
 import { parseDialogueSegments } from '../utils/dialogue-parser.js'
 import { getEpisodeSpeakerWhitelist } from '../utils/speaker-whitelist.js'
 import { createZipFile, type ZipEntry } from '../utils/zip.js'
+import {
+  cleanupOldPackNormalizedArtifacts,
+  normalizePackClips,
+  type PackClipInput,
+  type PackClipSpec,
+} from './export-pack-normalize.js'
 import { readMergeSettings } from './ffmpeg-merge.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -65,6 +70,12 @@ export interface MergePackClip {
   props: Array<{ id: number; name: string }>
   video_prompt: string | null
   note: string | null
+  /**
+   * ★ msg-20260728-005: 该镜在包内是否【不是 compose 原件的逐字节副本】
+   *   （true = 被转码到统一规格，或复用了已归一化的产物）
+   *   ⇒ 既有 12 个字段语义不变，只是多一个标记（只增不减）
+   */
+  transcoded?: boolean
 }
 
 export interface MergePackManifest {
@@ -75,6 +86,22 @@ export interface MergePackManifest {
   clip_count: number
   bgm: string | null
   clips: MergePackClip[]
+  /** ★ msg-20260728-005: 本包的归一化说明（新增项；既有 7 项语义不变） */
+  normalization?: {
+    base_spec: {
+      width: number
+      height: number
+      fps: number
+      pix_fmt: string
+      video_codec: string
+      audio_codec: string
+      audio_sample_rate: number
+      audio_channels: number
+    }
+    transcoded_count: number
+    reused_count: number
+    note: string
+  }
 }
 
 export interface MergePackResult {
@@ -82,6 +109,48 @@ export interface MergePackResult {
   zipName: string
   clipCount: number
   totalDurationSec: number
+}
+
+/**
+ * 组装导出包的 manifest（纯函数 · 不碰 DB/文件 ⇒ 可离线断言）
+ *   ★ msg-20260728-005: total_duration_sec 由 clips 的 duration_sec 逐镜累加得出
+ *     ⇒ 与包内文件的实测时长天然自洽（末镜起点 + 时长 == total_duration_sec）
+ */
+export function buildPackManifest(params: {
+  generatedAt: string
+  drama: { id: number; title: string | null; style: string | null }
+  episode: { id: number; number: number | null; title: string | null }
+  clips: MergePackClip[]
+  bgm: string | null
+  base: PackClipSpec
+  transcodedCount: number
+  reusedCount: number
+}): MergePackManifest {
+  const total = params.clips.reduce((acc, c) => acc + (c.duration_sec || 0), 0)
+  return {
+    generated_at: params.generatedAt,
+    drama: params.drama,
+    episode: params.episode,
+    total_duration_sec: Number(total.toFixed(3)),
+    clip_count: params.clips.length,
+    bgm: params.bgm,
+    clips: params.clips,
+    normalization: {
+      base_spec: {
+        width: params.base.width,
+        height: params.base.height,
+        fps: params.base.fps,
+        pix_fmt: params.base.pixFmt,
+        video_codec: params.base.videoCodec,
+        audio_codec: params.base.audioCodec,
+        audio_sample_rate: params.base.audioSampleRate,
+        audio_channels: params.base.audioChannels,
+      },
+      transcoded_count: params.transcodedCount,
+      reused_count: params.reusedCount,
+      note: 'clips[].transcoded=true ⇒ 该镜在包内不是 compose 原件的逐字节副本（转码或复用归一化产物）；duration_sec / start_in_pack_sec 按包内实际文件 ffprobe 实测',
+    },
+  }
 }
 
 /**
@@ -165,20 +234,30 @@ export async function buildMergeExportPack(
 
   const whitelist = getEpisodeSpeakerWhitelist(episodeId)
 
+  // ★ msg-20260728-005: 两段式归一化 —— 包内 clips 必须【规格统一】
+  //   ① 复用 NORMALIZE_DIR 里已有的归一化产物（未过期且规格达标 ⇒ 零转码）
+  //   ② 兜底：只对【规格与基准不同的少数镜】转码（复用 merge 的 normalizeClips）
+  //   ★ duration_sec / start_in_pack_sec 一律用【实际导出文件】ffprobe 实测值（不沿用转码前的旧值）
+  const packClipInputs: PackClipInput[] = []
+  for (const sb of targetSbs) {
+    const abs = toAbsPath(sb.composedVideoUrl as string)
+    if (!fs.existsSync(abs)) {
+      throw new Error(`镜#${sb.storyboardNumber} 的合成视频不在了 (${sb.composedVideoUrl}), 不能导出素材包`)
+    }
+    packClipInputs.push({ storyboardId: sb.id, path: abs })
+  }
+  const norm = await normalizePackClips(episodeId, packClipInputs)
+
   const entries: ZipEntry[] = []
   const clips: MergePackClip[] = []
   let start = 0
   for (let i = 0; i < targetSbs.length; i++) {
     const sb = targetSbs[i]
     const base = `sb-${pad2(i + 1)}`
-    const videoAbs = toAbsPath(sb.composedVideoUrl as string)
-    if (!fs.existsSync(videoAbs)) {
-      throw new Error(`镜#${sb.storyboardNumber} 的合成视频不在了 (${sb.composedVideoUrl}), 不能导出素材包`)
-    }
-    const probe = await probeMedia(videoAbs)
-    const duration = Number((probe.durationSec || 0).toFixed(3))
+    const plan = norm.plans[i]
+    const duration = Number((plan.durationSec || 0).toFixed(3))
     const fileName = `${base}.mp4`
-    entries.push({ name: `clips/${fileName}`, filePath: videoAbs })
+    entries.push({ name: `clips/${fileName}`, filePath: plan.exportPath })
 
     // SRT: 有才放 (没造空文件); manifest 里对应字段写 null
     let subtitleFile: string | null = null
@@ -205,6 +284,7 @@ export async function buildMergeExportPack(
       props: (propIdsBySb.get(sb.id) || []).map(id => ({ id, name: propName.get(id) || '' })),
       video_prompt: sb.videoPrompt || null,
       note: sb.description || sb.title || null,
+      transcoded: plan.transcoded,
     })
     start += duration
   }
@@ -222,18 +302,20 @@ export async function buildMergeExportPack(
     }
   }
 
-  const manifest: MergePackManifest = {
-    generated_at: now(),
+  const manifest = buildPackManifest({
+    generatedAt: now(),
     drama: { id: ep.dramaId, title: drama?.title || null, style: drama?.style || null },
     episode: { id: ep.id, number: ep.episodeNumber ?? null, title: ep.title || null },
-    total_duration_sec: Number(start.toFixed(3)),
-    clip_count: clips.length,
-    bgm: bgmEntry,
     clips,
-  }
+    bgm: bgmEntry,
+    base: norm.base,
+    transcodedCount: norm.transcodedCount,
+    reusedCount: norm.reusedCount,
+  })
   entries.push({ name: 'manifest.json', filePath: writeTempFile('manifest.json', JSON.stringify(manifest, null, 2)) })
 
   cleanupOldExportPacks()
+  cleanupOldPackNormalizedArtifacts()
   const zipName = `episode-${episodeId}-export-pack.zip`
   const zipPath = path.join(PACK_DIR, zipName)
   createZipFile(entries, zipPath)

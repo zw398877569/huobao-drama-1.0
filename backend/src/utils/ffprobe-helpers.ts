@@ -18,6 +18,8 @@ export interface MediaProbe {
   fps: number
   /** ★ Sprint 41 单 179: 像素格式 (如 'yuv420p' / 'yuv444p') —— 拼接产物必须是 yuv420p (Chrome 只硬解 4:2:0) */
   pixFmt: string
+  /** ★ msg-20260728-005: 视频编码 (如 'h264') —— 导出素材包要求包内【编码一致】 */
+  videoCodec: string
   /** ★ 音轨编码 (如 'aac'); 没有音轨时为 '' */
   audioCodec: string
   /** ★ 音轨采样率 (Hz) */
@@ -35,7 +37,7 @@ export function probeMedia(filePath: string): Promise<MediaProbe> {
     ffmpeg.ffprobe(filePath, (err, data) => {
       if (err) {
         logTaskWarn('MediaProbe', 'probe-failed', { filePath, error: err.message })
-        resolve({ durationSec: 0, hasAudio: false, width: 0, height: 0, fps: 0, pixFmt: '', audioCodec: '', audioSampleRate: 0, audioChannels: 0 })
+        resolve({ durationSec: 0, hasAudio: false, width: 0, height: 0, fps: 0, pixFmt: '', videoCodec: '', audioCodec: '', audioSampleRate: 0, audioChannels: 0 })
         return
       }
       const streams = (data?.streams ?? []) as Array<Record<string, any>>
@@ -64,6 +66,7 @@ export function probeMedia(filePath: string): Promise<MediaProbe> {
         height: Number(video.height || 0),
         fps,
         pixFmt: String(video.pix_fmt || '').toLowerCase(),
+        videoCodec: String(video.codec_name || '').toLowerCase(),
         audioCodec: String(audio.codec_name || '').toLowerCase(),
         audioSampleRate: Number(audio.sample_rate || 0),
         audioChannels: Number(audio.channels || 0),

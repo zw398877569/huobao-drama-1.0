@@ -76,7 +76,8 @@ const XFADE_DURATION = (() => {
 // Task F: 转场开关 (env MERGE_XFADE=0 可关, 便于 QA 做 A/B 对照)
 const XFADE_ENABLED = process.env.MERGE_XFADE !== '0'
 // Task B: 归一化输出目录
-const NORMALIZE_DIR = path.join(STORAGE_ROOT, 'temp', 'merge-normalized')
+// ★ msg-20260728-005: 导出素材包的归一化产物也放这里 (导出包服务 import 这个常量)
+export const NORMALIZE_DIR = path.join(STORAGE_ROOT, 'temp', 'merge-normalized')
 
 function toAbsPath(relativePath: string): string {
   if (path.isAbsolute(relativePath)) return relativePath
@@ -589,9 +590,15 @@ export function buildTransitionList(
  *
  * @returns 归一化后的绝对路径列表 (可直接喂给 concat / xfade)
  */
-async function normalizeClips(
+export async function normalizeClips(
   videos: string[],
   encode: MergeEncodeParams,
+  opts?: {
+    /** ★ msg-20260728-005: 显式指定基准规格 (不传 = 按传入片段自己算【最常见规格】= merge 的既有行为) */
+    target?: { width: number; height: number; fps: number }
+    /** ★ msg-20260728-005: true = 一律转码 (导出素材包只把【规格与基准不同】的少数镜交进来, 且必须真的转) */
+    forceTranscode?: boolean
+  },
 ): Promise<{ files: string[]; spec: { width: number; height: number; fps: number } }> {
   fs.mkdirSync(NORMALIZE_DIR, { recursive: true })
 
@@ -608,7 +615,7 @@ async function normalizeClips(
   //   取最常见的那档 → 多数派不用转码, 少数派才转 (混分辨率时才有转码)。
   //   帧率同理 (原来也取第一个 clip 的 fps)。
   const ranked = rankSpecsByFrequency(probes)
-  const base = ranked[0]?.spec
+  const base = opts?.target || ranked[0]?.spec
   if (!base) {
     throw new Error('normalize-failed: 无法探测任何 clip 的分辨率, 归一化终止')
   }
@@ -638,7 +645,9 @@ async function normalizeClips(
     const src = absPaths[i]
     const probe = probes[i]
     // ★ Sprint 41 单 179: 判准要全 (分辨率/帧率/像素格式/音轨规格) —— 差一个像素格式就不能 copy
-    const copyCheck = canCopyClipWithoutTranscode(probe, { width: targetW, height: targetH, fps: targetFps })
+    const copyCheck = opts?.forceTranscode
+      ? { ok: false, reason: 'force-transcode' }
+      : canCopyClipWithoutTranscode(probe, { width: targetW, height: targetH, fps: targetFps })
     if (copyCheck.ok) {
       copiedCount++
       normalized.push(src)
