@@ -59,6 +59,16 @@
         "$HOME/Obsidian/claude-memory/projects/huobao-drama-visual-style-pipeline.md"
       ],
       "reason": "个人 Obsidian 知识库（★ 路径存在时照常判红/判绿；路径全部不存在 ⇒ 记 env_skipped）"
+    },
+    {
+      "script": "assert-export-pack-normalize-20260728-005.ts",
+      "case": "A0 ffmpeg 可用（无 ffmpeg ⇒ 本机专用断言）",
+      "paths": [
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg"
+      ],
+      "reason": "本脚本要生成测试 clip 并跑真实转码（ffmpeg 二进制）；CI 已装 ffmpeg，只有没装 ffmpeg 的机器才走这条豁免"
     }
   ]
 }

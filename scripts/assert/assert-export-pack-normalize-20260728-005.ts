@@ -36,8 +36,21 @@ const DATA_ROOT = resolve(ROOT, 'data')
 const NORMALIZE_DIR = join(DATA_ROOT, 'static', 'temp', 'merge-normalized')
 const TEST_EPISODE_ID = 990001
 
+// ★ 本机专用断言: A0 ffmpeg 可用（无 ffmpeg ⇒ 本机专用断言） | 依赖路径: /opt/homebrew/bin/ffmpeg, /usr/bin/ffmpeg, /usr/local/bin/ffmpeg | 原因: 本脚本要生成测试 clip 并跑真实转码；CI 已装 ffmpeg（assert-suite.yml 新增 install ffmpeg），没有 ffmpeg 的机器才走这条豁免
+
 function md5File(p: string): string {
   return createHash('md5').update(readFileSync(p)).digest('hex')
+}
+
+/** 找 ffmpeg 二进制（PATH + 常见安装位置） */
+function findFfmpeg(): string | null {
+  for (const c of ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg']) {
+    try {
+      execFileSync(c, ['-version'], { stdio: 'ignore' })
+      return c
+    } catch { /* 下一个 */ }
+  }
+  return null
 }
 
 /** 用 ffmpeg 生成一个测试 clip（h264/yuv420p/aac 48k/立体声 —— 与 compose 产物同口径） */
@@ -54,6 +67,12 @@ function makeClip(outPath: string, w: number, h: number, seconds = 2): void {
 }
 
 async function main() {
+  const FFMPEG = findFfmpeg()
+  if (!FFMPEG) {
+    check('A0 ffmpeg 可用（无 ffmpeg ⇒ 本机专用断言）', false, '本机没有 ffmpeg ⇒ 无法生成测试 clip / 跑真实转码')
+    console.log(`\n结果: 0 通过 / 1 失败`)
+    process.exit(1)
+  }
   // ── 准备：临时素材 + 临时 DB_PATH（只 import 不查询 ⇒ 不碰生产库）
   const tmpDb = join(mkdtempSync(join(tmpdir(), 'assert-pack-db-')), 'pack.db')
   process.env.DB_PATH = tmpDb

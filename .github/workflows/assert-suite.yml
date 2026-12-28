@@ -44,6 +44,9 @@ jobs:
       - name: Install sqlite3 CLI (assert scripts depend on it)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3
 
+      - name: Install ffmpeg (assert scripts that do real media work depend on it)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Install backend deps
         working-directory: backend
         run: npm ci
