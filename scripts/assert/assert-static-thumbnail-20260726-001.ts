@@ -81,7 +81,7 @@ async function main() {
 group('A ?w= 宽度解析 (纯函数)')
 check('A1 合法宽度原样返回', parseThumbWidth('360') === 360 && parseThumbWidth(360) === 360)
 check('A2 边界值可用', parseThumbWidth(String(THUMB_MIN_WIDTH)) === THUMB_MIN_WIDTH && parseThumbWidth(String(THUMB_MAX_WIDTH)) === THUMB_MAX_WIDTH)
-check('A3 越界 ⇒ null (回落原图, 不报错)',
+check('A3 越界 ⇒ null (非法 w ⇒ 调用方 404, msg-20261227-002 AC3)',
   parseThumbWidth(String(THUMB_MIN_WIDTH - 1)) === null && parseThumbWidth(String(THUMB_MAX_WIDTH + 1)) === null)
 check('A4 非法输入 ⇒ null', parseThumbWidth('360.5') === null && parseThumbWidth('abc') === null &&
   parseThumbWidth('-1') === null && parseThumbWidth('') === null && parseThumbWidth(undefined) === null && parseThumbWidth(null) === null)
@@ -160,12 +160,16 @@ const mw = createStaticThumbnailMiddleware({ dataRoot: tmpRoot })
 function fakeCtx(query: Record<string, string>, p: string) {
   const headers: Record<string, string> = {}
   let body: any = null
+  let notFound = false
   return {
     req: { query: (k: string) => query[k], path: p },
     header: (k: string, v: string) => { headers[k] = v },
     body: (b: any) => { body = b; return { body } },
+    // ★ msg-20261227-002: 非法/越界 w ⇒ 404（不再回落成返原图 200）
+    notFound: () => { notFound = true; return { status: 404 } },
     _headers: headers,
     _body: () => body,
+    _notFound: () => notFound,
   } as any
 }
 
@@ -186,7 +190,15 @@ check('I3 不带 ?w= ⇒ 走原图路径', next2 && !c2._body())
 let next3 = false
 const c3 = fakeCtx({ w: 'abc' }, '/static/images/x.png')
 await mw(c3, async () => { next3 = true })
-check('I4 非法 ?w= ⇒ 走原图路径', next3)
+check('I4 非法 ?w= ⇒ 404（msg-20261227-002 AC3：不得回落原图）', c3._notFound() && !next3,
+  { notFound: c3._notFound(), next: next3 })
+
+for (const bad of ['0', '-1', '999999', '360.5']) {
+  let n = false
+  const cb = fakeCtx({ w: bad }, '/static/images/x.png')
+  await mw(cb, async () => { n = true })
+  check(`I4b 越界/非法 ?w=${bad} ⇒ 404`, cb._notFound() && !n, { notFound: cb._notFound(), next: n })
+}
 
 const cacheDir = join(tmpRoot, 'static/.thumbs')
 check('I5 缩略图落盘缓存', existsSync(cacheDir) && readdirSync(cacheDir).length > 0)

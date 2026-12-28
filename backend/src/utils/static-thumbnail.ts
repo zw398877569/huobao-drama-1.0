@@ -31,7 +31,10 @@ export const THUMB_CACHE_DIRNAME = 'static/.thumbs'
 /**
  * 解析 ?w= ⇒ 合法宽度 or null（纯函数 · 可离线断言）
  *   · 只接受纯十进制正整数（'360' 合法；'360.5' / 'abc' / '-1' / '' 一律 null）
- *   · 越界（<32 或 >2048）⇒ null ⇒ 调用方回落到原图（不报错、不 500）
+ *   · 越界（<32 或 >2048）⇒ null
+ *   ★ null 的语义 =「这个 w 非法」⇒ 调用方一律 404（msg-20261227-002 AC3）
+ *     ⇒ 绝不静默回落成『忽略 w 并返回原图 200』：那会让前端以为缩略生效了，
+ *       实际仍在下 1.65MB 原图 ⇒ 卡顿照旧（本次线上事故的一半原因）
  */
 export function parseThumbWidth(raw: unknown): number | null {
   if (raw === undefined || raw === null) return null
@@ -65,7 +68,33 @@ export function thumbCacheName(relPath: string, width: number): string {
 
 /** 缩略图缓存绝对路径 */
 export function thumbCachePath(relPath: string, width: number): string {
-  return path.join(getAbsolutePath(THUMB_CACHE_DIRNAME), thumbCacheName(relPath, width))
+  return path.join(resolveThumbCacheDir(), thumbCacheName(relPath, width))
+}
+
+/**
+ * 源图绝对路径（★ msg-20261227-002 修：生产默认路径）
+ *   · 生产（不传 dataRoot）= getAbsolutePath(relPath)
+ *     ⇒ 与 serveStatic({ root: <projectRoot>/data }) 指向【同一个文件】
+ *       （getAbsolutePath('static/...') = join(STORAGE_ROOT, '..', 'static/...')，
+ *         STORAGE_ROOT 默认 <data>/static ⇒ 结果 <data>/static/... = serveStatic 的 <data>/static/...）
+ *   · ★ 旧写法（本次事故根因，已废）：path.dirname(getAbsolutePath('static/.thumbs')) = <data>/static
+ *     ⇒ 再 join(rel = 'static/images/x.png') = <data>/static/static/images/x.png（双 static）
+ *     ⇒ existsSync 永远 false ⇒ 每次都 next() 回落原图 ⇒ 线上 ?w= 全部无效
+ *   · options.dataRoot 只给测试/替身用；生产不传（生产走默认分支）
+ */
+export function resolveStaticSourcePath(relPath: string, options?: { dataRoot?: string }): string {
+  if (options?.dataRoot) return path.join(options.dataRoot, relPath)
+  return getAbsolutePath(relPath)
+}
+
+/**
+ * 缩略缓存目录
+ *   · 生产：getAbsolutePath('static/.thumbs') = <data>/static/.thumbs（AC4 的目录）
+ *   · 测试替身：<dataRoot>/static/.thumbs（与生产同形状）
+ */
+export function resolveThumbCacheDir(options?: { dataRoot?: string }): string {
+  if (options?.dataRoot) return path.join(options.dataRoot, THUMB_CACHE_DIRNAME)
+  return getAbsolutePath(THUMB_CACHE_DIRNAME)
 }
 
 /** 生成缩略图（sharp · EXIF 自动旋转 + 不放大小图） */
@@ -89,7 +118,7 @@ export async function getThumbnailBuffer(
   opts?: { absPath?: string; cacheDir?: string },
 ): Promise<Buffer> {
   const abs = opts?.absPath || getAbsolutePath(relPath)
-  const cacheDir = opts?.cacheDir || path.dirname(getAbsolutePath(THUMB_CACHE_DIRNAME))
+  const cacheDir = opts?.cacheDir || resolveThumbCacheDir()
   const cachePath = path.join(cacheDir, thumbCacheName(relPath, width))
   try {
     return await fs.promises.readFile(cachePath)
@@ -108,22 +137,25 @@ export async function getThumbnailBuffer(
 /**
  * 缩略图中间件（挂在 /static/* 前面）
  *   · ?w=<px> ⇒ 现场缩略 + 落盘缓存 ⇒ 单张 1.65MB → ~30KB
- *   · 任何异常 ⇒ next() 回落到原图（绝不 500 ⇒ 页面上的图不至于整片裂掉）
+ *   · 非法/越界 w ⇒ 404（AC3：不得静默回落成返原图）
+ *   · 缩略生成异常 ⇒ next() 回落到原图（绝不 500 ⇒ 页面上的图不至于整片裂掉）
  *   · options.dataRoot 只给测试用（生产走 storage.ts 的 STORAGE_PATH）
  */
 export function createStaticThumbnailMiddleware(options?: { dataRoot?: string }): MiddlewareHandler {
-  const dataRoot = options?.dataRoot || path.dirname(getAbsolutePath(THUMB_CACHE_DIRNAME))
   return async (c, next) => {
-    const width = parseThumbWidth(c.req.query('w'))
-    if (!width) return next()
+    const raw = c.req.query('w')
+    if (raw === undefined || raw === null) return next() // ★ 没有 w ⇒ 原图通道
+    const width = parseThumbWidth(raw)
+    // ★ 非法/越界 w ⇒ 404（绝不回落成『忽略 w 返原图 200』）
+    if (!width) return c.notFound()
     try {
       const rel = staticRelPathFromRequestPath(c.req.path)
       if (!rel) return next()
-      const abs = path.join(dataRoot, rel)
+      const abs = resolveStaticSourcePath(rel, options)
       if (!fs.existsSync(abs)) return next()
       const buf = await getThumbnailBuffer(rel, width, {
         absPath: abs,
-        cacheDir: path.join(dataRoot, THUMB_CACHE_DIRNAME),
+        cacheDir: resolveThumbCacheDir(options),
       })
       c.header('Content-Type', 'image/jpeg')
       c.header('Cache-Control', 'public, max-age=31536000, immutable')
