@@ -153,10 +153,13 @@ async function main() {
 
     group('E 选镜导出口径（AC5）')
     const packSrc = readFileSync(resolve(ROOT, 'backend/src/services/merge-export-pack.ts'), 'utf8')
+    // ★ msg-20260728-007 之后：bgm/ 里【两份都在】（原始素材 + ducked）⇒ E1/E2 口径同步演进
+    const dbgSrc = readFileSync(resolve(ROOT, 'backend/src/services/export-pack-ducked-bgm.ts'), 'utf8')
     check('E1 选镜导出（storyboardIds 非空）⇒ 不渲染 ducked BGM，并写明原因',
-      /isSubsetExport/.test(packSrc) && /选镜导出不含 ducked BGM/.test(packSrc))
-    check('E2 bgm/ 里放的是 ducked 产物（不是原始素材直拷）',
-      /renderDuckedBgm\(/.test(packSrc) && !/entries\.push\(\{ name: bgmEntry, filePath: bgmAbs \}\)/.test(packSrc))
+      /isSubsetExport/.test(packSrc) && /选镜导出不含 BGM/.test(dbgSrc))
+    check('E2 manifest.bgm 指向 ducked 产物（原始素材另走 bgm_source 字段）',
+      /bgmEntry = bgmPlan\.bgm/.test(packSrc) && /bgmSource: bgmPlan\.bgmSource/.test(packSrc) &&
+      /renderDuckedBgm\(/.test(dbgSrc))
 
     group('F 自检')
     const self = readFileSync(fileURLToPath(import.meta.url), 'utf8')

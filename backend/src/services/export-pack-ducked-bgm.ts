@@ -128,3 +128,111 @@ export async function renderDuckedBgm(opts: {
     },
   }
 }
+
+export interface PackBgmMeta {
+  /** ducked 那条（包内路径） */
+  file: string | null
+  /** 原始素材文件名（data/media/bgm/ 下的纯文件名） */
+  source_file: string
+  /** 原始素材在包内的路径 */
+  source_file_in_pack?: string | null
+  duration_sec: number | null
+  size_bytes: number | null
+  source_duration_sec?: number | null
+  source_size_bytes?: number | null
+  ducking: { volumeDb: number; threshold: number; ratio: number; attack: number; release: number } | null
+  roles?: { ducked: string; source: string }
+  notes?: string[]
+}
+
+export interface PackBgmPlan {
+  /** 包内条目（bgm/ 下的文件）—— ★ 007 起是【两份】：原始素材 + ducked */
+  entries: Array<{ name: string; filePath: string }>
+  /** manifest.bgm → ducked 那条（本地 100% 音量直接铺全片） */
+  bgm: string | null
+  /** manifest.bgm_source → 原始素材那份（自己混音 / 留 stem 用） */
+  bgmSource: string | null
+  bgmMeta: PackBgmMeta | null
+  notes: string[]
+}
+
+/**
+ * ★ msg-20260728-007: 导出包 bgm/ 里【两份都在】
+ *   · 原始素材（服务器 data/media/bgm/<file> 原样直拷 ⇒ 与服务器逐字节一致）
+ *   · 已 ducked 的连续 BGM（renderDuckedBgm 的产物）
+ *   manifest.bgm 仍指向 ducked；manifest.bgm_source 指向原始素材。
+ *   ★ 选镜导出（isSubsetExport）⇒ 【不含任何 BGM】（ducking 必须与同一集的对白对齐；口径不变）
+ */
+export async function preparePackBgm(opts: {
+  episodeId: number
+  /** 包内 clips 的实际文件顺序（= 直拼时间线） */
+  clipPaths: string[]
+  totalDurationSec: number
+  bgm: MergeBgmConfig
+  isSubsetExport?: boolean
+}): Promise<PackBgmPlan> {
+  const fileName = opts.bgm?.file || ''
+  if (!fileName) {
+    return { entries: [], bgm: null, bgmSource: null, bgmMeta: null, notes: [] }
+  }
+  if (opts.isSubsetExport) {
+    return {
+      entries: [],
+      bgm: null,
+      bgmSource: null,
+      bgmMeta: null,
+      notes: ['选镜导出不含 BGM（ducking 必须与同一集的对白对齐）⇒ 需要 BGM 请整集导出'],
+    }
+  }
+
+  const entries: PackBgmPlan['entries'] = []
+  const notes: string[] = []
+
+  // ① 原始素材：原样直拷（只读拷贝，不改服务器上的文件）
+  const rawAbs = resolveBgmPath(fileName)
+  let bgmSource: string | null = null
+  let sourceDuration = 0
+  let sourceSize = 0
+  if (rawAbs) {
+    bgmSource = `bgm/${path.basename(rawAbs)}`
+    entries.push({ name: bgmSource, filePath: rawAbs })
+    const rawProbe = await probeMedia(rawAbs)
+    sourceDuration = Number((rawProbe.durationSec || 0).toFixed(3))
+    sourceSize = fs.statSync(rawAbs).size
+  }
+
+  // ② 已 ducked 的连续 BGM
+  const ducked = await renderDuckedBgm({
+    episodeId: opts.episodeId,
+    clipPaths: opts.clipPaths,
+    totalDurationSec: opts.totalDurationSec,
+    bgm: opts.bgm,
+  })
+  if (ducked) entries.push({ name: ducked.fileName, filePath: ducked.absPath })
+
+  notes.push('BGM 已按对白 ducked，本地 100% 音量直接铺全片即可')
+  notes.push('时长按直拼计，未含转场重叠')
+  if (bgmSource && ducked) {
+    notes.push(`bgm/ 里两份：${ducked.fileName.split('/').pop()} = 已 ducked（铺全片直接用，100% 音量）；${bgmSource.split('/').pop()} = 原始素材（自己混音 / 留 stem 用）`)
+  }
+
+  const bgmMeta: PackBgmMeta | null = (bgmSource || ducked)
+    ? {
+        file: ducked?.fileName || null,
+        source_file: ducked?.sourceFile || path.basename(fileName),
+        source_file_in_pack: bgmSource,
+        duration_sec: ducked?.durationSec ?? null,
+        size_bytes: ducked?.sizeBytes ?? null,
+        source_duration_sec: sourceDuration || null,
+        source_size_bytes: sourceSize || null,
+        ducking: ducked?.ducking ?? null,
+        roles: {
+          ducked: '已按对白压过量的一条连续 BGM（本地 100% 音量直接铺全片）',
+          source: '服务器上的原始 BGM 素材（逐字节直拷；自己混音 / 留 stem 用）',
+        },
+        notes: ['铺全片用 ducked', '自己混音 / 留 stem 用原始素材'],
+      }
+    : null
+
+  return { entries, bgm: ducked?.fileName || null, bgmSource, bgmMeta, notes }
+}
