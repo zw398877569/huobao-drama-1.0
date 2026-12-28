@@ -107,12 +107,14 @@ async function main() {
       manifest.notes)
 
     group('C ducked 那条仍满足 ducking 判据（AC3）')
-    const dialogVol = meanVolume(duckedEntry!.filePath, 0, 2)
-    const silentVol = meanVolume(duckedEntry!.filePath, 2.2, 5)
+    // ★ msg-20260728-008: 空值保护（TS 的 ! 在运行时只是去类型断言 ⇒ null 时同样会 TypeError）
+    const duckedPath = duckedEntry?.filePath || null
+    const dialogVol = duckedPath ? meanVolume(duckedPath, 0, 2) : NaN
+    const silentVol = duckedPath ? meanVolume(duckedPath, 2.2, 5) : NaN
     const diff = silentVol - dialogVol
     check('C1 对白段 mean_volume 明显低于无对白段（差值 ≥ 3dB）',
       Number.isFinite(dialogVol) && Number.isFinite(silentVol) && diff >= 3,
-      { dialogVol, silentVol, diffDb: Number(diff.toFixed(2)) })
+      { dialogVol, silentVol, diffDb: Number(diff.toFixed(2)), hint: duckedPath ? '' : '没有 ducked 文件可量音量' })
     console.log(`    对白段 mean_volume=${dialogVol} dB ｜ 无对白段 mean_volume=${silentVol} dB ｜ 差值=${Number(diff.toFixed(2))} dB`)
 
     group('D clip 音频链路未变（AC4）')

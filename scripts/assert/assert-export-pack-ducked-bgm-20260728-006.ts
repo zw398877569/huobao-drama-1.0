@@ -106,12 +106,15 @@ async function main() {
     check('A6 只产出一条（不是逐镜一条）', produced.length === 1, produced)
 
     group('B 已 ducked 的可核对判据（AC2）')
-    const dialogVol = meanVolume(ducked.absPath, 0, 2)
-    const silentVol = meanVolume(ducked.absPath, 2.2, 5)
+    // ★ msg-20260728-008: 空值保护 —— ducked 为 null 时【不抛 TypeError、不中止脚本】，
+    //   而是让 B1 用例判红并继续跑完 C/D/E/F ⇒ 最后统一 exit=1（失败输出能列全全部受影响用例）
+    const duckedPath = ducked?.absPath || null
+    const dialogVol = duckedPath ? meanVolume(duckedPath, 0, 2) : NaN
+    const silentVol = duckedPath ? meanVolume(duckedPath, 2.2, 5) : NaN
     const diff = silentVol - dialogVol
     check('B1 对白段 mean_volume 明显低于无对白段（ducked 生效）',
       Number.isFinite(dialogVol) && Number.isFinite(silentVol) && diff >= 3,
-      { dialogVol, silentVol, diffDb: Number(diff.toFixed(2)) })
+      { dialogVol, silentVol, diffDb: Number(diff.toFixed(2)), hint: duckedPath ? '' : 'renderDuckedBgm 返回 null ⇒ 没有 ducked 文件可量音量' })
     console.log(`    对白段 mean_volume=${dialogVol} dB ｜ 无对白段 mean_volume=${silentVol} dB ｜ 差值=${Number(diff.toFixed(2))} dB`)
 
     group('C clip 音频链路不动：仍是逐字节副本（AC3）')
