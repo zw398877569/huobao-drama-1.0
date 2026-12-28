@@ -172,3 +172,42 @@ export function buildBgmMixChain(
     ],
   }
 }
+
+/**
+ * ★ msg-20260728-006: 只输出【已 ducked 的 BGM】（不与对白混合）—— 导出素材包用
+ *
+ * 【为什么单独一条链】导出包要给本地剪辑工具一条【连续的、已按对白压过量】的 BGM；
+ *   ducking 段与 buildBgmMixChain【逐字一致】（同一套 threshold/ratio/attack/release），
+ *   差别只在于最后【不 amix 对白】—— 本地自己铺对白。
+ *
+ *   [对白]asplit=2                     → 一路当 sidechain key
+ *   [BGM]aformat→volume→atrim          → 统一 48k 立体声 / 音量 / 截到目标时长
+ *   [BGM][对白key]sidechaincompress     → ★ 动态压低（对白一响 BGM 自动降下去）
+ *   atrim 到目标时长                    → 导出包按【直拼】时长（不含转场重叠）
+ *
+ * ★ BGM 输入要配 `-stream_loop -1`（循环铺满）—— 与 merge 阶段的行为一致。
+ */
+export function buildDuckedBgmChain(
+  dialogueLabel: string,
+  bgm: MergeBgmConfig,
+  bgmInputIndex: number,
+  totalDurationSec: number,
+): { filters: string[]; outputLabel: string; coveredSec: number } {
+  const bgmRaw = 'bgmraw'
+  const bgmDuck = 'bgmd'
+  const base = String(dialogueLabel).replace(/[^A-Za-z0-9_]/g, '_')
+  const out = `${base}_bgmd`
+  const trimEnd = Math.max(0, Number(totalDurationSec) + 0.25).toFixed(3)
+  const coverEnd = Math.max(0, Number(totalDurationSec)).toFixed(3)
+  return {
+    coveredSec: Number(totalDurationSec),
+    outputLabel: out,
+    filters: [
+      // ★ 对白只当 sidechain key 用（不输出对白）⇒ 直接喂给 sidechaincompress，
+      //   不用 asplit（否则会留下一个没人消费的输出 ⇒ ffmpeg 判 unconnected 报错）
+      `[${bgmInputIndex}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=N/SR/TB,volume=volume=${bgm.volumeDb}dB,atrim=end=${trimEnd},asetpts=N/SR/TB[${bgmRaw}]`,
+      `[${bgmRaw}][${dialogueLabel}]sidechaincompress=threshold=${bgm.threshold}:ratio=${bgm.ratio}:attack=${bgm.attack}:release=${bgm.release}[${bgmDuck}]`,
+      `[${bgmDuck}]atrim=end=${coverEnd},asetpts=N/SR/TB[${out}]`,
+    ],
+  }
+}

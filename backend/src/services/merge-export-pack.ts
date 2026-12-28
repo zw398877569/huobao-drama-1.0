@@ -26,6 +26,7 @@ import {
   type PackClipInput,
   type PackClipSpec,
 } from './export-pack-normalize.js'
+import { renderDuckedBgm } from './export-pack-ducked-bgm.js'
 import { readMergeSettings } from './ffmpeg-merge.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -102,6 +103,18 @@ export interface MergePackManifest {
     reused_count: number
     note: string
   }
+  /** ★ msg-20260728-006: bgm/ 里那条【已 ducked 的 BGM】的说明（新增项） */
+  bgm_meta?: {
+    /** 包内路径（bgm/<文件名>） */
+    file: string
+    /** 原始 BGM 素材文件名（data/media/bgm/ 下的纯文件名） */
+    source_file: string
+    duration_sec: number
+    size_bytes: number
+    ducking: { volumeDb: number; threshold: number; ratio: number; attack: number; release: number }
+  } | null
+  /** ★ msg-20260728-006: 口径注记（新增项；既有项语义不变） */
+  notes?: string[]
 }
 
 export interface MergePackResult {
@@ -125,6 +138,8 @@ export function buildPackManifest(params: {
   base: PackClipSpec
   transcodedCount: number
   reusedCount: number
+  notes?: string[]
+  bgmMeta?: MergePackManifest['bgm_meta']
 }): MergePackManifest {
   const total = params.clips.reduce((acc, c) => acc + (c.duration_sec || 0), 0)
   return {
@@ -135,6 +150,8 @@ export function buildPackManifest(params: {
     clip_count: params.clips.length,
     bgm: params.bgm,
     clips: params.clips,
+    notes: params.notes || [],
+    bgm_meta: params.bgmMeta ?? null,
     normalization: {
       base_spec: {
         width: params.base.width,
@@ -290,15 +307,36 @@ export async function buildMergeExportPack(
   }
 
   let bgmEntry: string | null = null
-  // BGM: 配了就复制一份进包里 (还没配 → 没有 bgm/ 目录)
-  const bgmFile = (readMergeSettings(episodeId) as any).bgm?.file
-  if (bgmFile) {
-    const bgmAbs = path.isAbsolute(bgmFile)
-      ? bgmFile
-      : path.join(DATA_ROOT, 'media', 'bgm', path.basename(bgmFile))
-    if (fs.existsSync(bgmAbs)) {
-      bgmEntry = `bgm/${path.basename(bgmAbs)}`
-      entries.push({ name: bgmEntry, filePath: bgmAbs })
+  let bgmMeta: MergePackManifest['bgm_meta'] = null
+  const notes: string[] = []
+  // ★ msg-20260728-006: bgm/ 里放【一条连续的、已按对白 ducked 的 BGM】
+  //   （不是原始素材直拷 —— 本地做不出真 sidechain ducking；也不是逐镜烘焙进 clip）
+  const bgmCfg = (readMergeSettings(episodeId) as any).bgm
+  const bgmFileName = bgmCfg?.file || ''
+  const isSubsetExport = !!(opts?.storyboardIds && opts.storyboardIds.length > 0)
+  if (bgmFileName && isSubsetExport) {
+    // ★ 选镜导出不做 ducked BGM（ducking 必须与同一集的对白对齐）—— PM 拍板：整集限定
+    notes.push('选镜导出不含 ducked BGM（ducking 必须与同一集的对白对齐）⇒ 需要 BGM 请整集导出')
+  } else if (bgmFileName) {
+    const totalDur = clips.reduce((acc, c) => acc + (c.duration_sec || 0), 0)
+    const ducked = await renderDuckedBgm({
+      episodeId,
+      clipPaths: norm.plans.map(p => p.exportPath),
+      totalDurationSec: totalDur,
+      bgm: bgmCfg,
+    })
+    if (ducked) {
+      bgmEntry = ducked.fileName
+      bgmMeta = {
+        file: ducked.fileName,
+        source_file: ducked.sourceFile,
+        duration_sec: ducked.durationSec,
+        size_bytes: ducked.sizeBytes,
+        ducking: ducked.ducking,
+      }
+      entries.push({ name: bgmEntry, filePath: ducked.absPath })
+      notes.push('BGM 已按对白 ducked，本地 100% 音量直接铺全片即可')
+      notes.push('时长按直拼计，未含转场重叠')
     }
   }
 
@@ -311,6 +349,8 @@ export async function buildMergeExportPack(
     base: norm.base,
     transcodedCount: norm.transcodedCount,
     reusedCount: norm.reusedCount,
+    notes,
+    bgmMeta,
   })
   entries.push({ name: 'manifest.json', filePath: writeTempFile('manifest.json', JSON.stringify(manifest, null, 2)) })
 
