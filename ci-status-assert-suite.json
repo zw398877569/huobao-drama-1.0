@@ -1,12 +1,12 @@
 {
   "workflow": "Assert Suite",
-  "conclusion": "failure",
-  "run_number": 166,
-  "head_sha": "b7d7c2fbb7bc8eab71d9af64efcf6a22740c4d9d",
+  "conclusion": "success",
+  "run_number": 167,
+  "head_sha": "30058b2496e90f4f6969d70c3325cc4cf0cea057",
   "head_branch": "master",
-  "started_at": "2026-12-29T18:03:46Z",
-  "completed_at": "2026-12-29T18:06:00Z",
-  "run_url": "https://github.com/zw398877569/huobao-drama-1.0/actions/runs/52581410902",
+  "started_at": "2026-12-29T18:06:07Z",
+  "completed_at": "2026-12-29T18:08:18Z",
+  "run_url": "https://github.com/zw398877569/huobao-drama-1.0/actions/runs/52581847235",
   "in_progress": false,
-  "published_at": "2026-12-29T18:06:10Z"
+  "published_at": "2026-12-29T18:08:29Z"
 }
