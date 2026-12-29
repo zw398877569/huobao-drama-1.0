@@ -366,6 +366,13 @@ export const skillsAPI = {
   del: (id: string) => api.del(`/skills/${id}`),
 }
 
+/**
+ * ★ msg-20260728-011: 语音模型/音色/方言/语种清单（只读 · 后端给 · 前端不硬编码）
+ */
+export const ttsModelsAPI = {
+  list: () => api.get('/tts-models'),
+}
+
 export const voicesAPI = {
   list: (provider?: string) => api.get(`/ai-voices${provider ? `?provider=${provider}` : ''}`),
   sync: () => api.post('/ai-voices/sync', {}),

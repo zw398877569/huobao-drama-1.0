@@ -1,4 +1,4 @@
-import { aiConfigAPI } from '~/composables/useApi'
+import { aiConfigAPI, ttsModelsAPI } from '~/composables/useApi'
 import { toast } from 'vue-sonner'
 
 /**
@@ -105,6 +105,15 @@ export function getModelLabel(id: string, provider?: string): string {
   return id
 }
 
+/**
+ * ★ msg-20260728-011: 音频模型清单的【兜底】（只在后端 /tts-models 接口不可用时用）
+ *   ★ 清单本体在后端 backend/src/services/tts-catalog.ts（官方 MiniMax 文档口径）
+ */
+const FALLBACK_AUDIO_MODELS = {
+  minimax: ['speech-2.8-hd'],
+  bailian: ['qwen-audio-3.0-tts-plus'],
+}
+
 export function useSettingsAi(loadAgents: () => Promise<void>) {
   // Dialog + edit state
   const cfgDialog = ref(false)
@@ -115,6 +124,17 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
 
   // Data
   const cfgs = ref<any[]>([])
+
+  // ★ msg-20260728-011: 语音模型清单【一律后端给】（官方清单：模型 / 语种 / 方言）
+  //   前端不硬编码方言/语种枚举；这里的兜底数组只在后端清单接口不可用时用
+  const ttsModels = ref<any>(null)
+  async function loadTtsModels() {
+    try {
+      ttsModels.value = await ttsModelsAPI.list()
+    } catch (e: any) {
+      console.warn('[tts-models] 拉取后端语音模型清单失败 ⇒ 用兜底清单', e?.message)
+    }
+  }
 
   // Edit form
   const cfgForm = reactive({
@@ -253,10 +273,16 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
       bailian: {
         label: '百炼 Token Plan',
         baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com',
-        models: ['qwen-audio-3.0-tts-plus'],
+        // ★ msg-20260728-011: 清单本体在后端 /tts-models（官方清单）⇒ 这里只是接口不可用时的兜底
+        models: [...FALLBACK_AUDIO_MODELS.bailian],
         voice: 'longanhuan_v3.6',
       },
-      minimax: { label: '火宝音频', baseUrl: 'https://api.chatfire.site/minimax', models: ['speech-2.8-hd'] },
+      minimax: {
+        label: '火宝音频',
+        baseUrl: 'https://api.chatfire.site/minimax',
+        // ★ msg-20260728-011: 清单本体在后端 /tts-models（官方清单）⇒ 这里只是接口不可用时的兜底
+        models: [...FALLBACK_AUDIO_MODELS.minimax],
+      },
       'autodl-comfyui': { label: 'AutoDL TTS 推荐', baseUrl: 'https://autodl.art/api/v1', models: ['indextts2-v1'] },
     },
     // Sprint 11: sanitizer 专用预设 — 后端优先取 sanitizer 类型配置, 没配才回退 text。
@@ -320,7 +346,15 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
 
   function presetsByType(type: string) {
     const group = providerPresets[type] || {}
-    return Object.entries(group).map(([provider, preset]) => ({ provider, ...(preset as any) }))
+    return Object.entries(group).map(([provider, preset]) => {
+      const p: any = { provider, ...(preset as any) }
+      // ★ msg-20260728-011: 音频的【模型清单】以后端给的官方清单为准（前端不硬编码清单）
+      if (type === 'audio') {
+        const fromApi = (ttsModels.value?.[provider]?.models || []).map((m: any) => m?.id).filter(Boolean)
+        if (fromApi.length > 0) p.models = fromApi
+      }
+      return p
+    })
   }
 
   function applyProviderPreset(type: string, provider: string) {
@@ -474,7 +508,7 @@ export function useSettingsAi(loadAgents: () => Promise<void>) {
     }
   }
 
-  onMounted(loadCfgs)
+  onMounted(() => { loadCfgs(); loadTtsModels() })
 
   return {
     // dialog / edit state

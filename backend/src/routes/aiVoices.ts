@@ -10,6 +10,8 @@ import { success, badRequest, now } from '../utils/response.js'
 import { joinProviderUrl } from '../services/adapters/url.js'
 // ★ [piweb] msg-20261221-002: 补种音色时留日志（方便排查「新音色为什么没出现」）
 import { logTaskProgress } from '../utils/task-logger.js'
+// ★ msg-20260728-011: 音色保留规则与语言/方言判定都走后端清单（官方口径）
+import { resolveVoiceLanguage, shouldKeepMiniMaxVoice } from '../services/tts-catalog.js'
 
 const app = new Hono()
 
@@ -147,7 +149,8 @@ app.post('/sync', async (c) => {
     return badRequest(c, result.base_resp?.status_msg || 'Failed to fetch voices')
   }
 
-  const voices = (result.system_voice || []).filter((v: any) => shouldKeepVoice(v))
+  // ★ msg-20260728-011: 不再按语种过滤（官方有的方言/多语种都要能选到）⇒ 只过滤与语种无关的垃圾音色
+  const voices = (result.system_voice || []).filter((v: any) => shouldKeepMiniMaxVoice(v))
   const ts = now()
 
   // 先清空旧数据
@@ -158,7 +161,8 @@ app.post('/sync', async (c) => {
     voiceId: v.voice_id,
     voiceName: v.voice_name,
     description: JSON.stringify(v.description || []),
-    language: extractLanguage(v.voice_id, v.voice_name),
+    // ★ 语言/方言标签走官方口径（voice id 前缀规则优先，命中不了再按名称推断）
+    language: resolveVoiceLanguage(v.voice_id, v.voice_name).language,
     provider: 'minimax',
     createdAt: ts,
   }))
@@ -173,49 +177,6 @@ app.post('/sync', async (c) => {
 /**
  * 从 voice_id 或 voice_name 推断语言
  */
-function extractLanguage(voiceId: string, voiceName: string): string {
-  const text = `${voiceId} ${voiceName}`.toLowerCase()
-  if (text.includes('cantonese') || text.includes('粤')) return '粤语'
-  if (text.includes('english') || text.includes('aussie')) return '英语'
-  if (text.includes('japanese') || text.includes('日语')) return '日语'
-  if (text.includes('korean') || text.includes('韩')) return '韩语'
-  if (text.includes('spanish')) return '西班牙语'
-  if (text.includes('portuguese')) return '葡萄牙语'
-  if (text.includes('french')) return '法语'
-  if (text.includes('indonesian')) return '印尼语'
-  if (text.includes('german')) return '德语'
-  if (text.includes('russian')) return '俄语'
-  if (text.includes('italian')) return '意大利语'
-  if (text.includes('arabic')) return '阿拉伯语'
-  if (text.includes('turkish')) return '土耳其语'
-  if (text.includes('ukrainian')) return '乌克兰语'
-  if (text.includes('dutch')) return '荷兰语'
-  if (text.includes('vietnamese')) return '越南语'
-  if (text.includes('chinese') || text.includes('mandarin') || text.includes('中文')) return '中文'
-  return '其他'
-}
 
-function shouldKeepVoice(voice: { voice_id: string, voice_name: string }) {
-  const language = extractLanguage(voice.voice_id, voice.voice_name)
-  if (language !== '中文' && language !== '粤语') return false
-
-  const text = `${voice.voice_id} ${voice.voice_name}`.toLowerCase()
-
-  const excludedPatterns = [
-    'jingpin',
-    '-beta',
-    'cartoon_pig',
-    'cute_boy',
-    'lovely_girl',
-    'clever_boy',
-    'robot_armor',
-    'news_anchor',
-    'male_announcer',
-    'radio_host',
-    'hk_flight_attendant',
-  ]
-
-  return !excludedPatterns.some(pattern => text.includes(pattern))
-}
 
 export default app

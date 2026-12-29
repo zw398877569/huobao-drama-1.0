@@ -8,6 +8,8 @@
  *   3. GET   {baseUrl}/v1/files/retrieve_content       (下载音频二进制)
  */
 import { joinProviderUrl } from './url'
+// ★ msg-20260728-011: 与同步链路同一套调用前校验
+import { MINIMAX_DEFAULT_MODEL, validateTtsSelection } from '../tts-catalog.js'
 
 export interface AsyncTTSParams {
   text?: string
@@ -55,8 +57,26 @@ export class MiniMaxTTSAsyncAdapter {
       throw new Error('MiniMaxTTSAsync: provide either text or textFileId, not both')
     }
 
+    // ★ msg-20260728-011: 调用前校验（拦住必然失败的参数 → 不白花钱）
+    const validation = validateTtsSelection({
+      provider: 'minimax',
+      model: params.model,
+      voice: params.voiceId,
+      speed: params.speed,
+      vol: params.vol,
+      pitch: params.pitch,
+      emotion: params.emotion,
+      languageBoost: params.languageBoost,
+    })
+    if (!validation.ok) {
+      throw new Error(`MiniMaxTTSAsync 参数不合法：${validation.errors.join('；')}`)
+    }
+    if (validation.warnings.length > 0) {
+      console.warn('[MiniMaxTTSAsync]', validation.warnings.join('；'))
+    }
+
     const body: any = {
-      model: params.model || 'speech-2.8-hd',
+      model: params.model || MINIMAX_DEFAULT_MODEL,
       voice_setting: {
         voice_id: params.voiceId,
         speed: params.speed ?? 1,
