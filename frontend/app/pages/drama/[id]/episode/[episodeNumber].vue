@@ -424,6 +424,24 @@
                   @update:model-value="switchAudioConfig()"
                 />
               </div>
+              <!-- ★ msg-20260729-024: 音色页两级筛选器 —— 一级【语种】；★ 选了「中国」之后二级【方言】才渲染出来
+                   （v-if ⇒ DOM 里不存在该元素，不是 disabled / hidden） -->
+              <div class="voice-lang-filters">
+                <span class="voice-lang-filter-label">语种</span>
+                <BaseSelect
+                  v-model="voiceCountryFilter"
+                  :options="voiceCountryOptions"
+                  placeholder="全部语种"
+                  style="width: 132px"
+                />
+                <BaseSelect
+                  v-if="showDialectFilter"
+                  v-model="voiceDialectFilter"
+                  :options="voiceDialectOptions"
+                  placeholder="全部方言"
+                  style="width: 116px"
+                />
+              </div>
             </div>
             <div class="toolbar-right">
               <span v-if="charsVoiced" class="char-count">{{  charsVoiced  }}/{{  chars?.length ?? 0  }} 已分配</span>
@@ -478,17 +496,39 @@
               </div>
               <div class="voice-library-meta">
                 <span>音色库</span>
-                <span>{{  voiceProfiles?.length ?? 0  }} 条</span>
+                <span>{{  filteredVoiceProfiles?.length ?? 0  }} 条</span>
               </div>
               <div class="voice-library">
-                <div v-for="voice in voiceProfiles" :key="voice.id" class="voice-library-item">
+                <div v-for="voice in filteredVoiceProfiles" :key="voice.id" class="voice-library-item">
                   <div class="voice-library-head">
                     <span class="voice-library-name">{{ voice.label }}</span>
                     <span class="tag">{{ voice.gender }}</span>
                   </div>
+                  <!-- ★ msg-20260729-024: 条目标签（语种 / 方言 / 风格）——★ 方言为空时不出标签 -->
+                  <div class="voice-library-tags">
+                    <span v-for="chip in voiceTagChips(voice)" :key="chip.kind" class="tag" :class="`tag-voice-${chip.kind}`">{{ chip.label }} · {{ chip.text }}</span>
+                  </div>
                   <div class="voice-library-traits">{{ voice.traits }}</div>
                   <div class="voice-library-fit">{{ voice.suitable }}</div>
                 </div>
+                <div v-if="!filteredVoiceProfiles.length" class="voice-library-empty">
+                  没有符合当前筛选条件的音色 —— 请调整语种 / 方言筛选，或选「全部语种」。
+                </div>
+              </div>
+              <!-- ★ msg-20260729-024: 全局默认音频模型控件（★ 取值范围 = 当前音频配置的 models 清单；
+                   ★ 不配时显示「未设置」并按现有回落口径取用；★ 后端取用顺序不变） -->
+              <div class="voice-default-model">
+                <div class="voice-default-model-head">
+                  <span class="voice-default-model-label">全局默认音频模型</span>
+                  <span class="voice-default-model-state">{{ audioDefaultModelHint }}</span>
+                </div>
+                <BaseSelect
+                  :model-value="audioDefaultModelValue"
+                  :options="audioDefaultModelOptions"
+                  placeholder="未设置"
+                  style="width: 100%"
+                  @update:model-value="setAudioDefaultModel"
+                />
               </div>
             </aside>
 
@@ -517,12 +557,16 @@
                   <span class="voice-block-label">选择音色</span>
                   <BaseSelect
                     :model-value="c.voice_style || c.voiceStyle || ''"
-                    :options="voiceSelectOptions"
+                    :options="filteredVoiceSelectOptions"
                     placeholder="选择音色"
                     searchable
                     style="width:100%"
                     @update:model-value="updateCharVoice(c.id, $event)"
                   />
+                  <!-- ★ msg-20260729-024: 跨语种软提示（★ 只提示、不拦：选择照常生效、不回退、允许试听） -->
+                  <div v-if="charVoiceHints[c.id]" class="voice-lang-hint">
+                    {{ charVoiceHints[c.id] }}
+                  </div>
                 </div>
 
                 <div v-if="getVoiceProfile(c.voice_style || c.voiceStyle)" class="voice-profile-card">
@@ -3361,6 +3405,11 @@ import { $fetch } from 'ofetch'
 import BaseSelect from '~/components/BaseSelect.vue'
 // ★ qa-20261209-001: 『按数据进度定位步骤』的纯函数口径 (只在首次加载时用)。
 import { locateEpisodeStepByProgress, EPISODE_STEP_STORYBOARD } from '~/utils/episode-step-locate'
+// ★ msg-20260729-024: 音色页两级筛选器 + 条目标签 + 音色下拉 label + 跨语种软提示（纯函数口径，可离线断言）
+import {
+  buildCountryOptions, buildDialectOptions, isDialectFilterVisible, filterVoiceProfiles,
+  voiceTagChips, resolveCharacterLanguage, crossLanguageHint, buildAudioModelOptions, parseAudioModels,
+} from '~/utils/voice-language-filter'
 
 definePageMeta({ layout: 'studio' })
 
@@ -3661,13 +3710,13 @@ function reloadPage() { if (import.meta.client) location.reload() }
 
 // ★ Sprint 58 (PM msg-20261124-226): 生成页显示【当前生效的默认模型名】
 //   全局默认 (设置页可配) > 本集锁定 > 清单第一个; 没配全局默认时维持现状显示
-const globalDefaults = ref<Record<string, any>>({ image: null, video: null })
+const globalDefaults = ref<Record<string, any>>({ image: null, video: null, translate: null, audio: null })
 async function loadGlobalDefaults() {
   try {
     const resp: any = await $fetch('/api/v1/ai-configs/default-models')
-    globalDefaults.value = (resp?.data ?? resp) || { image: null, video: null }
+    globalDefaults.value = (resp?.data ?? resp) || { image: null, video: null, translate: null, audio: null }
   } catch (e) {
-    globalDefaults.value = { image: null, video: null }
+    globalDefaults.value = { image: null, video: null, translate: null, audio: null }
   }
 }
 const imageDefaultTag = computed(() =>
@@ -3704,6 +3753,84 @@ async function switchAudioConfig() {
     toast.error(`切换失败: ${e?.message || e}`)
   }
 }
+
+// ★ msg-20260729-024 —— 音色页两级筛选器（语种一级 + 方言二级）
+//   一级选项 = 后端 GET /ai-voices 的 language 去重派生（★ 不硬编码语种清单）
+//   ★ 二级【方言】只在【一级选中「中国」】时渲染（v-if ⇒ DOM 里不存在该元素）
+const voiceCountryFilter = ref('')
+const voiceDialectFilter = ref('')
+// 一级切到别的语种 ⇒ 二级旧值作废（否则会筛出空集）
+watch(voiceCountryFilter, () => { voiceDialectFilter.value = '' })
+const voiceCountryOptions = computed(() => buildCountryOptions(voiceProfiles.value, { includeAll: true }))
+const voiceDialectOptions = computed(() => buildDialectOptions(voiceProfiles.value, voiceCountryFilter.value, { includeAll: true }))
+const showDialectFilter = computed(() => isDialectFilterVisible(voiceCountryFilter.value))
+// ★ 筛选联动：音色库列表 + 角色「选择音色」下拉共用这一套可见集合（清空 ⇒ 全量）
+const filteredVoiceProfiles = computed(() => filterVoiceProfiles(voiceProfiles.value, {
+  country: voiceCountryFilter.value,
+  dialect: voiceDialectFilter.value,
+}))
+// 下拉的可见条目 = 筛选后的音色（★ :value 仍是纯 voice_id —— 显示文案只在 label 里）
+const filteredVoiceSelectOptions = computed(() => {
+  const visible = new Set(filteredVoiceProfiles.value.map(v => v.id))
+  return voiceSelectOptions.value.filter(o => visible.has(String(o.value)))
+})
+
+// ★ msg-20260729-024 —— 全局默认音频模型控件（★ 只写这一项；★ 后端取用顺序【页面显式 > 全局默认 > 本集配置 > 清单第一个】不改）
+const audioDefaultModelOptions = computed(() => {
+  const cfgId = Number(
+    lockedAudioConfigId.value
+    || audioCfgSelect.value
+    || (audioConfigs.value as any[]).find(c => c?.is_active !== false)?.id
+    || 0,
+  )
+  const cfg = (audioConfigs.value as any[]).find(c => Number(c.id) === cfgId)
+  const d = globalDefaults.value?.audio
+  return buildAudioModelOptions({
+    configId: cfgId,
+    models: parseAudioModels(cfg?.model ?? cfg?.models),
+    current: String(d?.value || ''),
+    currentLabel: d?.value ? `${d?.model || d?.value}（${d?.configName || '其它配置'}）` : null,
+  })
+})
+const audioDefaultModelValue = computed(() => String(globalDefaults.value?.audio?.value || ''))
+const audioDefaultModelHint = computed(() => {
+  const d = globalDefaults.value?.audio
+  if (!d?.model) return '未设置 —— 按现有回落口径取用（激活配置清单的第一个模型）'
+  return `当前生效：${d.modelLabel || d.model}${d.configName ? `（${d.configName}）` : ''}`
+})
+async function setAudioDefaultModel(value: string) {
+  const v = String(value ?? '')
+  try {
+    await aiConfigAPI.setDefaultModel('audio', v)
+    await loadGlobalDefaults()
+    toast.success(v ? '已更新全局默认音频模型' : '已清空全局默认音频模型')
+  } catch (e: any) {
+    toast.error(`保存失败: ${e?.message || e}`)
+  }
+}
+
+// ★ msg-20260729-024 —— 跨语种软提示（★ 只提示、不拦：判不出角色语种 ⇒ 不提示，不许误报）
+const charVoiceHints = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  for (const c of (chars.value as any[]) ?? []) {
+    const voiceId = c?.voice_style || c?.voiceStyle || ''
+    if (!voiceId) continue
+    const profile = getVoiceProfile(voiceId)
+    if (!profile) continue
+    const { language } = resolveCharacterLanguage({
+      permanentTraits: c?.permanent_traits || c?.permanentTraits,
+      scriptText: scriptContent.value,
+    })
+    const hint = crossLanguageHint({
+      characterLanguage: language,
+      voiceLanguage: profile.language,
+      characterName: c?.name,
+      voiceName: profile.label,
+    })
+    if (hint) out[c.id] = hint
+  }
+  return out
+})
 
 onMounted(() => { checkBuildVersion(); loadGlobalDefaults(); loadTranslateModel() })
 
@@ -6168,6 +6295,31 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 .voice-library-name { font-size: 13px; font-weight: 700; color: var(--text-0); }
 .voice-library-traits { font-size: 11px; color: var(--text-1); }
 .voice-library-fit { font-size: 10px; color: var(--text-3); line-height: 1.5; }
+/* ★ msg-20260729-024: 两级筛选器 + 条目标签 + 全局默认音频模型 + 跨语种软提示 */
+.voice-lang-filters { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; flex-wrap: wrap; }
+.voice-lang-filter-label { font-size: 11px; color: var(--text-3, #888); white-space: nowrap; }
+.voice-library-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.voice-library-tags .tag { font-size: 10px; letter-spacing: 0; }
+.tag-voice-language { background: rgba(19, 51, 121, 0.08); color: var(--accent-text); }
+.tag-voice-dialect { background: rgba(180, 83, 9, 0.10); color: #a45b09; }
+.tag-voice-style { background: rgba(45, 122, 69, 0.10); color: #2d7a45; }
+.tag-voice-voiceKind { background: rgba(27, 41, 64, 0.06); color: var(--text-2); }
+.voice-library-empty {
+  font-size: 11px; color: var(--text-3); line-height: 1.6;
+  padding: 10px 12px; border-radius: 14px; border: 1px dashed rgba(27, 41, 64, 0.14);
+}
+.voice-default-model {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 10px; border-top: 1px solid rgba(27, 41, 64, 0.08);
+}
+.voice-default-model-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.voice-default-model-label { font-size: 11px; font-weight: 700; color: var(--text-1); }
+.voice-default-model-state { font-size: 10px; color: var(--text-3); text-align: right; }
+.voice-lang-hint {
+  font-size: 11px; line-height: 1.6; color: #a45b09;
+  background: rgba(180, 83, 9, 0.08); border: 1px solid rgba(180, 83, 9, 0.18);
+  border-radius: 10px; padding: 6px 8px;
+}
 
 .voice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-content: start; }
 .voice-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; border-radius: 22px; min-height: 0; }

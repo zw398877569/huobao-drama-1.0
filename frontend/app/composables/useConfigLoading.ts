@@ -2,6 +2,8 @@ import { aiConfigAPI, voicesAPI } from '~/composables/useApi'
 // ★ Sprint 43: AUTODL_COMFYUI_MODEL_LABELS 的 key = 项目已接入的工作流全集 (drift 脚本与后端校验)
 import { getModelLabel, AUTODL_COMFYUI_MODEL_LABELS } from '~/composables/useSettingsAi'
 import type { Ref } from 'vue'
+// ★ msg-20260729-024: 音色下拉 label 要能看出语种/方言（★ :value 仍是纯 voice_id）
+import { voiceSelectLabel } from '~/utils/voice-language-filter'
 
 type Deps = {
   ctx: {
@@ -29,7 +31,8 @@ export function useConfigLoading(deps: Deps) {
     { id: 'shimmer', label: 'Shimmer', gender: '女声', traits: '明亮、活泼、年轻', suitable: '少女、轻快角色、跳脱配角' },
   ]
 
-  const voiceSelectOptions = computed(() => voiceProfiles.value.map(v => ({ label: `${v.label} · ${v.traits}`, value: v.id })))
+  // ★ msg-20260729-024: label = 名称 · 语种(/方言) · 风格；★ value = 纯 voice_id（显示文案不进提交值）
+  const voiceSelectOptions = computed(() => voiceProfiles.value.map(v => ({ label: voiceSelectLabel(v), value: v.id })))
 
   // video config 选择器选项: 按 provider 分组, 展开 model 字段为独立选项
   // 每个选项的 value 是 "configId:modelName" 格式 (与 image 一致), 用于精确匹配
@@ -205,6 +208,10 @@ export function useConfigLoading(deps: Deps) {
       gender: inferVoiceGender(v.voice_name || v.voice_id, desc),
       traits: desc.length ? desc.slice(0, 2).join('、') : `${v.language || '多语言'}音色`,
       suitable: desc.length > 2 ? desc.slice(2).join('、') : `${v.language || '通用'}角色`,
+      // ★ msg-20260729-024: 只读消费后端已有字段（language / dialect / voiceKind）⇒ 零后端改动
+      language: v.language || '',
+      dialect: v.dialect || '',
+      voiceKind: v.voiceKind || v.voice_kind || '',
     }
   }
 
