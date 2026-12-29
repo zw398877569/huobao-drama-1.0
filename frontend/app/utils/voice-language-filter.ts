@@ -147,7 +147,7 @@ export function voiceTagChips(p: VoiceFilterProfile): VoiceTagChip[] {
   return chips
 }
 
-/** 语种别名归一（★ 只收「同一语种的不同叫法」，不维护语种清单 ⇒ 后端加语种自动跟着走） */
+/** 语种叫法归一（★ 只收「同一语种的不同写法」，不维护语种清单 ⇒ 后端加语种自动跟着走） */
 const LANGUAGE_ALIASES: Record<string, string> = {
   '中文': '中文', '普通话': '中文', '汉语': '中文', 'mandarin': '中文', 'chinese': '中文',
   '粤语': '粤语', '粤語': '粤语', 'cantonese': '粤语', 'chinese,yue': '粤语', 'yue': '粤语',
