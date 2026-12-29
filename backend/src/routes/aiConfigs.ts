@@ -558,6 +558,8 @@ app.get('/default-models', async (c) => {
     video: getGlobalDefaultModel('video'),
     // ★ msg-20261218-003 (piweb 修改): 全局「LLM 翻译模型」—— 生图/视频提示词的【中译英】+【去敏改写】都用它
     translate: getGlobalDefaultModel('translate'),
+    // ★ msg-20260729-022: 全局「音频模型」—— 语音合成用（service_type='audio'，复用同一张表）
+    audio: getGlobalDefaultModel('audio'),
   })
 })
 
@@ -566,8 +568,9 @@ app.put('/default-models', async (c) => {
   const body = await c.req.json()
   const serviceType = String(body?.service_type || '').trim()
   // ★ msg-20261218-003: 放开 translate（全局 LLM 翻译/去敏模型）
-  if (serviceType !== 'image' && serviceType !== 'video' && serviceType !== 'translate') {
-    return badRequest(c, `service_type 必须是 image / video / translate (收到: ${serviceType})`)
+  // ★ msg-20260729-022: 放开 audio（全局音频模型）—— 与图片/视频同一张表、同一套读写接口
+  if (serviceType !== 'image' && serviceType !== 'video' && serviceType !== 'translate' && serviceType !== 'audio') {
+    return badRequest(c, `service_type 必须是 image / video / translate / audio (收到: ${serviceType})`)
   }
   const value = body?.value == null ? '' : String(body.value)
   const result = setGlobalDefaultModel(serviceType, value)

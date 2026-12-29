@@ -267,6 +267,8 @@ app.post('/:id/generate-voice-sample', async (c) => {
       char.voiceStyle,
       ep.audioConfigId ?? undefined,
       charVoiceParams,
+      // ★ msg-20260729-022: 请求级模型覆盖（body.model）—— 不落库、不加 schema
+      body?.model,
     )
     db.update(schema.characters)
       .set({ voiceSampleUrl: audioPath, updatedAt: now() })

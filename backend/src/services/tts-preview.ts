@@ -88,13 +88,15 @@ export async function generateTTSPreview(
   speed: number = 1.0,
   emotion: string = 'neutral',
   configId?: number | null,
+  /** ★ msg-20260729-022: 请求级模型覆盖（不传 = 全局默认 / 本集配置清单第一个） */
+  model?: string,
 ): Promise<TTSPreviewResult> {
   // Step 1: lazy cleanup 旧样本 (24h+)
   cleanupOldPreviews()
 
   // Step 2: 调 TTS 生成样本 (复用 minimax speech-2.8-hd)
   // 注意: generateTTS 默认写到 data/static/audio/<uuid>.mp3
-  const generatedPath = await generateTTS({ text, voice: voiceId, speed, emotion, configId })
+  const generatedPath = await generateTTS({ text, voice: voiceId, speed, emotion, configId, model })
 
   // Step 3: 移到 tts-preview/ 目录, 命名 <timestamp>-<voiceId>.mp3 方便识别
   const timestamp = Date.now()

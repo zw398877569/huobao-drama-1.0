@@ -8,9 +8,15 @@
 import { Hono } from 'hono'
 import { success } from '../utils/response.js'
 import { listTtsCatalog } from '../services/tts-catalog.js'
+// ★ msg-20260729-022: 模型 × language_boost 兼容性（前端 023 单按这个过滤下拉）
+import { unsupportedLanguageBoostsByModel } from '../services/tts-model-policy.js'
 
 const app = new Hono()
 
-app.get('/', (c) => success(c, listTtsCatalog()))
+app.get('/', (c) => success(c, {
+  ...listTtsCatalog(),
+  // ★ msg-20260729-022: 每个模型不支持哪些 language_boost（旧系列三语种）
+  unsupportedLanguageBoostsByModel: unsupportedLanguageBoostsByModel(),
+}))
 
 export default app

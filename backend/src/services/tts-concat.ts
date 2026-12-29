@@ -707,6 +707,8 @@ export async function generateTTSForDialogue(
   episodeId: number,
   dialogue: string | null | undefined,
   atmosphere?: string | null,  // 2026-09-23 问题 3: 用于推断 emotion + speed
+  /** ★ msg-20260729-022: 请求级模型覆盖（不落库；不传 = 全局默认 / 本集配置清单第一个） */
+  model?: string,
 ): Promise<TTSComposeResult> {
   // Sprint 18 (QA msg-20261021-078): 传剧本角色白名单 ——
   //   LLM 输出的多角色台词经常没分隔符 ('？\"王秀兰：'), 老的 lookbehind 要求角色名前是空白,
@@ -882,6 +884,8 @@ export async function generateTTSForDialogue(
         text: finalText,
         voice,
         configId: configId ?? undefined,
+        // ★ msg-20260729-022: 请求级模型覆盖透传（undefined = 走全局默认/配置回落）
+        model,
         emotion: segEmotion,
         speed: segSpeed,
         // ★ Sprint 47 T1: 角色级音量/音高/声音修饰 (undefined → 保持现状)
