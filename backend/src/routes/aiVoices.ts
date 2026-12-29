@@ -11,7 +11,8 @@ import { joinProviderUrl } from '../services/adapters/url.js'
 // ★ [piweb] msg-20261221-002: 补种音色时留日志（方便排查「新音色为什么没出现」）
 import { logTaskProgress } from '../utils/task-logger.js'
 // ★ msg-20260728-011: 音色保留规则与语言/方言判定都走后端清单（官方口径）
-import { resolveVoiceLanguage, shouldKeepMiniMaxVoice } from '../services/tts-catalog.js'
+// ★ msg-20260729-021: 语言/方言/音色类别 走【唯一分类入口】⇒ GET 派生值、sync 落库、agent 读路径同源
+import { resolveVoiceClassification, shouldKeepMiniMaxVoice } from '../services/tts-catalog.js'
 
 const app = new Hono()
 
@@ -102,13 +103,27 @@ app.get('/', async (c) => {
     .where(eq(schema.aiVoices.provider, provider))
     .all()
 
-  const parsed = rows.map(r => ({
-    voice_id: r.voiceId,
-    voice_name: r.voiceName,
-    description: r.description ? JSON.parse(r.description) : [],
-    language: r.language,
-    provider: r.provider,
-  }))
+  const parsed = rows.map(r => {
+    // ★ msg-20260729-021: language 用后端唯一分类口径【重算】（覆盖库里旧值）
+    //   ⇒ 不改 ai_voices 表结构、不写迁移、不需要重新同步 ⇒ 存量 310 条立即生效
+    const cls = resolveVoiceClassification({
+      voiceId: r.voiceId,
+      voiceName: r.voiceName || '',
+      provider: r.provider,
+      storedLanguage: r.language,
+    })
+    return {
+      voice_id: r.voiceId,
+      voice_name: r.voiceName,
+      description: r.description ? JSON.parse(r.description) : [],
+      language: cls.language,
+      // ★ 方言：官方 41 项 language_boost 里中文只有普通话与粤语两档 ⇒ 目前只有粤语非空
+      dialect: cls.dialect,
+      // ★ 音色类别（标准音色 / 角色音 / 彩蛋 / 发音人）—— 用户 2026-12-29 拍板：只做条目标签，不做筛选层
+      voiceKind: cls.voiceKind,
+      provider: r.provider,
+    }
+  })
 
   return success(c, parsed)
 })
@@ -161,8 +176,12 @@ app.post('/sync', async (c) => {
     voiceId: v.voice_id,
     voiceName: v.voice_name,
     description: JSON.stringify(v.description || []),
-    // ★ 语言/方言标签走官方口径（voice id 前缀规则优先，命中不了再按名称推断）
-    language: resolveVoiceLanguage(v.voice_id, v.voice_name).language,
+    // ★ msg-20260729-021: 落库语言与 GET 派生值走【同一个分类入口】⇒ 用户手挑与 agent 分配不分叉
+    language: resolveVoiceClassification({
+      voiceId: v.voice_id,
+      voiceName: v.voice_name || '',
+      provider: 'minimax',
+    }).language,
     provider: 'minimax',
     createdAt: ts,
   }))

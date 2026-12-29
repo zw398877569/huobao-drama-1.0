@@ -16,6 +16,9 @@
  * ★ 另外补一个盲点说明: LLM 拿到的是 base64 音频, 它【感知不到音高/语速/停顿】——
  *   只能靠试听工具返回的【实测数值特征】判断 (见 T10)。
  */
+// ★ msg-20260729-021: 音色分类唯一口径（language / dialect / voiceKind）
+import { resolveVoiceClassification, type VoiceKind } from './tts-catalog.js'
+
 export interface VoiceLibraryEntry {
   /** voice_id (发给平台的 id) */
   id: string
@@ -26,7 +29,12 @@ export interface VoiceLibraryEntry {
   traits: string
   /** 完整描述 */
   description: string
+  /** 语种/国别（★ msg-20260729-021: 走 tts-catalog 唯一分类口径，与 GET /ai-voices 同源） */
   language: string
+  /** 方言（★ 目前只有粤语非空） */
+  dialect: string
+  /** 音色类别（标准音色 / 角色音 / 彩蛋 / 发音人） */
+  voiceKind: VoiceKind
   provider: string
 }
 
@@ -81,13 +89,23 @@ export function parseVoiceRows(rows: VoiceRow[], provider: string): VoiceLibrary
       if (Array.isArray(parsed)) desc = parsed.map((x) => String(x))
     } catch { /* 不是 JSON → 当空 */ }
     const full = desc.join(' ')
+    // ★ msg-20260729-021: language / dialect / voiceKind 走【后端唯一分类口径】(tts-catalog)
+    //   ⇒ 用户手挑（GET /ai-voices）与 agent 分配（list_voices）看到同一套标签，不分叉
+    const cls = resolveVoiceClassification({
+      voiceId: v.voiceId,
+      voiceName: v.voiceName || '',
+      provider,
+      storedLanguage: v.language,
+    })
     return {
       id: v.voiceId,
       name: v.voiceName || v.voiceId,
       gender: inferVoiceGender(v.voiceName, desc),
-      traits: desc.slice(0, 2).join('、') || `${v.language || '多语言'}音色`,
+      traits: desc.slice(0, 2).join('、') || `${cls.language || '多语言'}音色`,
       description: full,
-      language: v.language || '',
+      language: cls.language,
+      dialect: cls.dialect,
+      voiceKind: cls.voiceKind,
       provider,
     }
   })

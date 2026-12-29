@@ -130,6 +130,31 @@ export const MINIMAX_VOICE_LANGUAGE_RULES: Array<{ prefix: string; language: str
   { prefix: 'hindi_', language: '印地语' },
   { prefix: 'thai_', language: '泰语' },
   { prefix: 'dutch_', language: '荷兰语' },
+  // ★ msg-20260729-021: 官方 language_boost 41 项里【剩下没覆盖的语种前缀】补全
+  //   （补之前这 5 个小语种 + 印地/泰/乌克兰 等落成「其他」⇒ 按国籍筛会漏、筛完仍看不懂）
+  { prefix: 'polish_', language: '波兰语' },
+  { prefix: 'romanian_', language: '罗马尼亚语' },
+  { prefix: 'greek_', language: '希腊语' },
+  { prefix: 'czech_', language: '捷克语' },
+  { prefix: 'finnish_', language: '芬兰语' },
+  { prefix: 'hindi_', language: '印地语' },
+  { prefix: 'ukrainian_', language: '乌克兰语' },
+  { prefix: 'bulgarian_', language: '保加利亚语' },
+  { prefix: 'danish_', language: '丹麦语' },
+  { prefix: 'hebrew_', language: '希伯来语' },
+  { prefix: 'malay_', language: '马来语' },
+  { prefix: 'persian_', language: '波斯语' },
+  { prefix: 'slovak_', language: '斯洛伐克语' },
+  { prefix: 'swedish_', language: '瑞典语' },
+  { prefix: 'croatian_', language: '克罗地亚语' },
+  { prefix: 'filipino_', language: '菲律宾语' },
+  { prefix: 'hungarian_', language: '匈牙利语' },
+  { prefix: 'norwegian_', language: '挪威语' },
+  { prefix: 'slovenian_', language: '斯洛文尼亚语' },
+  { prefix: 'catalan_', language: '加泰罗尼亚语' },
+  { prefix: 'nynorsk_', language: '新挪威语' },
+  { prefix: 'tamil_', language: '泰米尔语' },
+  { prefix: 'afrikaans_', language: '南非荷兰语' },
 ]
 
 /** 名称/描述里的语种词（沿用项目既有推断口径，作为前缀规则命中不了时的兜底） */
@@ -169,6 +194,100 @@ export function resolveVoiceLanguage(voiceId: string, voiceName: string = ''): V
     }
   }
   return { language: '其他' }
+}
+
+/**
+ * ★ msg-20260729-021: 音色类别（voiceKind）—— 「这条音色到底是什么」的第二维度
+ *
+ * 【为什么要有】官方 310 条音色里只有 language 一个标签 ⇒ 按「国籍 → 方言」筛时：
+ *   ① 18 条中文角色音（青涩青年音色 / 少女音色 / 病娇弟弟…）落成「其他」
+ *   ② 11 条英文彩蛋（Santa_Claus / Grinch / Sweet_Girl…）落成「其他」
+ *   ③ 17 条小语种发音人（Polish / Romanian / Greek / Czech / Finnish）落成「其他」
+ *   ⇒ 筛出来「其他 46 条」，用户看不懂是什么（用户 2026-12-29 原话）。
+ *
+ * 【口径】（用户 2026-12-29 拍板 D1/D2）
+ *   · 国籍 = 语种/国家；★ 风格（角色音 / 彩蛋 / 发音人）**只做条目标签，不做筛选层**
+ *   · 那 46 条**不单独分层**：归位到各自语种 + 条目标签（防误配交给语种闸门，见 utils/voice-language-guard.ts）
+ *
+ * 【怎么判】★ 只用【前缀 + id 形态 + 名称特征】，**不硬编码 53 条名单** ⇒ 官方改名 / 加新音色不会漏：
+ *   ① 官方多语种朗读样例形态 <语种>_<性别>_<序号>[a]_<sampleN|vN> ⇒ 发音人
+ *   ② voice_id 以【语种前缀】开头 ⇒ 标准音色（官方多语种音色，含 Ukrainian_CalmWoman 这类）
+ *   ③ voice_id 是【全小写拼音】且 voice_name 含中文 ⇒ 角色音（male-qn-qingse / bingjiao_didi…）
+ *   ④ voice_id 是【驼峰英文单词式】（首字母大写：Santa_Claus / Grinch / Sweet_Girl…）⇒ 彩蛋
+ */
+export type VoiceKind = '标准音色' | '角色音' | '彩蛋' | '发音人'
+
+/** 四类音色（前端 023 单按这个出小标签；★ 不做筛选层） */
+export const VOICE_KINDS: VoiceKind[] = ['标准音色', '角色音', '彩蛋', '发音人']
+
+/** 官方多语种朗读样例音色：Polish_male_1_sample4 / greek_male_1a_v1 / czech_female_5_v7 / Thai_male_1_sample8 */
+const NARRATOR_VOICE_ID_RE = /^[a-z]+_(?:male|female)_\d+[a-z]?_(?:sample\d+|v\d+)$/
+/** 驼峰英文单词式 id（官方彩蛋：Santa_Claus / Grinch / Sweet_Girl / Arrogant_Miss…）★ 首字母必须大写 */
+const EGG_VOICE_ID_RE = /^[A-Z][A-Za-z_ ]*$/
+/** 全小写拼音 id（官方经典中文角色音：male-qn-qingse / bingjiao_didi…） */
+const PINYIN_VOICE_ID_RE = /^[a-z][a-z0-9_-]*$/
+/** 中文名（官方角色音名全是中文：青涩青年音色 / 病娇弟弟…） */
+const CJK_NAME_RE = /[\u4e00-\u9fff]/
+
+/** 音色 → 类别（纯函数，零 IO） */
+export function resolveVoiceKind(voiceId: string, voiceName = ''): VoiceKind {
+  const id = String(voiceId || '')
+  const lower = id.toLowerCase()
+  // ① 官方多语种朗读样例 ⇒ 发音人（★ 先判形态：它同时也带语种前缀）
+  if (NARRATOR_VOICE_ID_RE.test(lower)) return '发音人'
+  // ② 带语种前缀 ⇒ 标准音色
+  if (MINIMAX_VOICE_LANGUAGE_RULES.some((r) => lower.startsWith(r.prefix))) return '标准音色'
+  // ③ 全小写拼音 id + 中文名 ⇒ 角色音（★ 必须先判这条：小写拼音 id 也符合英文单词形态）
+  if (PINYIN_VOICE_ID_RE.test(id) && CJK_NAME_RE.test(String(voiceName || ''))) return '角色音'
+  // ④ 驼峰英文单词式 id ⇒ 彩蛋
+  if (EGG_VOICE_ID_RE.test(id)) return '彩蛋'
+  return '标准音色'
+}
+
+export interface VoiceClassification {
+  /** 语种/国别标签（用户的一级筛选维度） */
+  language: string
+  /** 方言（★ 官方 41 项里中文只有普通话与粤语两档 ⇒ 目前只有粤语非空） */
+  dialect: string
+  /** 音色类别（标准音色 / 角色音 / 彩蛋 / 发音人） */
+  voiceKind: VoiceKind
+  /** 官方要求的 language_boost（粤语 = Chinese,Yue） */
+  languageBoost?: string
+}
+
+/**
+ * ★ msg-20260729-021: 音色分类【唯一入口】—— 用户手挑 / agent 分配 / 落库 三处同源
+ *   · 不改 ai_voices 表结构、不写迁移、不需要重新同步 ⇒ 存量 310 条立即生效
+ *   · 百炼侧只有标准音色、官方基础音色也没有方言 ⇒ 不派生（用库里落库值）
+ */
+export function resolveVoiceClassification(args: {
+  voiceId: string
+  voiceName?: string
+  provider?: string
+  /** 库里已落库的 language（百炼侧落库值比推断准 ⇒ 用它） */
+  storedLanguage?: string | null
+}): VoiceClassification {
+  const provider = args.provider || 'minimax'
+  const base = resolveVoiceLanguage(args.voiceId, args.voiceName || '')
+  if (provider !== 'minimax') {
+    return {
+      language: args.storedLanguage || base.language,
+      dialect: '',
+      voiceKind: '标准音色',
+    }
+  }
+  const voiceKind = resolveVoiceKind(args.voiceId, args.voiceName || '')
+  let language = base.language
+  // ① 官方 11 条彩蛋是英文音色（★ 官方描述里 Arrogant_Miss 写「标准普通话」，按用户拍定口径归英语）
+  if (voiceKind === '彩蛋') language = '英语'
+  // ② 官方 18 条角色音是中文音色（普通话 ⇒ dialect 空）
+  if (voiceKind === '角色音') language = '中文'
+  return {
+    language,
+    dialect: base.dialect || '',
+    voiceKind,
+    languageBoost: base.languageBoost,
+  }
 }
 
 /**

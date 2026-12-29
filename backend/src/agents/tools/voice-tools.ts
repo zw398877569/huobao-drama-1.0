@@ -15,6 +15,10 @@ import { assertVoiceInLibrary } from '../../services/voice-library.js'
 import { loadVoiceLibrary } from '../../services/voice-library-db.js'
 // ★ [piweb] msg-20261221-001: 音色性别硬闸门（老陈=男性 却被配了女声 事故的治本修复）
 import { decideVoiceGenderGuard } from '../../utils/voice-gender-guard.js'
+// ★ msg-20260729-021: 音色语种硬闸门（agent 自动分配不许跨语种；用户手动挑选不受此限）
+import {
+  decideVoiceLanguageGuard, detectTextLanguage, extractLanguageTrait,
+} from '../../utils/voice-language-guard.js'
 // ★ [piweb] msg-20261221-004: agent 提示词只给精选音色（库里可以更多，供前端手工挑）
 import { filterCuratedVoices } from '../../services/voice-catalog-curated.js'
 import { extractGenderTrait } from '../../utils/gender-guard.js'
@@ -33,6 +37,15 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
     if (!episode?.audioConfigId) return null
     const [config] = db.select().from(schema.aiServiceConfigs).where(eq(schema.aiServiceConfigs.id, episode.audioConfigId)).all()
     return config?.provider || null
+  }
+  /** ★ msg-20260729-021: 本集剧本原文（角色档案没 language 维度时，用它粗判本集语种） */
+  function getEpisodeScriptText(): string {
+    try {
+      const [episode] = db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId)).all()
+      return episode?.scriptContent || ''
+    } catch {
+      return ''
+    }
   }
 
   const getCharacters = createTool({
@@ -77,6 +90,9 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
         traits: v.traits,
         suitable_for: v.description || `${v.language || '通用'}角色`,
         language: v.language,
+        // ★ msg-20260729-021: 方言（目前只有粤语非空）+ 音色类别（标准音色/角色音/彩蛋/发音人）
+        dialect: v.dialect,
+        voice_kind: v.voiceKind,
         provider,
         // ★ T10: 已经试听过的音色 → 带上实测特征 (没试听过就没有, 不编造)
         measured_features: getCachedAudioFeatures(v.id),
@@ -87,6 +103,7 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
         voices,
         instruction: voices.length
           ? '根据角色的性别、性格、年龄来匹配最合适的音色，并且只能从当前集音频配置可用的音色列表中选择 (voice_id 要逐字照抄清单里的)。'
+            + '★ 音色语种必须与角色/本集语言一致（跨语种会被闸门拒绝）；dialect 标着粤语的音色只适合粤语场景，voice_kind 是角色音/彩蛋/发音人的条目按语气需要挑。'
           : '当前 provider 的音色库是空的 → 不要挑任何音色 (尤其不要凭记忆写 echo/onyx/fable 这类名字), 请提示用户去设置里同步音色库后重试。',
       }
       logTaskSuccess('VoiceTool', 'list-voices', { episodeId, provider, count: payload.voices.length })
@@ -164,6 +181,37 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
           hint: '男角色配女声/女角色配男声 ⇒ 拒绝并交回 agent 重选（不落库、不生成试听样本）',
         })
         return { ok: false, error: genderGuard.reason }
+      }
+      // ★ msg-20260729-021: 【语种硬闸门】—— agent 自动分配不许跨语种（用户手动挑选不受此限 ⇒ 前端单做软提示）
+      //   ① 角色语言：permanent_traits 的 language 维度（今天的档案还没这维度 ⇒ 回落本集剧本语种粗判）
+      //   ② 音色语种：音色库 entry 的 language（与 GET /ai-voices 同一套派生口径，不分叉）
+      //   ③ 粤语 ↔ 普通话 互认（只留痕不拦）；判不出语种 ⇒ 放行但留痕（不卡住整批分配）
+      const traitLanguage = extractLanguageTrait(charRow?.permanentTraits)
+      const characterLanguage = traitLanguage || detectTextLanguage(getEpisodeScriptText())
+      const languageGuard = decideVoiceLanguageGuard({
+        characterLanguage,
+        voiceLanguage: voiceEntry?.language,
+        characterName: charName,
+        voiceName: voiceEntry?.name || voice_id,
+        source: traitLanguage ? '角色档案' : '本集剧本',
+      })
+      if (languageGuard.warn) {
+        logTaskWarn('VoiceTool', 'assign-language-guard-warn', {
+          episodeId, dramaId, characterId: character_id, charName,
+          voiceId: voice_id, characterLanguage, voiceLanguage: voiceEntry?.language,
+          reason: languageGuard.reason,
+          hint: '语种判不出 / 中文↔粤语互认 ⇒ 放行但留痕；补全角色 permanent_traits.language 可让闸门生效',
+        })
+      }
+      if (!languageGuard.ok) {
+        logTaskWarn('VoiceTool', 'assign-language-mismatch-rejected', {
+          episodeId, dramaId, characterId: character_id, charName,
+          voiceId: voice_id, voiceName: voiceEntry?.name,
+          characterLanguage, voiceLanguage: voiceEntry?.language,
+          reason: languageGuard.reason,
+          hint: '跨语种配音色 ⇒ 拒绝并交回 agent 重选（不落库、不生成试听样本）',
+        })
+        return { ok: false, error: languageGuard.reason }
       }
       const sampleText = (sample_text || '').trim() || `你好，我是${charName}。很高兴认识你，这是我的声音试听。`
 
