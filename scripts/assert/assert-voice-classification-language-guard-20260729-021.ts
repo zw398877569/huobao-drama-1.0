@@ -4,6 +4,8 @@
 //
 // 背景（2026-12-29 用户拍板）: 音色库 310 条里只有 language 一个标签 ⇒ 用户要按「国籍 → 方言」两级筛，
 //   但 46 条被归成「其他」（18 中文角色音 + 11 英文彩蛋 + 17 小语种发音人）⇒ 筛出来看不懂是什么。
+// ★ msg-20260729-023 起：Arrogant_Miss（嚣张小姐）官方描述写着「标准普通话」⇒ 改归中文角色音
+//   ⇒ 本脚本的英文彩蛋清单由 11 条变 10 条（归属见 assert-arrogant-miss-classification-20260729-023.ts）。
 // 本脚本守住:
 //   A 派生字段齐全（language / dialect / voiceKind，★ dialect 只有粤语非空）
 //   B 那 46 条归位结果（18 角色音 + 11 彩蛋 + 17 发音人，★ 用真实生产 voice_id）
@@ -44,10 +46,10 @@ const ROLE_VOICES: Array<[string, string]> = [
   ['qiaopi_mengmei', '俏皮萌妹'], ['wumei_yujie', '妩媚御姐'],
   ['diadia_xuemei', '嗲嗲学妹'], ['danya_xuejie', '淡雅学姐'],
 ]
-/** 11 条英文彩蛋（voice_id 英文单词式） */
+/** 10 条英文彩蛋（voice_id 英文单词式）★ msg-20260729-023：Arrogant_Miss 已改归中文角色音 */
 const EGG_VOICES = [
   'Santa_Claus', 'Grinch', 'Rudolph', 'Arnold', 'Charming_Santa', 'Charming_Lady',
-  'Sweet_Girl', 'Cute_Elf', 'Attractive_Girl', 'Serene_Woman', 'Arrogant_Miss',
+  'Sweet_Girl', 'Cute_Elf', 'Attractive_Girl', 'Serene_Woman',
 ]
 /** 17 条小语种发音人（voice_id 形态 <语种>_<性别>_<序号>_<版本>） */
 const NARRATOR_VOICES: Array<[string, string]> = [
@@ -109,8 +111,8 @@ const eggWrong = EGG_VOICES.filter(id => {
   const c = resolveVoiceClassification({ voiceId: id, voiceName: id })
   return c.voiceKind !== '彩蛋' || c.language !== '英语' || c.dialect !== ''
 })
-check('★ 11 条英文彩蛋 → voiceKind=彩蛋 / language=英语',
-  eggWrong.length === 0 && EGG_VOICES.length === 11, eggWrong)
+check('★ 10 条英文彩蛋 → voiceKind=彩蛋 / language=英语（★ 023 起 Arrogant_Miss 归中文角色音）',
+  eggWrong.length === 0 && EGG_VOICES.length === 10, eggWrong)
 const narratorWrong = NARRATOR_VOICES.filter(([id, lang]) => {
   const c = resolveVoiceClassification({ voiceId: id, voiceName: 'Sample' })
   return c.voiceKind !== '发音人' || c.language !== lang || c.dialect !== ''

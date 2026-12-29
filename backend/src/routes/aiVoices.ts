@@ -109,6 +109,8 @@ app.get('/', async (c) => {
     const cls = resolveVoiceClassification({
       voiceId: r.voiceId,
       voiceName: r.voiceName || '',
+      // ★ msg-20260729-023: 官方描述（库里是 JSON 字符串）⇒ 描述声明普通话的归中文角色音
+      description: r.description,
       provider: r.provider,
       storedLanguage: r.language,
     })
@@ -180,6 +182,8 @@ app.post('/sync', async (c) => {
     language: resolveVoiceClassification({
       voiceId: v.voice_id,
       voiceName: v.voice_name || '',
+      // ★ msg-20260729-023: 官方描述（官方接口是数组）⇒ 落库语言与 GET 派生同源
+      description: v.description,
       provider: 'minimax',
     }).language,
     provider: 'minimax',

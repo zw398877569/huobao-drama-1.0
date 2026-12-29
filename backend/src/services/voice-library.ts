@@ -94,6 +94,8 @@ export function parseVoiceRows(rows: VoiceRow[], provider: string): VoiceLibrary
     const cls = resolveVoiceClassification({
       voiceId: v.voiceId,
       voiceName: v.voiceName || '',
+      // ★ msg-20260729-023: 官方描述（已解析成数组）⇒ agent 分配与用户手挑同源
+      description: desc,
       provider,
       storedLanguage: v.language,
     })

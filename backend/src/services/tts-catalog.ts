@@ -209,11 +209,12 @@ export function resolveVoiceLanguage(voiceId: string, voiceName: string = ''): V
  *   · 国籍 = 语种/国家；★ 风格（角色音 / 彩蛋 / 发音人）**只做条目标签，不做筛选层**
  *   · 那 46 条**不单独分层**：归位到各自语种 + 条目标签（防误配交给语种闸门，见 utils/voice-language-guard.ts）
  *
- * 【怎么判】★ 只用【前缀 + id 形态 + 名称特征】，**不硬编码 53 条名单** ⇒ 官方改名 / 加新音色不会漏：
+ * 【怎么判】★ 只用【前缀 + id 形态 + 名称特征 + 官方描述】，**不硬编码 53 条名单** ⇒ 官方改名 / 加新音色不会漏：
  *   ① 官方多语种朗读样例形态 <语种>_<性别>_<序号>[a]_<sampleN|vN> ⇒ 发音人
  *   ② voice_id 以【语种前缀】开头 ⇒ 标准音色（官方多语种音色，含 Ukrainian_CalmWoman 这类）
- *   ③ voice_id 是【全小写拼音】且 voice_name 含中文 ⇒ 角色音（male-qn-qingse / bingjiao_didi…）
- *   ④ voice_id 是【驼峰英文单词式】（首字母大写：Santa_Claus / Grinch / Sweet_Girl…）⇒ 彩蛋
+ *   ③ ★ msg-20260729-023: 官方【description 声明普通话】⇒ 角色音（★ 判定优先级：描述声明的语言 > voice_id 形态）
+ *   ④ voice_id 是【全小写拼音】且 voice_name 含中文 ⇒ 角色音（male-qn-qingse / bingjiao_didi…）
+ *   ⑤ voice_id 是【驼峰英文单词式】（首字母大写：Santa_Claus / Grinch / Sweet_Girl…）⇒ 彩蛋
  */
 export type VoiceKind = '标准音色' | '角色音' | '彩蛋' | '发音人'
 
@@ -222,24 +223,59 @@ export const VOICE_KINDS: VoiceKind[] = ['标准音色', '角色音', '彩蛋', 
 
 /** 官方多语种朗读样例音色：Polish_male_1_sample4 / greek_male_1a_v1 / czech_female_5_v7 / Thai_male_1_sample8 */
 const NARRATOR_VOICE_ID_RE = /^[a-z]+_(?:male|female)_\d+[a-z]?_(?:sample\d+|v\d+)$/
-/** 驼峰英文单词式 id（官方彩蛋：Santa_Claus / Grinch / Sweet_Girl / Arrogant_Miss…）★ 首字母必须大写 */
+/** 驼峰英文单词式 id（官方彩蛋：Santa_Claus / Grinch / Sweet_Girl…）★ 首字母必须大写 */
 const EGG_VOICE_ID_RE = /^[A-Z][A-Za-z_ ]*$/
 /** 全小写拼音 id（官方经典中文角色音：male-qn-qingse / bingjiao_didi…） */
 const PINYIN_VOICE_ID_RE = /^[a-z][a-z0-9_-]*$/
 /** 中文名（官方角色音名全是中文：青涩青年音色 / 病娇弟弟…） */
 const CJK_NAME_RE = /[\u4e00-\u9fff]/
 
+/**
+ * ★ msg-20260729-023: 官方 description 归一化（三种形态都收：数组 / JSON 字符串 / 纯文本）
+ *   官方音色列表里 description 是字符串数组；落库时存成 JSON 字符串 ⇒ 三个调用点拿到的形态不同
+ */
+export function normalizeVoiceDescription(description?: string | string[] | null): string[] {
+  if (description === null || description === undefined) return []
+  if (Array.isArray(description)) {
+    return description.map((x) => String(x ?? '').trim()).filter(Boolean)
+  }
+  const raw = String(description).trim()
+  if (!raw) return []
+  if (raw.startsWith('[') || raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed.map((x) => String(x ?? '').trim()).filter(Boolean)
+      if (typeof parsed === 'string') return parsed.trim() ? [parsed.trim()] : []
+    } catch {
+      // 不是 JSON ⇒ 当纯文本
+    }
+  }
+  return [raw]
+}
+
+/**
+ * ★ msg-20260729-023: 官方描述里声明了普通话/中文
+ *   口径（用户 2026-12-29 拍定）：★官方 description 声明的语言 **高于** voice_id 前缀形态判定
+ *   例：Arrogant_Miss（嚣张小姐）id 是英文驼峰形态，但官方描述写着「标准普通话」⇒ 归中文角色音
+ */
+export function voiceDescriptionDeclaresChinese(description?: string | string[] | null): boolean {
+  const text = normalizeVoiceDescription(description).join(' ')
+  return !!text && /普通话|中文/.test(text)
+}
+
 /** 音色 → 类别（纯函数，零 IO） */
-export function resolveVoiceKind(voiceId: string, voiceName = ''): VoiceKind {
+export function resolveVoiceKind(voiceId: string, voiceName = '', description?: string | string[] | null): VoiceKind {
   const id = String(voiceId || '')
   const lower = id.toLowerCase()
   // ① 官方多语种朗读样例 ⇒ 发音人（★ 先判形态：它同时也带语种前缀）
   if (NARRATOR_VOICE_ID_RE.test(lower)) return '发音人'
-  // ② 带语种前缀 ⇒ 标准音色
+  // ② 带语种前缀 ⇒ 标准音色（★ 优先级高于描述：21 条 Chinese (Mandarin)_* 的描述里也写着「普通话」）
   if (MINIMAX_VOICE_LANGUAGE_RULES.some((r) => lower.startsWith(r.prefix))) return '标准音色'
-  // ③ 全小写拼音 id + 中文名 ⇒ 角色音（★ 必须先判这条：小写拼音 id 也符合英文单词形态）
+  // ③ ★ msg-20260729-023: 官方描述声明普通话 ⇒ 角色音（★ 描述声明的语言 > id 形态判定）
+  if (voiceDescriptionDeclaresChinese(description)) return '角色音'
+  // ④ 全小写拼音 id + 中文名 ⇒ 角色音（★ 必须先判这条：小写拼音 id 也符合英文单词形态）
   if (PINYIN_VOICE_ID_RE.test(id) && CJK_NAME_RE.test(String(voiceName || ''))) return '角色音'
-  // ④ 驼峰英文单词式 id ⇒ 彩蛋
+  // ⑤ 驼峰英文单词式 id ⇒ 彩蛋
   if (EGG_VOICE_ID_RE.test(id)) return '彩蛋'
   return '标准音色'
 }
@@ -263,6 +299,11 @@ export interface VoiceClassification {
 export function resolveVoiceClassification(args: {
   voiceId: string
   voiceName?: string
+  /**
+   * 官方音色描述（数组 / JSON 字符串 / 纯文本 都收）
+   * ★ msg-20260729-023: 描述里声明普通话 ⇒ 归中文角色音（判定优先级高于 voice_id 形态）
+   */
+  description?: string | string[] | null
   provider?: string
   /** 库里已落库的 language（百炼侧落库值比推断准 ⇒ 用它） */
   storedLanguage?: string | null
@@ -276,11 +317,13 @@ export function resolveVoiceClassification(args: {
       voiceKind: '标准音色',
     }
   }
-  const voiceKind = resolveVoiceKind(args.voiceId, args.voiceName || '')
+  const voiceKind = resolveVoiceKind(args.voiceId, args.voiceName || '', args.description)
   let language = base.language
-  // ① 官方 11 条彩蛋是英文音色（★ 官方描述里 Arrogant_Miss 写「标准普通话」，按用户拍定口径归英语）
+  // ① 官方彩蛋是英文音色
+  //   ★ msg-20260729-023 例外：描述里声明普通话的（Arrogant_Miss / 嚣张小姐）已在 resolveVoiceKind 判成「角色音」
+  //     ⇒ 不会落到这条英语分支；口径 = 官方 description 声明的语言 > voice_id 形态
   if (voiceKind === '彩蛋') language = '英语'
-  // ② 官方 18 条角色音是中文音色（普通话 ⇒ dialect 空）
+  // ② 官方角色音是中文音色（普通话 ⇒ dialect 空）★ 含 023 改归的 Arrogant_Miss
   if (voiceKind === '角色音') language = '中文'
   return {
     language,
