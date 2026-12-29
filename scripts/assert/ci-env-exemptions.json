@@ -3,6 +3,38 @@
   "recorded_at": "2026-12-14",
   "cases": [
     {
+      "script": "assert-compact-threshold-20260729-017.ts",
+      "case": "A1 relay catalog 的目标模型阈值已校准到 ≤300000",
+      "paths": [
+        "$HOME/.codex/model-catalogs"
+      ],
+      "reason": "压缩阈值是本机 Codex 配置（CI 容器内无 ~/.codex，且 relay catalog 由本机 Codex++ 生成）"
+    },
+    {
+      "script": "assert-compact-threshold-20260729-017.ts",
+      "case": "A2 config.toml 顶层 model_auto_compact_token_limit 已设且 ≤300000",
+      "paths": [
+        "$HOME/.codex/config.toml"
+      ],
+      "reason": "压缩阈值治本口径是本机 Codex 运行时配置（CI 容器内无 ~/.codex）"
+    },
+    {
+      "script": "assert-compact-threshold-20260729-017.ts",
+      "case": "A3 config.toml 的 model_catalog_json 仍指向 relay catalog（不许改指向）",
+      "paths": [
+        "$HOME/.codex/config.toml"
+      ],
+      "reason": "本机 Codex 运行时配置（CI 容器内无 ~/.codex）"
+    },
+    {
+      "script": "assert-compact-threshold-20260729-017.ts",
+      "case": "A4 主 catalog 的 M3.1-Flash 阈值仍是 300000（12-26 那轮别退回去）",
+      "paths": [
+        "$HOME/.codex/cc-switch-model-catalog.json"
+      ],
+      "reason": "本机 Codex 模型目录（CI 容器内无 ~/.codex）"
+    },
+    {
       "script": "assert-age-anchor-skin-texture-028.ts",
       "case": "AC11 知识库已同步 (image-prompt-elements.md / huobao-drama-prompt-pipeline.md)",
       "paths": [
