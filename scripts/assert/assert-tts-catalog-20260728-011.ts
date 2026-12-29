@@ -89,6 +89,11 @@ async function main() {
   const bodyYue = buildMinimaxTtsBody({ text: '唔该', voice: 'Cantonese_GentleLady', languageBoost: 'Chinese,Yue', pronunciationDictTone: [' sung3 '] })
   check('E3 传 language_boost ⇒ 请求体带上（粤语/方言生效的关键）', bodyYue.language_boost === 'Chinese,Yue')
   check('E4 传发音词典 ⇒ pronunciation_dict.tone 带上', bodyYue.pronunciation_dict?.tone?.length === 1)
+  const bodyYueAuto = buildMinimaxTtsBody({ text: '唔该', voice: 'Cantonese_GentleLady' })
+  check('E8 粤语音色（官方要求 Chinese,Yue）⇒ 请求体自动带 language_boost=Chinese,Yue',
+    bodyYueAuto.language_boost === 'Chinese,Yue', bodyYueAuto.language_boost)
+  check('E9 非粤语音色 ⇒ 不自动加 language_boost（请求体与改动前逐字一致）',
+    !('language_boost' in buildMinimaxTtsBody({ text: '你好', voice: 'English_Graceful_Lady' })))
   const asyncMod = await import('../../backend/src/services/adapters/minimax-tts-async.ts')
   const asyncAdapter = new asyncMod.MiniMaxTTSAsyncAdapter()
   const asyncReq = asyncAdapter.buildCreateRequest({ baseUrl: 'https://api.example.com', apiKey: 'k' },

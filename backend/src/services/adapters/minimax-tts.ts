@@ -8,7 +8,7 @@ import { joinProviderUrl } from './url'
 // ★ Sprint 47 T3 (PM msg-20261115-188): 平台不认的情绪在请求前挡住 (whisper 对 2.8 不支持 → 会报 2013)
 import { isSupportedEmotion } from '../character-voice-params.js'
 // ★ msg-20260728-011: 官方清单 + 调用前校验（模型/语种/方言能力都来自这里）
-import { MINIMAX_DEFAULT_MODEL, validateTtsSelection } from '../tts-catalog.js'
+import { MINIMAX_DEFAULT_MODEL, resolveVoiceLanguage, validateTtsSelection } from '../tts-catalog.js'
 
 export interface TTSParams {
   text: string
@@ -56,8 +56,11 @@ export function buildMinimaxTtsBody(params: TTSParams): any {
     subtitle_enable: false,
   }
 
-  // ★ msg-20260728-011: language_boost（官方：粤语必须 Chinese,Yue；不传 = 与改动前逐字一致）
-  if (params.languageBoost) body.language_boost = params.languageBoost
+  // ★ msg-20260728-011: language_boost（官方：粤语必须 Chinese,Yue）
+  //   项目没有 language_boost 的配置入口（角色级语音参数里没有这一项，加它要改 schema）
+  //   ⇒ 按【官方 voice id 前缀口径】自动补：粤语音色一律带 Chinese,Yue，其它音色不带（请求体与改动前逐字一致）
+  const langBoost = params.languageBoost || resolveVoiceLanguage(params.voice, '').languageBoost
+  if (langBoost) body.language_boost = langBoost
   // ★ msg-20260728-011: 发音词典（官方 pronunciation_dict.tone：普通话拼音 / IPA / 粤语拼音）
   if (params.pronunciationDictTone && params.pronunciationDictTone.length > 0) {
     body.pronunciation_dict = { tone: params.pronunciationDictTone }

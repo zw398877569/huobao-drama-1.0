@@ -9,7 +9,7 @@
  */
 import { joinProviderUrl } from './url'
 // ★ msg-20260728-011: 与同步链路同一套调用前校验
-import { MINIMAX_DEFAULT_MODEL, validateTtsSelection } from '../tts-catalog.js'
+import { MINIMAX_DEFAULT_MODEL, resolveVoiceLanguage, validateTtsSelection } from '../tts-catalog.js'
 
 export interface AsyncTTSParams {
   text?: string
@@ -92,7 +92,9 @@ export class MiniMaxTTSAsyncAdapter {
     }
     if (params.text) body.text = params.text
     if (params.textFileId) body.text_file_id = params.textFileId
-    if (params.languageBoost) body.language_boost = params.languageBoost
+    // ★ msg-20260728-011: 粤语音色自动补 language_boost=Chinese,Yue（与同步链路同口径）
+    const langBoost = params.languageBoost || resolveVoiceLanguage(params.voiceId, '').languageBoost
+    if (langBoost) body.language_boost = langBoost
     if (params.emotion) body.voice_setting.emotion = params.emotion
     if (params.pronunciationDictTone && params.pronunciationDictTone.length > 0) {
       body.pronunciation_dict = { tone: params.pronunciationDictTone }
