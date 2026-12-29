@@ -148,7 +148,7 @@ export function voiceTagChips(p: VoiceFilterProfile): VoiceTagChip[] {
 }
 
 /** 语种叫法归一（★ 只收「同一语种的不同写法」，不维护语种清单 ⇒ 后端加语种自动跟着走） */
-const LANGUAGE_ALIASES: Record<string, string> = {
+const LANGUAGE_NAME_CANON: Record<string, string> = {
   '中文': '中文', '普通话': '中文', '汉语': '中文', 'mandarin': '中文', 'chinese': '中文',
   '粤语': '粤语', '粤語': '粤语', 'cantonese': '粤语', 'chinese,yue': '粤语', 'yue': '粤语',
   '英文': '英语', 'english': '英语',
@@ -170,11 +170,11 @@ export function canonicalLanguage(raw?: string | null): string | null {
   const s = String(raw ?? '').trim()
   if (!s) return null
   if (UNKNOWN_LANGUAGE_KEYS.has(s.toLowerCase())) return null
-  const hit = LANGUAGE_ALIASES[s.toLowerCase()]
+  const hit = LANGUAGE_NAME_CANON[s.toLowerCase()]
   if (hit) return hit
   const stripped = s.replace(/[（(][^)）]*[)）]/g, '').trim()
   if (stripped && stripped !== s) {
-    const hit2 = LANGUAGE_ALIASES[stripped.toLowerCase()]
+    const hit2 = LANGUAGE_NAME_CANON[stripped.toLowerCase()]
     if (hit2) return hit2
   }
   return s
