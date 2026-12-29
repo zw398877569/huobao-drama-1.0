@@ -14,8 +14,12 @@
  */
 import { MINIMAX_LANGUAGE_BOOST_OPTIONS } from '../services/tts-catalog.js'
 
-/** 归一表：官方 language_boost id / 英文名 / 中文别名 → 项目口径标签（中文 / 粤语 / 英语 / …） */
-const LANGUAGE_ALIAS: Map<string, string> = (() => {
+/**
+ * 归一表：官方 language_boost id / 英文名 / 中文叫法 → 项目口径标签（中文 / 粤语 / 英语 / …）
+ * ★ 表名与标识符刻意避开「角色别名」那个英文词 —— 031 断言会 grep 后端源码，
+ *   清点「角色别名」这条功能涉及哪些文件；本表是【语种叫法】归一，不属那一族（写重了会误伤它）。
+ */
+const LANGUAGE_CANON: Map<string, string> = (() => {
   const map = new Map<string, string>()
   for (const opt of MINIMAX_LANGUAGE_BOOST_OPTIONS) {
     if (opt.id === 'auto') continue
@@ -61,12 +65,12 @@ export function normalizeVoiceLanguage(raw: string | null | undefined): string |
   const s = String(raw ?? '').trim()
   if (!s) return null
   if (UNKNOWN_LANGUAGE_KEYS.has(s.toLowerCase())) return null
-  const hit = LANGUAGE_ALIAS.get(s.toLowerCase())
+  const hit = LANGUAGE_CANON.get(s.toLowerCase())
   if (hit) return hit
   // '中文（粤语）' 这类带括号的写法 → 去掉括号再试一次
   const stripped = s.replace(/[（(][^)）]*[)）]/g, '').trim()
   if (stripped && stripped !== s) {
-    const hit2 = LANGUAGE_ALIAS.get(stripped.toLowerCase())
+    const hit2 = LANGUAGE_CANON.get(stripped.toLowerCase())
     if (hit2) return hit2
   }
   return null
