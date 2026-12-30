@@ -557,6 +557,39 @@ async function callTextLLMForPrompt(
 }
 
 /**
+ * ★ msg-20260730-027: 严格模式的 LLM 调用 —— 失败【抛错】，不静默回落。
+ *
+ * ★ 与 callTextLLMForPrompt 的差别（027 单 AC6）：
+ *   callTextLLMForPrompt 失败时返回原文（prompt 翻译场景能接受：宁可英文也别不出图）；
+ *   台词翻译场景不行 —— 静默回落 = 韩语音色拿中文台词去念 = 用户反馈的那个 bug 原地复发。
+ *   ⇒ 这里把失败抛给调用方，由调用方把失败暴露到配音页（可重试）。
+ *
+ * 底座与既有翻译链路完全一致：同一批候选配置（translate → sanitizer 快模型 → text）、
+ * 同一套重试/超时/日志 ⇒ 计费口径不变（走用户配的【LLM 翻译模型】）。
+ */
+export async function callTextLLMStrict(userPrompt: string, systemPrompt: string): Promise<string> {
+  const candidates = resolvePromptLLMConfigCandidates(true)
+  if (!candidates.length) {
+    throw new Error('没有可用的 LLM 配置（LLM 翻译模型 / 去敏 / 文本 三处都没配）')
+  }
+
+  let lastReason = 'unknown'
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const { config, source } = candidates[ci]
+    const result = await requestPromptLLM(config, source, userPrompt, systemPrompt, ci, candidates.length)
+    if (result.ok) {
+      const text = String(result.text || '').trim()
+      if (text) return text
+      lastReason = 'empty-output'
+      continue
+    }
+    lastReason = result.reason
+  }
+
+  throw new Error(`LLM 调用失败（全部候选都不行）：${lastReason}`)
+}
+
+/**
  * 用某一个 config 调一次 LLM (含同配置内的 retry)。返回 ok=false 时由调用方换下一个 config。
  */
 async function requestPromptLLM(

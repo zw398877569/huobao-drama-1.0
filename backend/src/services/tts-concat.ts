@@ -22,6 +22,13 @@ import { probeDuration } from '../utils/ffprobe-helpers.js'
 import { detectSpeechChunks, splitTextBySpeechChunks, chunkDurations } from '../utils/audio-speech-segments.js'
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰)
 import { parseVoiceParams, toVoiceModify, type CharacterVoiceParams } from './character-voice-params.js'
+// ★ msg-20260730-027: 成片/逐镜配音按【音色语种】出声 —— 台词跨语种翻译（复用现有翻译底座）
+import {
+  decideDialogueTranslation,
+  getVoiceLanguage,
+  isDialogueTranslateEnabled,
+  translateDialogueToLanguage,
+} from './dialogue-language-translate.js'
 // ★ Sprint 47 T6 (PM msg-20261115-188): 实测音频 → 回写镜长 (口径是纯函数, 便于离线断言)
 import { computeWrittenBackDuration, TTS_DURATION_MARGIN_SEC } from '../constants/shot-type-baseline.js'
 // ★ Sprint 47 T2 (PM msg-20261115-188): 情绪推断 (剧情目的优先) + 语速解耦
@@ -184,7 +191,14 @@ const MAX_SEGMENT_CHARS = 20
 const SENTENCE_END = /[。！？!?]/
 const SOFT_BREAKS = /[,，;；]/
 
-function splitLongText(text: string): string[] {
+/**
+ * 段内长句切分（默认 ≤20 字, 让 TTS 按气口自然合成）
+ *
+ * ★ msg-20260730-027: extraSentenceEnd —— 只给【译文】用：
+ *   韩/日/西等语言用 '.' 收尾，既有 SENTENCE_END（。！？!?）不认 '.' ⇒ 不传就会在 20 字处硬切（切在词中间）。
+ *   ⇒ 翻译出来的文本按目标语言补一条句末标点；不传这个参数时行为与改动前逐字一致（中文/英文原文零漂移）。
+ */
+function splitLongText(text: string, extraSentenceEnd?: RegExp): string[] {
   const trimmed = text.trim()
   if (!trimmed) return []
   if ([...trimmed].length <= MAX_SEGMENT_CHARS) return [trimmed]
@@ -195,7 +209,7 @@ function splitLongText(text: string): string[] {
     buf += ch
     const bufLen = [...buf].length
     // 1) 遇到句末标点强制切
-    if (SENTENCE_END.test(ch)) {
+    if (SENTENCE_END.test(ch) || (extraSentenceEnd ? extraSentenceEnd.test(ch) : false)) {
       out.push(buf.trim())
       buf = ''
       continue
@@ -221,6 +235,14 @@ function splitLongText(text: string): string[] {
 export interface TTSSegmentMeta {
   speaker: string
   text: string
+  /**
+   * ★ msg-20260730-027: 实际送进 TTS 的【译文】（按音色语种翻译时才有；没翻译时 = text 原文）
+   *   · text 保持【原文】不动 ⇒ 字幕（ffmpeg-compose 按 text 烧）零漂移
+   *   · 译文留在落库数据里 ⇒ 配音页可见（AC5：翻译了但用户看不到 = 不合格）
+   */
+  spokenText?: string
+  /** ★ msg-20260730-027: 这一段被翻成了哪种语言（= 音色语种；没翻译时 undefined） */
+  translatedTo?: string
   voice: string
   isNarrator: boolean
   /**
@@ -834,8 +856,53 @@ export async function generateTTSForDialogue(
       pitch: speakerParams.pitch,
       hasVoiceModify: !!toVoiceModify(speakerParams),
     })
+    // ★ msg-20260730-027: 成片/逐镜配音按【音色语种】出声 ⇒ 跨语种时把台词翻成音色语种
+    //   （音色 id 与模型两边都一致、用户听到的还是中文 ⇒ 那就是"选了音色语种却没生效"）
+    //   ★ 零漂移：中文音色 / 粤语 / 音色语种判不出 / 台词已是目标语种 ⇒ 一律不翻（AC3 / AC4）
+    //   ★ 字幕不动：ttsSegments 的 text 仍是【原文】（ffmpeg-compose 按 text 烧字幕）⇒ 字幕零漂移
+    let spokenText = m.text
+    let translateTarget: string | null = null
+    if (isDialogueTranslateEnabled()) {
+      const voiceLanguage = getVoiceLanguage(voice)
+      const decision = decideDialogueTranslation({ text: m.text, voiceLanguage })
+      if (decision.translate) {
+        try {
+          spokenText = await translateDialogueToLanguage({
+            text: m.text,
+            targetLanguage: decision.targetLanguage!,
+            targetPrompt: decision.targetPrompt!,
+            sourceLanguage: decision.sourceLanguage,
+          })
+          translateTarget = decision.targetLanguage
+        } catch (err: any) {
+          logTaskError('TTSConcat', 'dialogue-translate-failed', {
+            storyboardId, episodeId, speaker: m.speaker, voice,
+            targetLanguage: decision.targetLanguage,
+            error: err?.message || String(err),
+          })
+          // ★ AC6: 失败可见 + 可重试；★ 不许静默回落成中文念 ⇒ 整镜失败（配音页显示原因，可重新生成）
+          throw new Error(
+            `[tts-concat] 台词翻译失败（${m.speaker} → ${decision.targetLanguage}）：${err?.message || String(err)}。` +
+            '本镜未生成配音（没有静默回落成中文念），可在配音页重新生成。',
+          )
+        }
+        logTaskProgress('TTSConcat', 'dialogue-translated', {
+          storyboardId, episodeId, speaker: m.speaker, voice,
+          targetLanguage: translateTarget,
+          sourceLength: m.text.length,
+          spokenLength: spokenText.length,
+        })
+      } else if (decision.reason !== 'chinese-voice' && decision.reason !== 'cantonese-voice') {
+        logTaskProgress('TTSConcat', 'dialogue-translate-skipped', {
+          storyboardId, episodeId, speaker: m.speaker, voice,
+          voiceLanguage, reason: decision.reason,
+          hint: '判不出 / 不需要翻译 ⇒ 台词逐字不变（与改动前一致）',
+        })
+      }
+    }
     // 2026-09-23 问题 3: 段内长句切分 (默认 ≤20 字, 让 TTS 按气口自然合成)
-    const sentences = splitLongText(m.text)
+    //   ★ msg-20260730-027: 译文按目标语言补 '.' 句末标点（韩/日/西等），原文分支不传 ⇒ 行为逐字不变
+    const sentences = splitLongText(spokenText, translateTarget ? /[.]/ : undefined)
     const finalText = sentences.join(' ')  // MiniMax TTS 支持空格分隔多短句
     // ★ Sprint 51 T2 (PM msg-20261117-204): 生成后【音高体检】+ 异常时【降参重试】
     //   · 判定: 实测基频 > max(340Hz, 该角色本集基线 × 1.3) → 音高异常 (刺耳/尖叫)
@@ -964,6 +1031,8 @@ export async function generateTTSForDialogue(
       speaker: m.speaker,
       voice,
       isNarrator: m.isNarrator,
+      // ★ msg-20260730-027: 译文随段落一起落库（text 仍是原文 ⇒ 字幕零漂移；译文给配音页看）
+      ...(translateTarget ? { spokenText, translatedTo: translateTarget } : {}),
       // ★ msg-20261204-011 T2: 这段台词在剧本里是第几行 (dialogue_id)
       dialogueId: resolveDialogueIdForSegment(m.speaker, m.text, dialogueIdIndex),
       segmentPath: segPath,

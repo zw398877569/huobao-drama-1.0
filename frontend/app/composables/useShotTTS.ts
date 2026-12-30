@@ -388,6 +388,30 @@ export function useShotTTS(deps: Deps) {
     return batchTTSFailures.value.some(f => f.storyboardId === storyboardId)
   }
 
+  /**
+   * ★ msg-20260730-027: 这一镜的台词有没有被【按音色语种】翻译过
+   *   （成片按音色语种出声 ⇒ 韩语音色的台词会被翻成韩语）
+   *   返回 { translated, languages } —— 配音页据此显示【已译韩语】标记（AC5：翻译了但用户看不到 = 不合格）
+   */
+  function getTTSTranslationInfo(sb: any): { translated: boolean; languages: string[] } {
+    const segs = getTTSSegments(sb) as any[] | null
+    if (!segs || !segs.length) return { translated: false, languages: [] }
+    const languages = [...new Set(segs.map(s => String(s?.translatedTo || '').trim()).filter(Boolean))]
+    return { translated: languages.length > 0, languages }
+  }
+
+  /** 配音页 tooltip：把【原文 → 译文】一起给出来（用户能看到到底翻成了什么） */
+  function getTTSSegmentsTooltip(sb: any): string {
+    const segs = getTTSSegments(sb) as any[] | null
+    if (!segs) return ''
+    return segs.map(s => {
+      const speaker = String(s?.speaker || '')
+      const origin = String(s?.text || '')
+      const spoken = String(s?.spokenText || '')
+      return spoken && spoken !== origin ? `${speaker}:${origin} → ${spoken}` : `${speaker}:${origin}`
+    }).join('\n')
+  }
+
   /** 失败镜的批次类型 (generate / regenerate) —— 页面用它决定提示文案 */
   function batchTTSFailureMode(storyboardId: number): 'generate' | 'regenerate' | null {
     const hit = batchTTSFailures.value.find(f => f.storyboardId === storyboardId)
@@ -405,6 +429,8 @@ export function useShotTTS(deps: Deps) {
     // ★ msg-20261208-030 (AC2/AC3): 单镜失败原因 (卡片上显示) + 兜底音色提示
     shotTTSFailures, getShotTTSFailure, clearShotTTSFailure,
     hasTTSVoiceFallback, ttsVoiceFallbackReason,
+    // ★ msg-20260730-027: 台词被翻译过的标记 + 译文 tooltip（AC5 用户可见）
+    getTTSTranslationInfo, getTTSSegmentsTooltip,
     genShotTTS, batchShotTTS,
     // ★ Sprint 54: 批量重新生成【已有】配音 (与『批量生成』并存)
     batchRegenerateShotTTS,

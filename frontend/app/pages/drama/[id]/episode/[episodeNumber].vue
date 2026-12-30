@@ -1604,10 +1604,12 @@
                   <span class="dim">{{ sb.location || '未设地点' }}</span>
                 </div>
                 <div class="dub-foot">
-                  <div v-if="hasTTS(sb) && getTTSSegments(sb)" class="dub-segments" :title="getTTSSegments(sb).map(s => s.speaker + ':' + s.text).join('\n')">
+                <div v-if="hasTTS(sb) && getTTSSegments(sb)" class="dub-segments" :title="getTTSSegmentsTooltip(sb)">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                   <span class="dub-segments-count">{{  getTTSSegments(sb).length ?? 0  }} 段对白</span>
                   <span class="dub-segments-list">{{ getTTSSegments(sb).map(s => s.speaker).join(' / ') }}</span>
+                  <!-- ★ msg-20260730-027: 台词按【音色语种】翻译过 ⇒ 标出译语种（悬停 tooltip 里看得到 原文 → 译文） -->
+                  <span v-if="getTTSTranslationInfo(sb).translated" class="dub-segments-translated">已译{{ getTTSTranslationInfo(sb).languages.join('/') }}</span>
                 </div>
                 <audio v-if="hasTTS(sb)" :src="'/' + getTTSUrl(sb)" controls preload="none" class="dub-audio" />
                   <!-- ★ msg-20261208-030 (AC2): 生成失败时把【可读原因】留在卡片上, 不只剩『尚未生成语音文件』 -->
@@ -4168,6 +4170,8 @@ const {
   getDialogueSpeakerRaw, getDialogueText, isTTSIgnorable,
   hasDialogue, hasTTS, getTTSUrl,
   getTTSSegments, getDialogueSpeaker,
+  // ★ msg-20260730-027: 台词按音色语种翻译过 ⇒ 配音卡上标出译语种 + tooltip 给原文/译文
+  getTTSTranslationInfo, getTTSSegmentsTooltip,
   // ★ Sprint 51 T3: 音高体检结果
   getPitchAnomalyInfo,
   pendingTTSIds, isPendingTTS,
@@ -7350,6 +7354,15 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 }
 .dub-segments-list {
   color: var(--accent, #6366f1);
+  font-weight: 500;
+}
+/* ★ msg-20260730-027: 台词按音色语种翻译过的标记（配音卡上） */
+.dub-segments-translated {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 4px;
+  padding: 0 4px;
   font-weight: 500;
 }
 .dub-foot { display: flex; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid rgba(27, 41, 64, 0.08); }
