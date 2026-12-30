@@ -14,6 +14,8 @@ import { generateTTS } from '../../services/tts-generation.js'
 import { matchesVoiceFilter, normalizeVoiceFilter, type VoiceFilter } from '../../services/voice-filter.js'
 // ★ qa-20261230-001: 试听样本按【音色】语种出（agent 分配音色这条路要跟 REST 路由走同一纯函数）
 import { voiceSampleText } from '../../services/tts-sample-text.js'
+// ★ qa-20261230-003: agent 自带 sample_text 只在【语种 == 音色语种】时采用（韩语音色别再念 agent 的中文台词）
+import { decideVoiceSampleText } from '../../services/tts-sample-language-policy.js'
 import { resolveVoiceLanguage } from '../../services/tts-catalog.js'
 // ★ Sprint 47 T4 (PM msg-20261115-188): 音色清单 (list_voices + assign_voice 的白名单校验)
 import { assertVoiceInLibrary } from '../../services/voice-library.js'
@@ -129,7 +131,7 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       voice_id: z.string().describe('Voice ID from list_voices'),
       reason: z.string().optional().describe('Why this voice fits'),
       sample_text: z.string().optional().describe(
-        '台词片段 (建议 5-15 字, 用该角色第 1-2 句真实台词)。会生成一条永久试听样本存到 static/audio/ 供前端播放。省略则用默认问候语。',
+        '台词片段 (建议 5-15 字, 用该角色第 1-2 句真实台词)。★ 只有当它的语种与【音色语种】一致时才会被采用; 语种不符会被丢弃并改用音色语种模板（试听语种必须跟音色走）。会生成一条永久试听样本存到 static/audio/ 供前端播放。省略则用默认问候语。',
       ),
     }),
     execute: async ({ character_id, voice_id, reason, sample_text }) => {
@@ -230,7 +232,24 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       //   语种来源 = 音色库 entry.language → 兜底按 voice_id 前缀规则推断 → 都判不出 ⇒ 回落中文样本（不报错）
       const voiceSampleLanguage = String(voiceEntry?.language || '').trim()
         || resolveVoiceLanguage(voice_id, '').language
-      const sampleText = (sample_text || '').trim() || voiceSampleText(charName, voiceSampleLanguage)
+      // ★ qa-20261230-003: 改前是 (sample_text||'').trim() || voiceSampleText(...) ⇒ agent 自带的中文台词
+      //   【优先】覆盖了 026/001 的「按音色语种派生」⇒ 韩语音色拿中文台词念（试听与【重新试听】不一致）。
+      //   现在: agent 自带文本只在【它的语种 == 音色语种】时采用；语种不符（含判不出）⇒ 丢弃它，
+      //   改用音色语种模板派生（中文/粤语互认 ⇒ 中文/粤语音色的老行为一字不变）。
+      const sampleDecision = decideVoiceSampleText({
+        agentSampleText: sample_text,
+        voiceLanguage: voiceSampleLanguage,
+        templateText: voiceSampleText(charName, voiceSampleLanguage),
+      })
+      const sampleText = sampleDecision.text
+      if (sampleDecision.source === 'template' && sampleDecision.reason !== 'agent-sample-empty') {
+        logTaskProgress('VoiceTool', 'assign-sample-language-guard', {
+          episodeId, characterId: character_id, voiceId: voice_id,
+          voiceLanguage: voiceSampleLanguage, sampleLanguage: sampleDecision.sampleLanguage,
+          reason: sampleDecision.reason,
+          hint: 'agent 自带 sample_text 语种与音色语种不符 ⇒ 丢弃它，改用音色语种模板（试听语种跟音色走）',
+        })
+      }
 
       let voiceSampleUrl: string | null = null
       let sampleError: string | null = null
