@@ -10,6 +10,9 @@ import { logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../.
 import { generateTTSPreview } from '../../services/tts-preview.js'
 // Sprint 11 QA msg-20261016-067 Bug-A: assignVoice 时把试听样本落到 static/audio/ 并写 characters.voice_sample_url
 import { generateTTS } from '../../services/tts-generation.js'
+// ★ qa-20261230-001: 试听样本按【音色】语种出（agent 分配音色这条路要跟 REST 路由走同一纯函数）
+import { voiceSampleText } from '../../services/tts-sample-text.js'
+import { resolveVoiceLanguage } from '../../services/tts-catalog.js'
 // ★ Sprint 47 T4 (PM msg-20261115-188): 音色清单 (list_voices + assign_voice 的白名单校验)
 import { assertVoiceInLibrary } from '../../services/voice-library.js'
 import { loadVoiceLibrary } from '../../services/voice-library-db.js'
@@ -213,7 +216,11 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
         })
         return { ok: false, error: languageGuard.reason }
       }
-      const sampleText = (sample_text || '').trim() || `你好，我是${charName}。很高兴认识你，这是我的声音试听。`
+      // ★ qa-20261230-001: 原来这里硬编码中文样本 ⇒ 韩语音色也出中文（026 只修了 REST 路由那条链路）
+      //   语种来源 = 音色库 entry.language → 兜底按 voice_id 前缀规则推断 → 都判不出 ⇒ 回落中文样本（不报错）
+      const voiceSampleLanguage = String(voiceEntry?.language || '').trim()
+        || resolveVoiceLanguage(voice_id, '').language
+      const sampleText = (sample_text || '').trim() || voiceSampleText(charName, voiceSampleLanguage)
 
       let voiceSampleUrl: string | null = null
       let sampleError: string | null = null
@@ -223,6 +230,8 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
           text: sampleText,
           voice: voice_id,
           configId: ep?.audioConfigId ?? undefined,
+          // ★ qa-20261230-001 AC2: 试听样本也按本集锁定的音频模型走（null ⇒ 走全局默认/配置回落）
+          model: String(ep?.audioModel || '').trim() || undefined,
         })
       } catch (err: any) {
         // 样本生成失败不阻断音色分配 (音色已定, 只是前端试听不了)

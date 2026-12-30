@@ -194,7 +194,10 @@ app.put('/:id', async (c) => {
   // Step 4.E: target_duration 加入允许字段 (UI 编辑 episode 也可改)
   // ★ Claude: audio_config_id 加入允许字段 — 工作台"分配音色"面板加音频配置切换后,
   //   已建集也能切音频 provider (原来 audio_config_id 只在 POST /episodes 建集时定死, 没有入口改)。
-  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id', 'text_model', 'audio_config_id']
+  // ★ msg-20260729-026 + qa-20261230-001: 白名单漏 audio_model ⇒ 前端只传 {audio_model} 时
+  //   updates 为空 ⇒ 400 'no valid fields'（音色页【音频模型】下拉选不中、刷新即丢）。
+  //   ★ 白名单与落库分支必须同时有：下面 'audio_model' in updates 的处理才有对象可读。
+  const allowed = ['content', 'script_content', 'title', 'description', 'status', 'target_duration', 'text_config_id', 'text_model', 'audio_config_id', 'audio_model']
   const updates: Record<string, any> = {}
   for (const key of allowed) {
     if (key in body) updates[key] = body[key]
