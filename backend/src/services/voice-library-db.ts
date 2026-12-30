@@ -13,7 +13,7 @@ import {
 // ★ [piweb] msg-20261221-004: 注入提示词的音色清单只取精选（全量 597 会撑爆 prompt）
 import { filterCuratedVoices } from './voice-catalog-curated.js'
 // ★ qa-20260730-002: 界面【语种】筛选 ⇒ agent 的音色清单只留筛选集合内的
-import { matchesVoiceFilter, type VoiceFilter } from './voice-filter.js'
+import { isExplicitVoiceFilter, matchesVoiceFilter, type VoiceFilter } from './voice-filter.js'
 
 /** 读当前 provider 的音色清单 */
 export function loadVoiceLibrary(provider: string): VoiceLibraryEntry[] {
@@ -45,9 +45,11 @@ export function buildVoiceAssignerInstructions(rawInstructions: string, episodeI
   // ★ qa-20260730-002: 界面【语种】筛选 ⇒ agent 看到的【音色清单】也只留筛选集合内的
   //   （不清 ⇒ agent 照样能挑到中文音色 ⇒ 筛了韩语仍分中文音色）
   // ★ 先按筛选收窄、再取精选（★ 顺序不能反：先精选再筛 ⇒ 精选里没该语种时会回落成全量 ⇒ 越权）
-  const voices = filterCuratedVoices(
-    loadVoiceLibrary(provider).filter(v => matchesVoiceFilter(v, voiceFilter)),
-  )
+  // ★ 无显式筛选时保持原口径一字不变（精选子集）；
+  //   有显式筛选时 = 筛选集合 ∩ 精选（精选没命中该语种 ⇒ filterCuratedVoices 回落成【筛选后的全集】，仍不越权）
+  const voices = isExplicitVoiceFilter(voiceFilter)
+    ? filterCuratedVoices(loadVoiceLibrary(provider).filter(v => matchesVoiceFilter(v, voiceFilter)))
+    : filterCuratedVoices(loadVoiceLibrary(provider))
   const guide = buildVoiceGuide(voices)
   const sanitized = sanitizeForeignVoiceNames(rawInstructions)
   return upsertVoiceGuide(sanitized, guide)
