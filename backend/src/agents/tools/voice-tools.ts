@@ -10,6 +10,8 @@ import { logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../.
 import { generateTTSPreview } from '../../services/tts-preview.js'
 // Sprint 11 QA msg-20261016-067 Bug-A: assignVoice 时把试听样本落到 static/audio/ 并写 characters.voice_sample_url
 import { generateTTS } from '../../services/tts-generation.js'
+// ★ qa-20260730-002: 界面【语种】/【方言】筛选 ⇒ 自动分配的候选音色只留筛选结果集合内
+import { matchesVoiceFilter, normalizeVoiceFilter, type VoiceFilter } from '../../services/voice-filter.js'
 // ★ qa-20261230-001: 试听样本按【音色】语种出（agent 分配音色这条路要跟 REST 路由走同一纯函数）
 import { voiceSampleText } from '../../services/tts-sample-text.js'
 import { resolveVoiceLanguage } from '../../services/tts-catalog.js'
@@ -30,7 +32,11 @@ import {
   analyzeAudioFeatures, formatAudioFeatures, cacheAudioFeatures, getCachedAudioFeatures,
 } from '../../services/audio-features.js'
 
-export function createVoiceTools(episodeId: number, dramaId: number, characterIds?: number[]) {
+export function createVoiceTools(episodeId: number, dramaId: number, characterIds?: number[], voiceFilter?: VoiceFilter | null) {
+  // ★ qa-20260730-002: 筛选后的候选库（★ 不筛选 ⇒ 全量 ⇒ 行为与改动前完全一致）
+  const filter = normalizeVoiceFilter(voiceFilter)
+  const filterVoiceLibrary = (provider: string) =>
+    loadVoiceLibrary(provider).filter(v => matchesVoiceFilter(v, voiceFilter))
   // ★ 单 qa-20261127-003 B: 按批次限定角色 —— 每批只读/只写本批角色, 批次之间不重复不覆盖
   const batchIds = Array.isArray(characterIds) && characterIds.length ? new Set(characterIds.map(Number)) : null
   // ★ 单 qa-20261127-003: 每个角色最多试听 3 个候选 (内存计数, 单次任务内有效)
@@ -84,7 +90,8 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       //   (alloy/echo/fable/onyx/nova/shimmer) → agent 照着这些名字挑, 最后把库里根本不存在的
       //   voice_id 写进 characters.voice_style (后面配音时才炸)。
       //   → 现在统一走 loadVoiceLibrary: 库里没有就是没有, 不编造; 上面 assign_voice 还有白名单校验兜底
-      const library = loadVoiceLibrary(provider)
+      // ★ qa-20260730-002: 只把【筛选结果集合内】的音色给 agent
+      const library = filterVoiceLibrary(provider)
       // ★ [piweb] msg-20261221-004: 只把精选音色给 agent（全量 597 会让提示词涨到 ~40KB）
       const voices = filterCuratedVoices(library).map((v) => ({
         id: v.id,
@@ -138,7 +145,8 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
       //         会删掉 (services/tts-preview.ts PREVIEW_MAX_AGE_MS), 正式样本不能放那。
       // ★ Sprint 47 T4: 白名单校验 —— 不在当前 provider 音色库里的 voice_id 一律拒绝
       //   (反向验证: 故意塞一个不存在的音色名 → 这里直接报错, 不会写进 characters.voice_style)
-      const library = loadVoiceLibrary(provider)
+      // ★ qa-20260730-002: 白名单校验作用在【筛选后的库】上 ⇒ agent 也assign 不了筛选集合外的音色
+      const library = filterVoiceLibrary(provider)
       if (!library.some((v) => v.id === voice_id)) {
         logTaskWarn('VoiceTool', 'assign-voice-not-in-library', {
           episodeId, dramaId, characterId: character_id, voiceId: voice_id, provider,
@@ -197,6 +205,8 @@ export function createVoiceTools(episodeId: number, dramaId: number, characterId
         characterName: charName,
         voiceName: voiceEntry?.name || voice_id,
         source: traitLanguage ? '角色档案' : '本集剧本',
+        // ★ qa-20260730-002: 用户显式筛选了语种 ⇒ 该语种音色放行（★ 不筛选时为空 ⇒ 021 默认硬拦不变）
+        explicitFilterLanguages: filter.languages,
       })
       if (languageGuard.warn) {
         logTaskWarn('VoiceTool', 'assign-language-guard-warn', {

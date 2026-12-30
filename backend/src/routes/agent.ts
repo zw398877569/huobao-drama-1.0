@@ -17,6 +17,9 @@ import { success, badRequest } from '../utils/response.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess, logTaskWarn } from '../utils/task-logger.js'
 import { db, schema } from '../db/index.js'
 import { checkSplitStyleGate, STYLE_GATE_STATUS } from '../services/style-gate.js'
+// ★ qa-20260730-002: 界面【语种】/【方言】筛选 ⇒ 传给 voice_assigner（候选音色只留筛选结果集合内）
+import { getEpisodeAudioProvider, loadVoiceLibrary } from '../services/voice-library-db.js'
+import { matchesVoiceFilter } from '../services/voice-filter.js'
 import { eq } from 'drizzle-orm'
 // ★ msg-20261214-007: 单镜重生成的身份判定（纯函数）
 import { resolveSingleShotIdentity } from '../utils/single-shot-regen.js'
@@ -250,9 +253,15 @@ app.post('/:type/chat', async (c) => {
   //   让【提取 / 改写 / 音色】跟分镜拆解一样能显式选模型 (剧集页「提取模型」下拉复用同一个 selectedTextConfigId)。
   //   不传 → 仍走 agent 配置 / active text config (历史行为不变)。
   const parsedTextConfig = parseConfigIdWithModel(body.text_config_id)
-  const agentOpts: { textConfigId?: number; modelOverride?: string } = {}
+  const agentOpts: { textConfigId?: number; modelOverride?: string; voiceFilter?: { country?: string; dialect?: string } | null } = {}
   if (parsedTextConfig.configId) agentOpts.textConfigId = parsedTextConfig.configId
   if (parsedTextConfig.model) agentOpts.modelOverride = parsedTextConfig.model
+  // ★ qa-20260730-002: 界面筛选（语种/方言）—— 不传 ⇒ 全部语种 ⇒ 行为与改动前完全一致
+  const rawVoiceFilter = (body.voice_filter || body.voiceFilter || null) as any
+  const voiceFilter = rawVoiceFilter
+    ? { country: String(rawVoiceFilter.country || '').trim(), dialect: String(rawVoiceFilter.dialect || '').trim() }
+    : null
+  if (voiceFilter?.country) agentOpts.voiceFilter = voiceFilter
 
   logTaskStart('Agent', agentType, {
     dramaId: drama_id,
@@ -298,6 +307,19 @@ app.post('/:type/chat', async (c) => {
     //   ★ 某批失败不阻塞后续批次; 最终汇总未分配音色的角色 (绝不静默少人)
     let result: any
     if (agentType === 'voice_assigner') {
+      // ★ qa-20260730-002: 显式筛选 ⇒ 候选音色为空 ⇒ 直接给可读错误
+      //   （不跑 agent ⇒ 不写库、不清已有分配；前端也有一道同样的空集合守卫）
+      if (voiceFilter?.country) {
+        const provider = getEpisodeAudioProvider(Number(episode_id))
+        const candidates = loadVoiceLibrary(provider).filter(v => matchesVoiceFilter(v, voiceFilter))
+        if (!candidates.length) {
+          const label = `${voiceFilter.country}${voiceFilter.dialect ? '·' + voiceFilter.dialect : ''}`
+          logTaskWarn('Agent', 'voice-assign-empty-filter', {
+            episodeId: episode_id, dramaId: drama_id, filter: label,
+          })
+          return badRequest(c, `当前筛选（${label}）下没有可用音色，未做任何改动 —— 请调整筛选或改为手动分配`)
+        }
+      }
       const all = db.select({ id: schema.characters.id, name: schema.characters.name, voiceStyle: schema.characters.voiceStyle })
         .from(schema.characters).where(eq(schema.characters.dramaId, drama_id)).all()
       const batches: typeof all[] = []

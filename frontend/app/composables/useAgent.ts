@@ -17,7 +17,7 @@ export function useAgent() {
     dramaId: number,
     episodeId: number,
     onDone?: () => void,
-    opts?: { textConfigId?: string | null },
+    opts?: { textConfigId?: string | null; voiceFilter?: { country?: string; dialect?: string } | null },
   ) {
     if (running.value) { toast.warning('操作执行中'); return }
     running.value = true
@@ -29,6 +29,11 @@ export function useAgent() {
         episode_id: episodeId,
       }
       if (opts?.textConfigId) body.text_config_id = opts.textConfigId
+      // ★ qa-20260730-002: 界面【语种】/【方言】筛选 ⇒ 后端只给筛选结果集合内的音色
+      //   （不传 ⇒ 全部语种 ⇒ 行为与改动前完全一致）
+      if (opts?.voiceFilter?.country) {
+        body.voice_filter = { country: opts.voiceFilter.country, dialect: opts.voiceFilter.dialect || '' }
+      }
       const data = await api.post<any>(`/agent/${type}/chat`, body)
       toast.success('完成')
       onDone?.()

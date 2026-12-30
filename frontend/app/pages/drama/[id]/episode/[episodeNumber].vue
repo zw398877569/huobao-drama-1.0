@@ -457,9 +457,13 @@
               </div>
             </div>
             <div class="toolbar-right">
-              <span v-if="charsVoiced" class="char-count">{{  charsVoiced  }}/{{  chars?.length ?? 0  }} 已分配</span>
-              <span v-if="voiceSampleCount" class="char-count">{{ voiceSampleCount }}/{{ charsVoiced }} 试听文件</span>
-              <button v-if="charsVoiced" class="btn btn-sm" @click="doVoice" :disabled="rn">
+              <!-- ★ qa-20260730-002 AC5: 计数徽标成组、按钮成组 ⇒ 窄宽度时整组换行，不出现「部分按钮换行」 -->
+              <div class="toolbar-counts">
+                <span v-if="charsVoiced" class="char-count">{{  charsVoiced  }}/{{  chars?.length ?? 0  }} 已分配</span>
+                <span v-if="voiceSampleCount" class="char-count">{{ voiceSampleCount }}/{{ charsVoiced }} 试听文件</span>
+              </div>
+              <div class="voice-toolbar-actions">
+              <button v-if="charsVoiced" class="btn btn-sm" @click="doVoiceAssign" :disabled="rn">
                 <Loader2 v-if="rn && rt === 'voice_assigner'" :size="11" class="animate-spin" />
                 <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
                 重新分配
@@ -474,6 +478,7 @@
                 title="按角色的年龄/体型/性格推导音量/音高 (老年更低沉、少年更明亮); 推导后还能逐个手改">
                 {{ derivingAllVoiceParams ? '推导中...' : '按角色特征推导语音参数' }}
               </button>
+              </div>
             </div>
           </div>
 
@@ -483,7 +488,7 @@
             </div>
             <div class="empty-title">为角色分配合适的音色</div>
             <div class="empty-desc">AI 根据角色特征自动分配最匹配的 TTS 音色</div>
-            <button class="btn btn-primary" @click="doVoice">
+            <button class="btn btn-primary" @click="doVoiceAssign">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
               AI 自动分配
             </button>
@@ -3793,6 +3798,12 @@ const filteredVoiceProfiles = computed(() => filterVoiceProfiles(voiceProfiles.v
 // 下拉的可见条目 = 筛选后的音色（★ :value 仍是纯 voice_id —— 显示文案只在 label 里）
 const filteredVoiceSelectOptions = computed(() => {
   const visible = new Set(filteredVoiceProfiles.value.map(v => v.id))
+  // ★ qa-20260730-002 AC6: 当前【已分配】的音色即使被筛掉，也要把它的 voice_id 并进可见集合
+  //   （否则下拉显示成空占位，与下方音色卡显示的已选音色对不上）
+  for (const c of (chars.value as any[]) ?? []) {
+    const vid = c?.voice_style || c?.voiceStyle
+    if (vid) visible.add(String(vid))
+  }
   return voiceSelectOptions.value.filter(o => visible.has(String(o.value)))
 })
 
@@ -4389,8 +4400,20 @@ async function onTranslateModelChange(v: string | null) {
  * ★ msg-20261217-004: 把当前选中的文本模型 (复合值 "configId:model") 带给 agent 调用。
  *   定义位置在 selectedTextConfigId 之后 (避开 TDZ), useEpisodeAgents 调用时已就绪。
  */
-function runAgent(type: string, msg: string, dramaId: number, episodeId: number, onDone?: () => void) {
-  return runAgentBase(type, msg, dramaId, episodeId, onDone, { textConfigId: selectedTextConfigId.value })
+function runAgent(type: string, msg: string, dramaId: number, episodeId: number, onDone?: () => void, opts?: { voiceFilter?: { country?: string; dialect?: string } | null }) {
+  return runAgentBase(type, msg, dramaId, episodeId, onDone, { textConfigId: selectedTextConfigId.value, voiceFilter: opts?.voiceFilter })
+}
+
+// ★ qa-20260730-002: 【重新分配】跟随界面【语种】/【方言】筛选（AC1）+ 空集合保护（AC2）
+//   筛选后集合为空 ⇒ 不写库、不清已有分配，只给可读提示（文案点明是筛选导致为空）
+function doVoiceAssign() {
+  const country = String(voiceCountryFilter.value || '').trim()
+  const dialect = String(voiceDialectFilter.value || '').trim()
+  if (country && !filteredVoiceProfiles.value.length) {
+    toast.warning(`当前筛选（${country}${dialect ? '·' + dialect : ''}）下没有可用音色，未做任何改动 —— 请调整筛选或改为手动分配`)
+    return
+  }
+  doVoice({ country, dialect })
 }
 
 // ★ Sprint 47 T7 (PM msg-20261115-188): 拆分超长镜 (单镜上限 12 秒)
@@ -6145,16 +6168,22 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 
 /* Toolbar */
 .step-toolbar {
-  display: flex; align-items: center; gap: 10px;
+  /* ★ qa-20260730-002 AC5: 工具条整组换行（左右两组各自成组 ⇒ 不会出现「部分按钮换行、部分留在原行」） */
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; row-gap: 8px;
   padding: 11px 14px; border-bottom: 1px solid rgba(27, 41, 64, 0.08);
   background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.42)); flex-shrink: 0;
 }
 .prod-toolbar { padding-top: 8px; padding-bottom: 8px; background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.42)); }
-.toolbar-left { display: flex; align-items: center; gap: 8px; flex: 1; }
+.toolbar-left { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; }
 /* ★ Claude: 分配音色面板的音频配置切换器 */
 .audio-cfg-switcher { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
 .audio-cfg-label { font-size: 11px; color: var(--text-3, #888); white-space: nowrap; }
-.toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+/* ★ qa-20260730-002 AC5: 计数徽标成组 / 按钮成组；按钮等高、间距一致、徽标与按钮垂直对齐 */
+.toolbar-counts { display: inline-flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.voice-toolbar-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.voice-toolbar-actions .btn { height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.toolbar-counts .char-count { height: 28px; }
 .step-indicator { display: flex; align-items: center; gap: 8px; }
 .step-num {
   width: 26px; height: 26px; border-radius: 10px;
@@ -6163,7 +6192,7 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
   font-family: var(--font-mono); font-size: 10px; font-weight: 800; color: var(--accent-text); letter-spacing: 0.05em;
 }
 .step-name { font-size: 13px; font-weight: 700; color: var(--text-1); font-family: var(--font-display); }
-.char-count { font-size: 11px; color: var(--text-3); font-family: var(--font-mono); }
+.char-count { font-size: 11px; color: var(--text-3); font-family: var(--font-mono); display: inline-flex; align-items: center; white-space: nowrap; }
 
 /* Editor Area */
 .step-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -6348,6 +6377,9 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
 .voice-library-fit { font-size: 10px; color: var(--text-3); line-height: 1.5; }
 /* ★ msg-20260729-024: 两级筛选器 + 条目标签 + 全局默认音频模型 + 跨语种软提示 */
 .voice-lang-filters { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; flex-wrap: wrap; }
+.voice-lang-filters :deep(.base-select-trigger),
+.audio-cfg-switcher :deep(.base-select-trigger),
+.audio-model-switcher :deep(.base-select-trigger) { height: 28px; }
 .voice-lang-filter-label { font-size: 11px; color: var(--text-3, #888); white-space: nowrap; }
 .voice-library-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .voice-library-tags .tag { font-size: 10px; letter-spacing: 0; }
@@ -8048,11 +8080,12 @@ onMounted(() => { refresh({ locate: true }); loadAutodlResolutionTiers() })
     flex-wrap: wrap;
   }
 
-  .toolbar-right,
   .step-bubble,
   .export-bar {
     flex-wrap: wrap;
   }
+  /* ★ qa-20260730-002: .toolbar-right 保持整组不拆（窄宽度由 .step-toolbar 整组换行） */
+  .toolbar-right { flex-wrap: nowrap; }
 
   .extract-grid,
   .voice-grid,

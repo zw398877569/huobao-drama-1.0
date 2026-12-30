@@ -138,6 +138,12 @@ export function decideVoiceLanguageGuard(args: {
   voiceName?: string | null
   /** 角色语言的来源（角色档案 / 本集剧本）—— 只进文案与日志 */
   source?: string
+  /**
+   * ★ qa-20260730-002: 用户【显式筛选】的语种集合（界面【语种】筛选）——
+   *   非空时：该集合内的音色不再因「角色语种 vs 音色语种」不一致被拒（放行但留痕）。
+   *   ★ 默认行为不变：不传这个参数 ⇒ 跨语种仍硬拦（021 单成果一个字没动）。
+   */
+  explicitFilterLanguages?: string[] | null
 }): VoiceLanguageGuardResult {
   const char = normalizeVoiceLanguage(args.characterLanguage)
   const voice = normalizeVoiceLanguage(args.voiceLanguage)
@@ -164,6 +170,18 @@ export function decideVoiceLanguageGuard(args: {
       ok: true,
       warn: true,
       reason: `角色「${charName}」是${char}、音色「${voiceName}」是${voice} ⇒ 同一国别下的口音差异，放行但留痕`,
+    }
+  }
+  // ★ qa-20260730-002: 用户显式筛选了语种 ⇒ 该语种的音色放行（但留痕）
+  //   （场景：界面【语种=韩语】→ 自动分配只给韩语音色，而角色档案/剧本语种是中文 ⇒ 不该被拒）
+  const explicit = (args.explicitFilterLanguages || [])
+    .map(l => normalizeVoiceLanguage(l))
+    .filter((l): l is string => !!l)
+  if (explicit.length && voice && explicit.includes(voice)) {
+    return {
+      ok: true,
+      warn: true,
+      reason: `用户显式筛选了${explicit.join('/')}语种 ⇒ 音色「${voiceName}」是${voice} ⇒ 放行但留痕`,
     }
   }
   return {

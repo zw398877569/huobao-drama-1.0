@@ -20,7 +20,8 @@ type Deps = {
   dramaId: number,
   saveRaw: () => void,
   saveScr: () => void,
-  runAgent: (type: string, prompt: string, dramaId: number, episodeId: number, refresh: () => Promise<void>) => void,
+  // ★ qa-20260730-002: 多带一个 voiceFilter（界面【语种】/【方言】筛选）⇒ 自动分配只给筛选结果集合内的音色
+  runAgent: (type: string, prompt: string, dramaId: number, episodeId: number, refresh: () => Promise<void>, opts?: { voiceFilter?: { country?: string; dialect?: string } | null }) => void,
   refresh: () => Promise<void>,
   videoConfigs: Ref<any[]>,
   lockedVideoConfigId: ComputedRef<number | null>,
@@ -51,7 +52,10 @@ export function useEpisodeAgents(deps: Deps) {
   }
 
   function doExtract() { saveScr(); runAgent('extractor', '请从剧本中提取所有角色和场景信息，提取时自动与项目已有数据进行去重合并', dramaId, ctx.epId.value, refresh) }
-  function doVoice() { runAgent('voice_assigner', '请为所有角色分配合适的音色', dramaId, ctx.epId.value, refresh) }
+  // ★ qa-20260730-002: doVoice 带上界面筛选（★ 不筛（全部语种）⇒ 不传 ⇒ 零漂移）
+  function doVoice(voiceFilter?: { country?: string; dialect?: string } | null) {
+    runAgent('voice_assigner', '请为所有角色分配合适的音色', dramaId, ctx.epId.value, refresh, { voiceFilter })
+  }
 
   async function batchGenSamples() {
     const pending = ctx.chars.value.filter(c => (c.voice_style || c.voiceStyle) && !(c.voice_sample_url || c.voiceSampleUrl))

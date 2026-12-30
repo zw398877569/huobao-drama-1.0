@@ -1440,6 +1440,8 @@ export function createAgent(
     textConfigId?: number
     modelOverride?: string
     voiceCharacterIds?: number[]
+    /** ★ qa-20260730-002: 界面【语种】/【方言】筛选 ⇒ 自动分配的候选音色只留筛选结果集合内 */
+    voiceFilter?: { country?: string | null; dialect?: string | null } | null
   },
 ): Agent | null {
   const defaults = DEFAULT_PROMPTS[type]
@@ -1483,7 +1485,8 @@ export function createAgent(
   //   · 库存会变 (改名/下线/新增) → 静态写死迟早过期
   //   → 无论 prompt 来自代码默认还是 DB 自定义, 都注入同一份动态清单 (并清掉遗留的别平台音色名)
   if (type === 'voice_assigner') {
-    instructions = buildVoiceAssignerInstructions(instructions, episodeId)
+    // ★ qa-20260730-002: 注入的音色清单按界面【语种】筛选收窄（不然 agent 照样能挑中文音色）
+    instructions = buildVoiceAssignerInstructions(instructions, episodeId, options?.voiceFilter)
   // ★ msg-20261214-005: 注入【画面描述只写存在的元素】的正向化规则（主修法）
   instructions = instructions + '\n\n' + POSITIVIZE_PROMPT_RULES_ZH
   // ★ msg-20261214-009: 注入【否定句白名单 + 画外声角色的灯】规则（白名单只有运镜稳定性 + 画外声声明两类）
@@ -1525,7 +1528,7 @@ export function createAgent(
       break
     }
     // ★ 单 qa-20261127-003 B: 按批次注入本批角色 (每批 3-4 个), 批次之间不重复不覆盖
-    case 'voice_assigner': tools = createVoiceTools(episodeId, dramaId, options?.voiceCharacterIds); break
+    case 'voice_assigner': tools = createVoiceTools(episodeId, dramaId, options?.voiceCharacterIds, options?.voiceFilter); break
     case 'grid_prompt_generator': tools = createGridPromptTools(episodeId, dramaId); break
     default: return null
   }
