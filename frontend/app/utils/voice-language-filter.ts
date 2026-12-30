@@ -258,6 +258,26 @@ export function buildAudioModelOptions(args: {
 }
 
 /**
+ * ★ msg-20260729-026: 本集音频模型下拉的选项
+ *   ★ :value 必须是【纯模型名】（显示文案不许进提交值 —— AGENTS.md 纪律）
+ *   ★ 选项来源 = 后端接口清单（当前音频配置的 models 清单）⇒ 后端加模型前端自动出现，零改前端
+ */
+export function buildEpisodeAudioModelOptions(args: {
+  models?: string[] | null
+  current?: string | null
+}): SelectOption[] {
+  const list = Array.isArray(args?.models) ? args.models : []
+  const opts = list
+    .filter(m => typeof m === 'string' && m.trim())
+    .map(m => ({ label: m.trim(), value: m.trim() }))
+  const cur = String(args?.current ?? '').trim()
+  if (cur && !opts.some(o => o.value === cur)) {
+    opts.unshift({ label: `${cur}（已不在当前清单）`, value: cur })
+  }
+  return opts
+}
+
+/**
  * 音频配置的模型清单（★ 兼容两种形态：数组 / JSON 字符串
  *   —— 后端 GET /ai-configs 列表返回的是解析后的数组，老路径可能是 JSON 串）
  */

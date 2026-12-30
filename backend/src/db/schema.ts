@@ -56,6 +56,10 @@ export const episodes = sqliteTable('episodes', {
   imageConfigId: integer('image_config_id'),
   videoConfigId: integer('video_config_id'),
   audioConfigId: integer('audio_config_id'),
+  // ★ msg-20260729-026: 本集锁定的【音频模型名】（episodes.audio_model）
+  //   null = 未锁定 ⇒ 走原取用口径（全局默认 > 本集音频配置清单第一个 > 回落）
+  //   ★ 换音频配置时若旧模型不属于新配置的清单 ⇒ 自动清空（见 routes/episodes.ts）
+  audioModel: text('audio_model'),
   // Sprint 6 PM msg-20260930-001 Task A — 分镜拆解模型选择持久化 (跟 image/video/audio config 风格一致)
   textConfigId: integer('text_config_id'),
   // ★ msg-20261216-001 (piweb 修改): 分镜拆解选中的【具体模型名】, 与 textConfigId 成对

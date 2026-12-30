@@ -29,10 +29,12 @@ type Deps = {
   runningType: Ref<string | null>,
   // Sprint 6 PM msg-20260930-001 Task E — 分镜拆解模型选择 (D2: 只覆盖 storyboard_planner)
   selectedTextConfigId?: Ref<string | null>,
+  // ★ msg-20260729-026: 本集所选音频模型（音色页模型下拉）—— 试听按它走（成片由后端按本集锁定走）
+  audioModel?: Ref<string | null>,
 }
 
 export function useEpisodeAgents(deps: Deps) {
-  const { ctx, dramaId, saveRaw, saveScr, runAgent, refresh, videoConfigs, lockedVideoConfigId, lockedAudioProvider, running, runningType, selectedTextConfigId } = deps
+  const { ctx, dramaId, saveRaw, saveScr, runAgent, refresh, videoConfigs, lockedVideoConfigId, lockedAudioProvider, running, runningType, selectedTextConfigId, audioModel } = deps
 
   function doRewrite() { saveRaw(); runAgent('script_rewriter', '请读取剧本并改写为格式化剧本，然后保存', dramaId, ctx.epId.value, refresh) }
 
@@ -57,7 +59,8 @@ export function useEpisodeAgents(deps: Deps) {
       toast.info(ctx.charsVoiced.value ? '所有角色的试听文件已生成' : '请先分配音色')
       return
     }
-    const results = await Promise.allSettled(pending.map(c => characterAPI.voiceSample(c.id, ctx.epId.value)))
+    // ★ msg-20260729-026: 试听按本集所选音频模型（没选 = 不传 ⇒ 走默认取用口径）
+    const results = await Promise.allSettled(pending.map(c => characterAPI.voiceSample(c.id, ctx.epId.value, audioModel?.value || undefined)))
     const okCount = results.filter(r => r.status === 'fulfilled').length
     const failCount = results.length - okCount
     if (okCount) toast.success(`已生成 ${okCount} 份试听文件`)
@@ -108,7 +111,7 @@ export function useEpisodeAgents(deps: Deps) {
 
   async function genSample(id: number) {
     try {
-      await characterAPI.voiceSample(id, ctx.epId.value)
+      await characterAPI.voiceSample(id, ctx.epId.value, audioModel?.value || undefined)
       toast.success('试听已生成')
       refresh()
     } catch (e: any) { toast.error(e.message) }

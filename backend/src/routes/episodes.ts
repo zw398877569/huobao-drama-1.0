@@ -68,6 +68,8 @@ app.post('/', async (c) => {
     text_config_id: ep.textConfigId ?? null,  // Sprint 6 Task F — 分镜拆解模型选择持久化
     // ★ msg-20261216-001 (piweb 修改): 具体模型名 (null = 用该配置的 models[0])
     text_model: ep.textModel ?? null,
+    // ★ msg-20260729-026: 本集锁定的音频模型（音色页模型下拉）
+    audio_model: ep.audioModel ?? null,
     target_duration: ep.targetDuration,
   })
 })
@@ -253,6 +255,21 @@ app.put('/:id', async (c) => {
     }
     drizzleUpdates.textModel = model
   }
+  // ★ msg-20260729-026: 本集锁定的音频模型（episodes.audio_model）
+  //   null = 未锁定 ⇒ 走原取用口径（全局默认 > 本集音频配置清单第一个 > 回落），不发生默认行为漂移
+  //   ★ 校验: 模型必须属于【本集音频配置】的模型清单（防锁到发不出去的模型名）
+  if ('audio_model' in updates) {
+    const v = updates.audio_model
+    const model = (typeof v === 'string' && v.trim()) ? v.trim() : null
+    const configId = 'audio_config_id' in updates ? drizzleUpdates.audioConfigId : currentEp.audioConfigId
+    if (model && configId) {
+      const models = getConfigModelList(configId)
+      if (models.length > 0 && !models.includes(model)) {
+        return badRequest(c, `模型 ${model} 不属于音频配置 #${configId} 的模型清单 [${models.join(', ')}]`)
+      }
+    }
+    drizzleUpdates.audioModel = model
+  }
   // ★ Claude: 音频配置切换 — 校验 config 存在且是 audio 服务类型 (防锁到 image/video 配置 → 配音全炸)
   if ('audio_config_id' in updates) {
     const v = updates.audio_config_id
@@ -264,6 +281,17 @@ app.put('/:id', async (c) => {
         if (cfg.serviceType !== 'audio') return badRequest(c, `配置 #${v} 是 ${cfg.serviceType} 服务, 不是音频配置`)
       }
       drizzleUpdates.audioConfigId = v
+      // ★ msg-20260729-026: 换音频配置时，本集锁定的音频模型可能属于【旧配置】⇒ 清掉
+      //   （否则会拿旧模型名钉死新配置 → 发出去被拒）
+      if (!('audio_model' in updates)) {
+        const prevModel = currentEp.audioModel
+        if (!drizzleUpdates.audioConfigId) {
+          drizzleUpdates.audioModel = null
+        } else if (prevModel) {
+          const models = getConfigModelList(drizzleUpdates.audioConfigId)
+          if (models.length > 0 && !models.includes(prevModel)) drizzleUpdates.audioModel = null
+        }
+      }
     } else {
       return badRequest(c, 'audio_config_id 必须是正整数或 null')
     }

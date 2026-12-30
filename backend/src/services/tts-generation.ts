@@ -19,6 +19,8 @@ import { toVoiceModify, type CharacterVoiceParams } from './character-voice-para
 import { checkTtsModelLanguageSupport, decideTtsModel } from './tts-model-policy.js'
 // ★ msg-20260729-022: 粤语等语种随音色自动带 language_boost（与适配器同源）
 import { resolveVoiceLanguage } from './tts-catalog.js'
+// ★ msg-20260729-026: 试听样本文本按【音色】语种派生（纯函数 · 可离线断言）
+import { voiceSampleText } from './tts-sample-text.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const STORAGE_ROOT = process.env.STORAGE_PATH || path.resolve(__dirname, '../../../data/static')
@@ -189,8 +191,17 @@ export async function generateVoiceSample(
   voiceParams?: CharacterVoiceParams | null,
   /** ★ msg-20260729-022: 请求级模型覆盖（不传 = 全局默认 / 本集配置清单第一个） */
   model?: string,
+  /**
+   * ★ msg-20260729-026: 音色语种（决定试听样本的语言）
+   *   不传 = 按音色 id 推断（tts-catalog.resolveVoiceLanguage）；判不出 ⇒ 回落中文样本（不报错）
+   */
+  voiceLanguage?: string | null,
 ): Promise<string> {
-  const sampleText = `你好，我是${characterName}。很高兴认识你，这是我的声音试听。`
+  // ★ msg-20260729-026: 样本文本按【音色】语种出（★ 不是按角色语种）
+  //   ★ 中文音色逐字不变（= 改动前原文）；音色语种判不出 ⇒ 回落成现状（中文样本 + 不报错）
+  const sampleLanguage = String(voiceLanguage || '').trim()
+    || resolveVoiceLanguage(voiceId, '').language
+  const sampleText = voiceSampleText(characterName, sampleLanguage)
   const p = voiceParams || {}
   return generateTTS({
     text: sampleText,

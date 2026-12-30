@@ -141,7 +141,8 @@ export const characterAPI = {
   saveVoiceParams: (id: number, params: any) => api.put(`/characters/${id}/voice-params`, { params }),
   //   为整个 drama 的角色批量按特征推导并落库
   deriveVoiceParams: (dramaId: number) => api.post(`/dramas/${dramaId}/characters/voice-params/derive`),
-  voiceSample: (id: number, episodeId: number) => api.post(`/characters/${id}/generate-voice-sample`, { episode_id: episodeId }),
+  // ★ msg-20260729-026: 试听请求带【本集所选音频模型】（model 缺省 = 不传 ⇒ 请求体与改动前逐字一致）
+  voiceSample: (id: number, episodeId: number, model?: string | null) => api.post(`/characters/${id}/generate-voice-sample`, { episode_id: episodeId, model: model || undefined }),
   generateImage: (id: number, episodeId: number, configId?: number | string | null) => api.post(`/characters/${id}/generate-image`, { episode_id: episodeId, config_id: configId }),
   // ★ msg-20261210-042: 生成【面部三视图】(独立一张, 以全身立绘为参考 ⇒ 同一个人)
   generateFaceSheet: (id: number, episodeId: number, configId?: number | string | null) => api.post(`/characters/${id}/generate-face-sheet`, { episode_id: episodeId, config_id: configId }),

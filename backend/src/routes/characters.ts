@@ -9,6 +9,8 @@ import {
   deriveCharacterVoiceParams, isVoiceParamsEmpty,
 } from '../services/character-voice-params.js'
 import { generateVoiceSample } from '../services/tts-generation.js'
+// ★ msg-20260729-026: 音色语种推断（试听样本按音色语种出；查不到库里的 language 时走前缀规则）
+import { resolveVoiceLanguage } from '../services/tts-catalog.js'
 import { generateImage } from '../services/image-generation.js'
 import { parseConfigIdWithModel } from '../services/ai.js'
 import { sanitizeImagePrompt } from '../utils/prompt-sanitizer.js'
@@ -262,13 +264,24 @@ app.post('/:id/generate-voice-sample', async (c) => {
     logTaskStart('VoiceSample', 'generate', { characterId: id, characterName: char.name, episodeId: ep.id, voice: char.voiceStyle })
     // ★ Sprint 47 T1 (PM msg-20261115-188): 试听用该角色的语音参数 (跟成片同一套表现)
     const charVoiceParams = parseVoiceParams(char.voiceParams ?? null)
+    // ★ msg-20260729-026: 试听样本文本按【音色】语种出（不是按角色语种）
+    //   音色语种取 ai_voices.language（库里的权威标签）⇒ 查不到再走前缀规则推断
+    const [voiceRow] = db.select().from(schema.aiVoices)
+      .where(eq(schema.aiVoices.voiceId, char.voiceStyle)).all()
+    const voiceLanguage = String(voiceRow?.language || '').trim()
+      || resolveVoiceLanguage(char.voiceStyle, '').language
+    // ★ msg-20260729-026: 模型取用 = 页面显式（body.model）> 本集锁定（episodes.audio_model）
+    //   > 全局默认 > 本集音频配置清单第一个 > 回落（后两档由 tts-model-policy 决定）
+    const requestedModel = String(body?.model || '').trim()
+      || String(ep.audioModel || '').trim()
+      || undefined
     const audioPath = await generateVoiceSample(
       char.name,
       char.voiceStyle,
       ep.audioConfigId ?? undefined,
       charVoiceParams,
-      // ★ msg-20260729-022: 请求级模型覆盖（body.model）—— 不落库、不加 schema
-      body?.model,
+      requestedModel,
+      voiceLanguage,
     )
     db.update(schema.characters)
       .set({ voiceSampleUrl: audioPath, updatedAt: now() })

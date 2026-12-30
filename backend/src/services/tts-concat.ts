@@ -639,6 +639,16 @@ function getEpisodeConfigId(episodeId: number): number | null | undefined {
 }
 
 /**
+ * ★ msg-20260729-026: 本集锁定的音频模型（episodes.audio_model；null = 未锁定）
+ *   ⇒ 成片 / 批量配音按它取模型（不是清单第一个）
+ */
+function getEpisodeAudioModel(episodeId: number): string | null {
+  const [ep] = db.select().from(schema.episodes).where(eq(schema.episodes.id, episodeId)).all()
+  const m = String(ep?.audioModel || '').trim()
+  return m || null
+}
+
+/**
  * 用 ffmpeg concat demuxer 拼接多段 mp3(不 re-encode,速度极快)。
  * 失败时 fallback 到 sequential concat 协议(老协议,兼容更多编解码器)。
  */
@@ -746,6 +756,9 @@ export async function generateTTSForDialogue(
   // 合并相邻同 speaker
   const merged = coalesceAdjacent(parsed.segments)
   const configId = getEpisodeConfigId(episodeId)
+  // ★ msg-20260729-026: 模型取用 = 页面显式（model 参数）> 本集锁定（episodes.audio_model）
+  //   > 全局默认 > 本集音频配置清单第一个 > 回落（后三档由 tts-model-policy 决定）
+  const effectiveModel = String(model || '').trim() || getEpisodeAudioModel(episodeId) || undefined
   // ★ msg-20261208-030 (AC1): 这一集实际会打到哪个 TTS 平台 —— 回落音色的选择依据
   const effectiveProvider = resolveEffectiveTTSProvider(configId)
   if (!effectiveProvider) {
@@ -884,8 +897,8 @@ export async function generateTTSForDialogue(
         text: finalText,
         voice,
         configId: configId ?? undefined,
-        // ★ msg-20260729-022: 请求级模型覆盖透传（undefined = 走全局默认/配置回落）
-        model,
+        // ★ msg-20260729-022 请求级模型覆盖 / ★ 026 本集锁定模型（undefined = 走全局默认/配置回落）
+        model: effectiveModel,
         emotion: segEmotion,
         speed: segSpeed,
         // ★ Sprint 47 T1: 角色级音量/音高/声音修饰 (undefined → 保持现状)

@@ -476,6 +476,8 @@ ensureColumn('video_merges', 'storyboard_ids', 'TEXT')
 ensureColumn('characters', 'face_image_url', 'TEXT')
 ensureColumn('video_merges', 'skipped_storyboards', 'TEXT')
 ensureColumn('episodes', 'image_config_id', 'INTEGER')
+// ★ msg-20260729-026: 本集锁定的音频模型（episodes.audio_model）—— 存量行保持 NULL（不改存量数据）
+ensureColumn('episodes', 'audio_model', 'TEXT')
 ensureColumn('episodes', 'video_config_id', 'INTEGER')
 ensureColumn('episodes', 'audio_config_id', 'INTEGER')
 ensureColumn('episodes', 'target_duration', 'INTEGER')

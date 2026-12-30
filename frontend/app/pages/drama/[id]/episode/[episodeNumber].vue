@@ -424,6 +424,19 @@
                   @update:model-value="switchAudioConfig()"
                 />
               </div>
+              <!-- ★ msg-20260729-026: 本集音频模型下拉（★ 紧挨「音频配置」下拉）
+                   ★ 选项来源 = 后端接口清单（当前音频配置的 models 清单）⇒ 后端加模型前端自动出现
+                   ★ 试听与成片都按它走（成片由后端按 episodes.audio_model 取） -->
+              <div class="audio-model-switcher" title="本集配音用的音频模型（试听与成片都按它走）。不选 = 沿用默认取用口径（全局默认 / 本集配置清单第一个）。">
+                <span class="audio-cfg-label">音频模型</span>
+                <BaseSelect
+                  :model-value="episodeAudioModel"
+                  :options="episodeAudioModelOptions"
+                  placeholder="跟随默认"
+                  style="width: 172px"
+                  @update:model-value="onEpisodeAudioModelChange"
+                />
+              </div>
               <!-- ★ msg-20260729-024: 音色页两级筛选器 —— 一级【语种】；★ 选了「中国」之后二级【方言】才渲染出来
                    （v-if ⇒ DOM 里不存在该元素，不是 disabled / hidden） -->
               <div class="voice-lang-filters">
@@ -3409,6 +3422,8 @@ import { locateEpisodeStepByProgress, EPISODE_STEP_STORYBOARD } from '~/utils/ep
 import {
   buildCountryOptions, buildDialectOptions, isDialectFilterVisible, filterVoiceProfiles,
   voiceTagChips, resolveCharacterLanguage, crossLanguageHint, buildAudioModelOptions, parseAudioModels,
+  // ★ msg-20260729-026: 本集音频模型下拉的选项（★ :value = 纯模型名）
+  buildEpisodeAudioModelOptions,
 } from '~/utils/voice-language-filter'
 
 definePageMeta({ layout: 'studio' })
@@ -3747,6 +3762,12 @@ async function switchAudioConfig() {
     await episodeAPI.update(epId.value, { audio_config_id: next })
     episode.value.audio_config_id = next
     episode.value.audioConfigId = next
+    // ★ msg-20260729-026: 换配置后旧模型可能不属于新配置的清单（后端会清掉本集锁定）⇒ 前端同步显示
+    const nextCfg = (audioConfigs.value as any[]).find(c => Number(c.id) === next)
+    const nextModels = parseAudioModels(nextCfg?.model ?? nextCfg?.models)
+    if (episodeAudioModel.value && nextModels.length > 0 && !nextModels.includes(episodeAudioModel.value)) {
+      episodeAudioModel.value = ''
+    }
     await loadVoices()   // 重载新 provider 的音色库
     toast.success('已切换本集音频配置, 音色库已重载')
   } catch (e: any) {
@@ -3806,6 +3827,32 @@ async function setAudioDefaultModel(value: string) {
     toast.success(v ? '已更新全局默认音频模型' : '已清空全局默认音频模型')
   } catch (e: any) {
     toast.error(`保存失败: ${e?.message || e}`)
+  }
+}
+
+// ★ msg-20260729-026 —— 本集音频模型（episodes.audio_model）
+//   ★ :value 是【纯模型名】；选项来源 = 后端接口清单（当前音频配置的 models 清单），不硬编码
+//   ★ 不选 = 不锁定 ⇒ 沿用原有取用口径（全局默认 > 本集配置清单第一个 > 回落）
+const episodeAudioModel = ref<string>('')
+const episodeAudioModelOptions = computed(() => {
+  const cfgId = Number(lockedAudioConfigId.value || audioCfgSelect.value || 0)
+  const cfg = (audioConfigs.value as any[]).find(c => Number(c.id) === cfgId)
+  const opts = buildEpisodeAudioModelOptions({
+    models: parseAudioModels(cfg?.model ?? cfg?.models),
+    current: episodeAudioModel.value,
+  })
+  return [{ label: '跟随默认（不锁定本集）', value: '' }, ...opts]
+})
+async function onEpisodeAudioModelChange(value: string) {
+  const v = String(value ?? '').trim()
+  const prev = episodeAudioModel.value
+  episodeAudioModel.value = v
+  try {
+    await episodeAPI.update(epId.value, { audio_model: v || null })
+    toast.success(v ? `本集音频模型已切到 ${v}（试听与成片都按它走）` : '已取消本集音频模型锁定，回到默认取用口径')
+  } catch (e: any) {
+    episodeAudioModel.value = prev
+    toast.error(`保存音频模型失败: ${e?.message || e}`)
   }
 }
 
@@ -4470,6 +4517,8 @@ const {
   runningType: rt,
   // Sprint 6 Task E — 分镜拆解模型选择传 useEpisodeAgents
   selectedTextConfigId,
+  // ★ msg-20260729-026: 本集所选音频模型 ⇒ 试听请求带它
+  audioModel: episodeAudioModel,
 })
 
 // ★ Sprint 47 T1 (PM msg-20261115-188): 角色级语音参数 (音量/音高/语速/声音修饰)
@@ -5157,6 +5206,8 @@ async function refresh(opts?: { locate?: boolean }) {
       // ★ msg-20261216-001 (piweb 修改): 同时恢复【具体模型名】(episodes.text_model) —— 一个文本配置可挂
       //   多个模型 (百炼 qwen3.8-flash / qwen3.6-flash), 只存 configId 会静默退回 models[0]。
       //   复合格式 "configId:modelName" 是后端 parseConfigIdWithModel 的既有入参格式。
+      // ★ msg-20260729-026: 恢复本集锁定的音频模型（episodes.audio_model；null = 未锁定）
+      episodeAudioModel.value = String(episode.value?.audio_model ?? episode.value?.audioModel ?? '')
       const storedTextCfgId = episode.value?.text_config_id ?? episode.value?.textConfigId ?? null
       const storedTextModel = episode.value?.text_model ?? episode.value?.textModel ?? null
       selectedTextConfigId.value = storedTextCfgId
