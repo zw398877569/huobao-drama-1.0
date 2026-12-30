@@ -225,7 +225,10 @@ function git(cmd: string): string {
   try { return execSync(cmd, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) }
   catch { return '' }
 }
-const touchedCommit = git('git log -1 --format=%H -- frontend/app/utils/voice-language-filter.ts').trim()
+// ★ msg-20260729-026 起：frontend/app/utils/voice-language-filter.ts 后来又被别的单据改过
+//   （026 加了音频模型选项构造）⇒ 「最后一次碰这个文件的提交」已不是 024 单的提交。
+//   ⇒ 这里钉【024 单自己的交付 commit】= 加入本断言脚本的那次提交（--diff-filter=A 加进来那次）。
+const touchedCommit = git('git log --diff-filter=A --format=%H -- scripts/assert/assert-voice-nationality-dialect-filter-ui-20260729-024.ts').trim()
 if (!touchedCommit) {
   skipCase('★ 本单 commit 未落地（backend/ 零改动 / 零扣费写入）', '文件还没进 git 历史')
 } else {

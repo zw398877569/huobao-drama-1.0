@@ -33,6 +33,23 @@ const TTS_MODELS_SRC = SRC('backend/src/routes/ttsModels.ts')
 const SB_SRC = SRC('backend/src/routes/storyboards.ts')
 const CHAR_SRC = SRC('backend/src/routes/characters.ts')
 
+/**
+ * ★ msg-20260729-026 起：请求级 model 的传递写法从字面量透传改成【先算 effectiveModel 再透传】
+ *   ⇒ 这里改成【括号配平取实参】再判 model 有没有真的传进去（判据仍是 022 单的口径，不放松）
+ */
+function callArgs(src: string, fn: string): string {
+  const i = src.indexOf(fn + '(')
+  if (i < 0) return ''
+  let depth = 1, start = i + fn.length + 1, j = start
+  while (j < src.length && depth > 0) {
+    const c = src[j]
+    if (c === '(') depth++
+    else if (c === ')') depth--
+    j++
+  }
+  return src.slice(start, j - 1)
+}
+
 let pass = 0, fail = 0
 function check(name: string, cond: boolean, extra?: unknown) {
   if (cond) { pass++; console.log(`  ✓ ${name}`) }
@@ -114,9 +131,10 @@ check('★ 模型清单接口暴露 language_boost 兼容性（给 023 单过滤
 check('★ 单镜配音接受请求级 model',
   SB_SRC.includes('generateTTSForDialogue(id, sb.episodeId, sb.dialogue, sb.atmosphere, body?.model)'))
 check('★ 角色音色样本接受请求级 model',
-  CHAR_SRC.includes('body?.model,'))
+  /body\??\.model/.test(CHAR_SRC)
+  && /model\s*[:,=]|Model\b/.test(callArgs(CHAR_SRC, 'generateVoiceSample')))
 check('★ 拼接链路把 model 透传给 generateTTS',
-  CONCAT_SRC.includes('model,'))
+  /model\s*[:,=]|Model\b/.test(callArgs(CONCAT_SRC, 'generateTTS')))
 check('★ 试听链路把 model 透传给 generateTTS',
   PREVIEW_SRC.includes('configId, model'))
 check('★ 全程不写库（音频生成服务里没有 insert/update）',
