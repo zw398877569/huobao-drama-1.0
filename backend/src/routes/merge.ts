@@ -19,6 +19,7 @@ import {
 } from '../services/merge-stale-recovery.js'
 // ★ Sprint 40 T1 (PM msg-20261112-171): 导出素材包 (manifest.json + clips/ + subtitles/ + bgm/)
 import { buildMergeExportPack } from '../services/merge-export-pack.js'
+import { buildRawPack } from '../services/merge-raw-pack.js'
 // ★ 单 msg-20261201-010: 勾选分镜 —— 纯逻辑 + 单镜合成能力 (拼接前把还没合成的镜合成掉)
 import {
   resolveMergeSelection,
@@ -268,6 +269,36 @@ app.get('/episodes/:id/merge/export-pack', async (c) => {
   } catch (err: any) {
     logTaskError('MergeAPI', 'episode-export-pack', { episodeId, error: err?.message || String(err) })
     return badRequest(c, err?.message || '导出素材包失败')
+  }
+})
+
+// GET /episodes/:id/merge/raw-pack — 导出【所有原始素材 (ZIP)】
+//   ★ msg-20270101-034: 整集全部镜的【未合成原始素材】——原始视频 + 原始配音 + 原始字幕 + BGM 源文件。
+//     与上面的【成片包】export-pack 完全独立（成片包 = compose 产物 + ducked BGM + 规格归一化）：
+//       · 本包不依赖合成状态（没 compose 完的镜照样导出）；
+//       · 原样直拷（不转码、不归一化）；文件名用真实镜号；
+//       · BGM 只放源文件一份（不 ducked —— ducked 是按成片对白压低过的成品，对不上原始素材）。
+//     ★ 不接受任何 query（整集，不依赖勾选）。
+app.get('/episodes/:id/merge/raw-pack', async (c) => {
+  const episodeId = Number(c.req.param('id'))
+  try {
+    const pack = await buildRawPack(episodeId)
+    logTaskSuccess('MergeAPI', 'episode-raw-pack', {
+      episodeId,
+      zip: pack.zipName,
+      clipCount: pack.clipCount,
+      totalDurationSec: pack.totalDurationSec,
+    })
+    const stat = fs.statSync(pack.zipPath)
+    const stream = Readable.toWeb(fs.createReadStream(pack.zipPath)) as unknown as ReadableStream
+    return c.body(stream, 200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${pack.zipName}"`,
+      'Content-Length': String(stat.size),
+    })
+  } catch (err: any) {
+    logTaskError('MergeAPI', 'episode-raw-pack', { episodeId, error: err?.message || String(err) })
+    return badRequest(c, err?.message || '导出原始素材包失败')
   }
 })
 

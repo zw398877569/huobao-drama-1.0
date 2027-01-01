@@ -2778,6 +2778,12 @@
                     {{ exportingPack ? '正在打包...' : '导出素材包 (ZIP)' }}
                   </button>
                   <span class="dim" style="font-size:11px">只含上面勾选的 {{ mergeSelectedCount }} 个分镜 + 每镜字幕 + 结构化 manifest (给人工精修用)</span>
+                  <!-- ★ msg-20270101-034: 导出【所有原始素材】(ZIP) —— 整集未合成原始素材（本地精修/重混用） -->
+                  <button class="btn btn-sm" :disabled="exportingRawPack" @click="exportMergeRawPack">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    {{ exportingRawPack ? '正在打包...' : '导出所有原始素材 (ZIP)' }}
+                  </button>
+                  <span class="dim" style="font-size:11px">整集 · 未合成原始画面 + 配音音轨 + 字幕 + BGM 源文件</span>
                 </div>
               </div>
 
@@ -5714,6 +5720,23 @@ async function exportMergePack() {
     toast.error(e?.message || '导出素材包失败')
   } finally {
     exportingPack.value = false
+  }
+}
+
+// ★ msg-20270101-034: 导出【所有原始素材 (ZIP)】—— 整集全部镜的未合成原始素材
+//   · ★ 不依赖勾选（一个分镜都不勾也能点，直接导整集）
+//   · 与【导出素材包】互不影响：那个是成片包（compose 产物 + ducked BGM + 规格归一化）
+const exportingRawPack = ref(false)
+async function exportMergeRawPack() {
+  if (exportingRawPack.value) return
+  exportingRawPack.value = true
+  try {
+    await downloadBinaryFile(`/merge/episodes/${epId.value}/merge/raw-pack`, `episode-${epId.value}-raw-pack.zip`)
+    toast.success('原始素材包已开始下载')
+  } catch (e: any) {
+    toast.error(e?.message || '导出原始素材包失败')
+  } finally {
+    exportingRawPack.value = false
   }
 }
 
